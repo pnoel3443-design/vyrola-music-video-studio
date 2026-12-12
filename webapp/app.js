@@ -27,6 +27,10 @@ import { initOapCollection } from "./js/oap_collection.js";
 import { initPanelProgress } from "./js/panel_progress.js";
 import { setupVocabularyCustomizer, loadVocabularyCatalog } from "./js/vocabulary.js";
 import { initVocabWorlds } from "./js/vocab-worlds.js";
+import { initI18n } from "./js/i18n.js";
+import { initSingers } from "./js/singers.js";
+import { initScenario } from "./js/scenario.js";
+import { initVyrola } from "./js/vyrola.js";
 
 function populateCatalogControls() {
   const { catalog } = state;
@@ -62,6 +66,7 @@ function populateCatalogControls() {
 }
 
 async function initialize() {
+  await initI18n();
   initThemeToggle();
   initTooltips();
   initComponentLabeling();
@@ -122,6 +127,9 @@ async function initialize() {
   await refreshServices();
   setupVocabularyCustomizer();
   initVocabWorlds();
+  await initSingers();
+  await initScenario();
+  await initVyrola();
   setInterval(() => { refreshServices(); }, 8000);
 }
 

@@ -1,3 +1,25 @@
+# Vyrola Music Video Studio
+
+**Vyrola 1.0** on Mondo engines **1.12.6** · MAXIMUM GOOSE LABORATORY · Apache License 2.0
+
+Ultra-premium cinematic music-video studio: turn a song into a complete music
+clip with virtual singers, an automatic scenario and storyboard, a waveform
+timeline, and MP4 exports in **9:16, 16:9, 1:1 and 4:5** (Full HD & 4K) — in
+**French and English**, with a night-blue / electric-blue / neon interface.
+Free and local first (librosa, FFmpeg, Ollama, ComfyUI); external engines run
+only with your own API keys and explicit approval. No shop, no subscription.
+
+- **[Vyrola delivery report](VYROLA_REPORT.md)** — what is operational, what is limited.
+- **[Vyrola architecture & feature map](docs/VYROLA.md)** — which Mondo engine powers what.
+- **[Engine compatibility — Mac M2 16 GB / Windows 11](docs/VYROLA_ENGINES.md)** — verified vs. expected, honestly.
+- **[First real test report](docs/VYROLA_FIRST_TEST.md)** — the 15-second clip pipeline, step by step.
+- Launchers: double-click **`Vyrola Studio.command`** (macOS) or **`Vyrola Studio.bat`**
+  (Windows 11) — automatic diagnostics, then the studio opens in your browser.
+
+Below: the full Mondo Music Video engine documentation, kept intact.
+
+---
+
 # Mondo Music Video
 
 **Version 1.12.6** · MAXIMUM GOOSE LABORATORY · Apache License 2.0

@@ -801,7 +801,7 @@ class ReassembleRequest(StrictModel):
 
 
 class ProjectState(StrictModel):
-    panel: Literal["video", "vocab", "worlds", "queue", "actors", "styles", "harvest", "idents", "outputs", "settings"] = "video"
+    panel: Literal["video", "singers", "scenario", "vocab", "worlds", "queue", "actors", "styles", "harvest", "idents", "outputs", "settings"] = "video"
     forms: dict[str, dict[str, str | bool | float | int | list[str]]] = Field(default_factory=dict)
     files: dict[str, dict[str, str | list[str]]] = Field(default_factory=dict)
     custom_vocabulary: dict[str, VocabularyTableOverride] = Field(default_factory=dict)
@@ -837,7 +837,10 @@ def create_app(home=None, *, test_hosts=False):
 
     app = FastAPI(title="Mondo Music Video", version=MGL_APP_VERSION, lifespan=lifespan)
     app.state.store, app.state.jobs = store, jobs
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"] +
+    # Opt-in extra hosts (e.g. a LAN/preview proxy): MMV_ALLOWED_HOSTS="host1,host2" or "*".
+    # Default stays strict localhost-only, as documented in the settings panel.
+    extra_hosts = [h.strip() for h in os.environ.get("MMV_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"] + extra_hosts +
                        (["testserver"] if test_hosts else []))
 
     @app.middleware("http")
@@ -850,8 +853,10 @@ def create_app(home=None, *, test_hosts=False):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Cache-Control"] = "no-store"
+        frame_policy = "none" if not extra_hosts else "*"
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' blob: data:; " \
-            "media-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+            "media-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " \
+            f"frame-ancestors {frame_policy}; base-uri 'none'"
         return response
 
     @app.exception_handler(ValueError)
@@ -2648,5 +2653,8 @@ def create_app(home=None, *, test_hosts=False):
             return jobs.start("captions", lambda context: captions.caption_finished(
                 store, value.source, [line.model_dump(exclude_none=True) for line in value.lyric_lines], context, looks),
                 run_id=captions.run_name(store, value.source, looks))
+
+    from .vyrola_routes import install_vyrola_routes
+    install_vyrola_routes(app, store)
 
     return app

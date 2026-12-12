@@ -33,6 +33,7 @@ testpaths = ["tests"]
 mondo-music-video = "mmv.setup:main"
 mondo-music-video-agent = "mmv.agent:main"
 mondo-music-video-mcp = "mmv.mcp_server:main"
+vyrola-studio-doctor = "mmv.vyrola.diagnostics:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

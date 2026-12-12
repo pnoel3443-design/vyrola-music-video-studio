@@ -1,0 +1,223 @@
+// Virtual Singers — permanent library panel (Vyrola).
+
+import { $, $$, api, notice } from "./core.js";
+import { t } from "./i18n.js";
+
+let singers = [];
+let selectedId = "";
+let editingId = "";
+
+async function loadSingers() {
+  const response = await api("/api/vyrola/singers");
+  const data = await response.json();
+  singers = data.singers || [];
+  renderLibrary();
+  renderSingerOptions();
+}
+
+function renderSingerOptions() {
+  const select = $("#scenario-singer");
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "—";
+  select.append(none);
+  for (const singer of singers) {
+    const option = document.createElement("option");
+    option.value = singer.id;
+    option.textContent = singer.name;
+    select.append(option);
+  }
+  select.value = current;
+}
+
+function renderLibrary() {
+  const grid = $("#singer-list");
+  if (!grid) return;
+  grid.innerHTML = "";
+  if (!singers.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = t("singers.empty", "No singers yet — create your first one.");
+    grid.append(empty);
+    return;
+  }
+  for (const singer of singers) {
+    const card = document.createElement("article");
+    card.className = "singer-card" + (singer.id === selectedId ? " selected" : "");
+
+    const title = document.createElement("h3");
+    title.textContent = singer.name;
+    const tag = document.createElement("span");
+    tag.className = "singer-tag";
+    tag.textContent = t(`singers.gender.${singer.gender}`, singer.gender);
+
+    const appearance = document.createElement("p");
+    appearance.textContent = singer.appearance || "";
+
+    const voice = document.createElement("p");
+    const bits = [singer.voice?.timbre, singer.voice?.range, singer.voice?.language].filter(Boolean);
+    voice.textContent = bits.join(" · ");
+
+    const refs = document.createElement("p");
+    refs.textContent = `${(singer.references || []).length} × ${t("singers.references", "reference images")}`;
+
+    const actions = document.createElement("div");
+    actions.className = "singer-actions";
+
+    const edit = document.createElement("button");
+    edit.className = "quiet";
+    edit.textContent = t("singers.edit", "Edit");
+    edit.onclick = () => fillForm(singer);
+
+    const select = document.createElement("button");
+    select.className = "secondary";
+    select.textContent = t("singers.use", "Cast in next video");
+    select.onclick = () => {
+      selectedId = singer.id;
+      renderLibrary();
+      renderRefs();
+      const option = $("#scenario-singer");
+      if (option) option.value = singer.id;
+    };
+
+    const del = document.createElement("button");
+    del.className = "quiet";
+    del.textContent = t("singers.delete", "Delete singer");
+    del.onclick = async () => {
+      if (!confirm(`${t("singers.delete", "Delete singer")} — ${singer.name}?`)) return;
+      await api(`/api/vyrola/singers/${encodeURIComponent(singer.id)}`, { method: "DELETE" });
+      if (selectedId === singer.id) selectedId = "";
+      notice(`Singer deleted — ${singer.name}`);
+      await loadSingers();
+      renderRefs();
+    };
+
+    actions.append(edit, select, del);
+    card.append(title, tag, appearance, voice, refs, actions);
+    grid.append(card);
+  }
+}
+
+function fillForm(singer) {
+  editingId = singer.id;
+  const form = $("#singer-form");
+  if (!form) return;
+  form.name.value = singer.name || "";
+  form.gender.value = singer.gender || "neutral";
+  form.appearance.value = singer.appearance || "";
+  form.identity_notes.value = singer.identity_notes || "";
+  form.timbre.value = singer.voice?.timbre || "";
+  form.range.value = singer.voice?.range || "";
+  form.language.value = singer.voice?.language || "";
+  form.vibrato.value = singer.voice?.vibrato || "";
+  selectedId = singer.id;
+  renderLibrary();
+  renderRefs();
+}
+
+function renderRefs() {
+  const list = $("#singer-ref-list");
+  const hint = $("#singer-ref-hint");
+  if (!list) return;
+  list.innerHTML = "";
+  const singer = singers.find(item => item.id === selectedId);
+  if (!singer) {
+    if (hint) hint.textContent = "Select a singer in the library to manage their reference images. Up to 9 images per singer.";
+    return;
+  }
+  if (hint) hint.textContent = `${singer.name} — ${(singer.references || []).length}/9`;
+
+  for (const filename of singer.references || []) {
+    const wrap = document.createElement("div");
+    const img = document.createElement("img");
+    img.className = "singer-ref-thumb";
+    img.src = `/api/vyrola/singers/${encodeURIComponent(singer.id)}/references/${encodeURIComponent(filename)}`;
+    img.alt = filename;
+    const remove = document.createElement("button");
+    remove.className = "quiet";
+    remove.textContent = "×";
+    remove.onclick = async () => {
+      await api(`/api/vyrola/singers/${encodeURIComponent(singer.id)}/references/${encodeURIComponent(filename)}`,
+        { method: "DELETE" });
+      await loadSingers();
+      renderRefs();
+    };
+    wrap.append(img, remove);
+    list.append(wrap);
+  }
+
+  const upload = document.createElement("input");
+  upload.type = "file";
+  upload.accept = "image/*";
+  upload.onchange = async () => {
+    if (!upload.files.length) return;
+    const body = new FormData();
+    body.append("file", upload.files[0]);
+    await api(`/api/vyrola/singers/${encodeURIComponent(singer.id)}/references`, { method: "POST", body });
+    notice(t("singers.upload", "Add reference image"));
+    await loadSingers();
+    renderRefs();
+  };
+  list.append(upload);
+}
+
+function initForm() {
+  const form = $("#singer-form");
+  if (!form) return;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const payload = {
+      id: editingId || form.name.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48),
+      name: form.name.value.trim(),
+      gender: form.gender.value,
+      appearance: form.appearance.value.trim(),
+      identity_notes: form.identity_notes.value.trim(),
+      voice: {
+        timbre: form.timbre.value.trim(),
+        range: form.range.value.trim(),
+        language: form.language.value.trim(),
+        vibrato: form.vibrato.value.trim()
+      }
+    };
+    try {
+      if (editingId) {
+        const { id, ...patch } = payload;
+        await api(`/api/vyrola/singers/${encodeURIComponent(editingId)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch)
+        });
+        notice(`Singer updated — ${payload.name}`);
+      } else {
+        if (!payload.id) payload.id = "singer-" + Date.now().toString(36);
+        await api("/api/vyrola/singers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        notice(`Singer created — ${payload.name}`);
+      }
+      editingId = "";
+      form.reset();
+      await loadSingers();
+      renderRefs();
+    } catch (error) {
+      notice(error.message);
+    }
+  };
+}
+
+export async function initSingers() {
+  initForm();
+  try {
+    await loadSingers();
+    renderRefs();
+  } catch {
+    // Server not reachable yet; the panel will load on demand.
+  }
+}
+
+export { loadSingers };
