@@ -5,7 +5,9 @@
 **Point de sauvegarde Phase 3** : tag `phase-3-checkpoint-02bf2fc` (vérifié avant toute modification)
 **Point de sauvegarde Phase 4** : tag `phase-4-checkpoint`
 **ZIP exact de la version livrée** :
-https://github.com/pnoel3443-design/vyrola-music-video-studio/releases/download/phase-4-checkpoint/Vyrola-Music-Video-Studio.zip
+https://github.com/pnoel3443-design/vyrola-music-video-studio/raw/arena/1e4d2037-vyrola-music-video-studio/Vyrola-Music-Video-Studio.zip
+*(également publié sur la release `phase-4-checkpoint` si l'asset y est disponible ;
+le fichier du dépôt fait foi et correspond exactement à l'arbre git livré)*
 **Commit final** : voir le dernier commit de la branche ci-dessus (`git log -1`)
 **Documentation moteurs** : [`docs/VYROLA-PHASE-4-ENGINE-AUDIT.md`](docs/VYROLA-PHASE-4-ENGINE-AUDIT.md)
 
