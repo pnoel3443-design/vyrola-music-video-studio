@@ -130,7 +130,7 @@ jamais de fusion des moteurs.
 
 ## 7. Lancement simple
 
-**macOS** : double-cliquer `install.sh` (ou `./run-mmv.sh`), ouvrir
+**macOS** : double-cliquer `install.sh` (ou `bash start.sh` / `Vyrola Studio.command`), ouvrir
 http://127.0.0.1:8091 — Python 3.11 et FFmpeg détectés automatiquement.
 **Windows** : double-cliquer `install.bat`, même URL. Aucun paiement, aucun
 compte, aucun filigrane ; export gratuit en MP4 (9:16, 16:9, 1:1, 4:5 ;

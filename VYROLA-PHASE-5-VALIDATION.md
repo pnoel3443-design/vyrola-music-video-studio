@@ -132,7 +132,7 @@ tests/test_vyrola_phase5.py                  : 9/9 ✅
 
 ## 8. Lancement simple
 
-**macOS** : `./run-mmv.sh` (ou `install.sh`) → http://127.0.0.1:8091
+**macOS** : `bash start.sh` (ou double-clic `Vyrola Studio.command`, après `install.sh`) → http://127.0.0.1:8091
 **Windows** : `install.bat` → même URL.
 Aucun compte, aucun paiement, aucun filigrane ; export MP4 gratuit
 (16:9 / 9:16 / 1:1 / 4:5 ; 480p→4K selon capacités réelles, native vs

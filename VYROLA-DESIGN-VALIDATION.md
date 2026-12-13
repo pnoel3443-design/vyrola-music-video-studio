@@ -67,7 +67,7 @@ ni Firefox, ni Playwright — vérifié le 2026-12-13). En conséquence :
   assets servis, responsive (media queries 1500/1280/1180 px), absence de
   JavaScript invalide, tests de non-régression.
 - 🖥️ **Procédure de validation visuelle (2 minutes sur votre machine)** :
-  1. `./run-mmv.sh` → http://127.0.0.1:8091
+  1. `bash start.sh` (ou double-clic `Vyrola Studio.command`) → http://127.0.0.1:8091
   2. `npm i -D playwright && npx playwright install chromium`
   3. `node tools/design-shots.mjs` → captures **réelles** en 1920×1080,
      1440×900, 1280×720 + contrôle automatique des débordements et de la
