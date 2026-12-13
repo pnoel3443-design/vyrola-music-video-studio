@@ -128,7 +128,9 @@
 
     <div class="magic-config-grid">
       <div class="magic-preview-card">
-        <div class="magic-preview-title" data-i18n="magic.music">🎵 Ma musique</div>
+        <div class="magic-preview-title">🎵 <span data-i18n="magic.music">Ma musique</span>
+          <label class="check"><input type="checkbox" id="magic-music-needed" checked> <span data-i18n="magic.music_needed">Projet avec musique</span></label></div>
+        <div class="muted" data-i18n="magic.music_optional">La musique est optionnelle : humour, court-métrage, publicité, réseau social… fonctionnent sans musique.</div>
         <div id="magic-drop" class="magic-drop" data-i18n="magic.drop">Glissez votre fichier ici (MP3, WAV, FLAC, M4A) — ou cliquez pour choisir</div>
         <input type="file" id="magic-song-input" accept="audio/*" hidden>
         <audio id="magic-audio" controls hidden></audio>
@@ -141,6 +143,11 @@
           <label>▶ <span data-i18n="magic.span_start">Début</span> <input type="number" id="magic-start" min="0" step="0.5" value="0"></label>
           <label>⏹ <span data-i18n="magic.span_end">Fin</span> <input type="number" id="magic-end" min="0" step="0.5" value="0"></label>
           <button type="button" id="magic-full-song" class="secondary" data-i18n="magic.full_song">Utiliser toute la chanson</button>
+        </div>
+        <div class="magic-field" id="magic-highlight-field">
+          <div class="magic-field-label" data-i18n="magic.highlight">⭐ Magic Highlight — choisir un extrait</div>
+          <div class="muted" data-i18n="magic.highlight_note">Candidats proposés à partir de l'analyse (énergie, émotion) — écoutez pour confirmer, rien n'est parfait automatiquement.</div>
+          <div id="magic-highlight" class="magic-chip-row"></div>
         </div>
       </div>
 
@@ -159,6 +166,11 @@
         <div class="magic-field">
           <div class="magic-field-label" data-i18n="magic.creation_type">🎬 Type de création</div>
           <div id="magic-types" class="magic-card-row"></div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.description">📝 Décrivez simplement votre vidéo</div>
+          <textarea id="magic-description" rows="3" data-i18n-placeholder="magic.description_ph" placeholder="Ex : le Père Noël glisse comiquement dans l'escalier, se relève et repart en riant…"></textarea>
         </div>
 
         <div class="magic-field">
@@ -189,6 +201,35 @@
             <label class="check"><input type="checkbox" id="magic-instrumental"> <span data-i18n="magic.instrumental">Musique instrumentale (sans paroles)</span></label>
           </div>
           <div id="magic-lyrics-note" class="muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="magic-config-grid">
+      <div class="magic-preview-card">
+        <div class="magic-preview-title">🖼 <span data-i18n="magic.images_title">Mes images (Magic Image Direct)</span></div>
+        <div class="muted" data-i18n="magic.images_note">Importez vos propres images (JPG, JPEG, PNG, WEBP) — l'original est conservé tel quel, jamais regénéré. Glissez-déposez ou sélectionnez plusieurs fichiers.</div>
+        <div id="magic-image-drop" class="magic-drop" data-i18n="magic.images_drop">Glissez vos images ici (JPG, PNG, WEBP) — ou cliquez pour choisir</div>
+        <input type="file" id="magic-image-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+        <div id="magic-image-library" class="magic-image-library"></div>
+      </div>
+      <div class="magic-settings-card">
+        <div class="magic-field">
+          <div class="magic-field-label">🎛 <span data-i18n="magic.engine_auto">Magic Engine Auto — moteurs détectés</span></div>
+          <div id="magic-engine-strip" class="magic-engine-strip"></div>
+          <div class="magic-field-label" data-i18n="magic.production_mode">Niveau de production</div>
+          <div id="magic-prod-modes" class="magic-chip-row"></div>
+          <div class="magic-chip-row">
+            <button type="button" id="magic-benchmark-btn" class="secondary" data-i18n="magic.benchmark">⏱ Magic Benchmark — test réel de 5 s</button>
+          </div>
+          <div id="magic-benchmark-out" class="muted"></div>
+        </div>
+        <div class="magic-field">
+          <details>
+            <summary data-i18n="magic.models_title">📦 Modèles IA — informations avant tout téléchargement</summary>
+            <div class="muted" data-i18n="magic.models_note">Aucun téléchargement automatique. Taille, licence, compatibilité et mémoire affichées avant tout choix.</div>
+            <div id="magic-models-list" class="magic-models-list"></div>
+          </details>
         </div>
       </div>
     </div>
@@ -234,6 +275,18 @@
       <div class="magic-thumbs" id="magic-thumbs"></div>
     </div>
     <div class="magic-engine-banner" id="magic-engine-banner"></div>
+    <div class="magic-motion-warning" id="magic-motion-warning">⚠ <span data-i18n="magic.motion_warning">L'animation caméra réelle (FFmpeg) anime vos images avec des mouvements de caméra. La génération de mouvement réel du personnage (marche, gestes) nécessite un moteur vidéo IA installé (WanGP sur Windows, Phosphene sur Mac) — jamais simulée en secret.</span></div>
+    <div class="magic-queue-panel">
+      <div class="magic-field-label">🧰 <span data-i18n="magic.queue_title">Magic Queue — production des scènes</span></div>
+      <div id="magic-queue" class="magic-queue"></div>
+      <div class="magic-gen-controls">
+        <button type="button" id="magic-render-scenes" class="magic-cta" data-i18n="magic.render_scenes">🎞 ANIMER MES IMAGES (rendu réel)</button>
+        <button type="button" id="magic-montage-btn" class="primary" data-i18n="magic.montage">🎬 ASSEMBLER LA VIDÉO</button>
+        <button type="button" id="magic-queue-retry" class="quiet" data-i18n="magic.queue_retry">Rejouer les scènes échouées</button>
+        <button type="button" id="magic-queue-pause" class="quiet" data-i18n="magic.queue_pause">Mettre la file en pause</button>
+      </div>
+      <div id="magic-montage-out" class="muted"></div>
+    </div>
     <div class="magic-gen-controls">
       <button type="button" id="magic-gen-scene" class="primary" data-i18n="magic.gen_scene">Générer cette scène</button>
       <button type="button" id="magic-gen-all" class="magic-cta" data-i18n="magic.gen_all">Générer toutes les scènes</button>

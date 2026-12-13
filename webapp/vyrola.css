@@ -336,6 +336,10 @@ main {
   padding: 28px clamp(20px, 3.2vw, 56px) 40px;
 }
 .shell { grid-template-columns: 242px minmax(0, 1fr); }
+/* Phase 4 — Magic mode: the sidebar is hidden, so the studio content must
+   span the FULL width instead of sitting in the narrow first grid column. */
+.shell.magic-solo { grid-template-columns: minmax(0, 1fr); }
+.shell.magic-solo > main { grid-column: 1; }
 body { font-size: 15px; }
 .intro { font-size: 16.5px; line-height: 1.75; max-width: 860px; }
 label { font-size: 14px; }
@@ -898,3 +902,68 @@ input[type=range] { accent-color: var(--v-neon); }
   padding: 14px;
 }
 #magic-tl-wave { min-height: 60px; }
+
+/* ==== Phase 4 — Magic Engine Universal components ==== */
+.magic-image-library {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.magic-image-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(47, 107, 255, 0.18);
+}
+.magic-image-cell img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.magic-image-cell small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.magic-engine-strip { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+.magic-engine-line { font-size: 13px; padding: 5px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+.magic-engine-line.installed_tested { border-left: 3px solid var(--v-green, #2ecc71); }
+.magic-engine-line.installed_untested { border-left: 3px solid var(--v-electric); }
+.magic-engine-line.theoretical { border-left: 3px solid var(--v-gold, #f1c40f); }
+.magic-engine-line.incompatible, .magic-engine-line.not_installed { border-left: 3px solid rgba(255, 255, 255, 0.15); opacity: 0.75; }
+.magic-models-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.magic-model-line { font-size: 13px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
+.magic-model-line.warning { border-left: 3px solid var(--v-red, #e74c3c); }
+.magic-duration-group { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); width: 100%; margin: 8px 0 2px; }
+.magic-motion-warning {
+  margin: 14px 0;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(241, 196, 15, 0.35);
+  background: rgba(241, 196, 15, 0.08);
+  font-size: 13.5px;
+}
+.magic-queue-panel {
+  margin: 16px 0;
+  padding: 16px 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(47, 107, 255, 0.2);
+  background: rgba(255, 255, 255, 0.03);
+}
+.magic-queue { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; }
+.magic-queue-line { font-size: 13px; }
+.magic-queue-line.failed { color: var(--v-red, #e74c3c); }
+.magic-queue-line.done { color: var(--v-green, #2ecc71); }
+.magic-scene-edit label { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.magic-scene-edit input, .magic-scene-edit select {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(47, 107, 255, 0.3);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+}

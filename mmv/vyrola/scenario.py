@@ -281,7 +281,8 @@ def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
                action: str | None = None, camera: str | None = None,
                shot_scale: str | None = None, decor: str | None = None,
                characters: str | None = None,
-               singer: dict | None = None, style_direction: str | None = None) -> dict:
+               singer: dict | None = None, style_direction: str | None = None,
+               image_id: str | None = None, motion: str | None = None) -> dict:
     """Manual scene editing: override staging fields and/or the prompt text.
 
     A free-text prompt edit is kept verbatim (the creator's words win); a field
@@ -302,6 +303,13 @@ def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
                        ("decor", decor), ("characters", characters)):
         if value is not None and str(value).strip():
             scene[key] = str(value).strip()
+    # Phase 4 — Magic Image Direct + Magic Motion: the assigned personal image
+    # and its motion description travel with the scene, never force regeneration.
+    if image_id is not None:
+        scene["image_id"] = str(image_id).strip()
+        scene["image_source"] = "personal" if str(image_id).strip() else ""
+    if motion is not None:
+        scene["motion"] = str(motion).strip()
     if prompt is None:
         identity_block = (SingerLibrary.identity_prompt_block(singer) if singer
                           else scenario.get("identity_block", ""))

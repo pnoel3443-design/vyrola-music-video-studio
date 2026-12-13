@@ -23,16 +23,24 @@ const state = {
 };
 
 // Bilingual card data (fr/en) — simple language, no technical jargon.
+// Phase 4 — universal studio: music optional, every genre welcome.
 const TYPES = [
-  { id: "cinematic", fr: "Clip musical cinématographique", en: "Cinematic music video", direction: "cinematic music video, film stills, anamorphic light" },
-  { id: "performance", fr: "Chanteur en performance", en: "Singer performance", direction: "live performance music video, stage energy, close-ups of the singer" },
-  { id: "concert", fr: "Concert avec orchestre", en: "Concert with orchestra", direction: "symphonic concert film, grand theatre, orchestra and soloist" },
-  { id: "narrative", fr: "Clip narratif", en: "Story-driven video", direction: "narrative music video, story arc, cinematic scenes" },
-  { id: "romantic", fr: "Clip romantique", en: "Romantic video", direction: "romantic music video, tenderness, golden-hour intimacy" },
-  { id: "fantasy", fr: "Clip fantastique", en: "Fantasy video", direction: "fantasy music video, mythical worlds, dramatic light" },
-  { id: "christmas", fr: "Clip de Noël", en: "Christmas video", direction: "christmas music video, warm lights, festive magic" },
-  { id: "artistic", fr: "Clip artistique", en: "Artistic video", direction: "artistic music video, bold composition, gallery aesthetics" },
-  { id: "custom", fr: "Création personnalisée", en: "Custom creation", direction: "creative music video" }
+  { id: "cinematic", fr: "Clip musical cinématographique", en: "Cinematic music video", direction: "cinematic music video, film stills, anamorphic light", music: true },
+  { id: "performance", fr: "Chanteur en performance", en: "Singer performance", direction: "live performance music video, stage energy, close-ups of the singer", music: true },
+  { id: "concert", fr: "Concert avec orchestre", en: "Concert with orchestra", direction: "symphonic concert film, grand theatre, orchestra and soloist", music: true },
+  { id: "narrative", fr: "Clip narratif", en: "Story-driven video", direction: "narrative music video, story arc, cinematic scenes", music: true },
+  { id: "romantic", fr: "Clip romantique", en: "Romantic video", direction: "romantic music video, tenderness, golden-hour intimacy", music: true },
+  { id: "fantasy", fr: "Clip fantastique", en: "Fantasy video", direction: "fantasy music video, mythical worlds, dramatic light", music: true },
+  { id: "christmas", fr: "Clip de Noël", en: "Christmas video", direction: "christmas music video, warm lights, festive magic", music: true },
+  { id: "artistic", fr: "Clip artistique", en: "Artistic video", direction: "artistic music video, bold composition, gallery aesthetics", music: true },
+  { id: "humoristic", fr: "Vidéo humoristique", en: "Humoristic video", direction: "comedy sketch, funny timing, expressive faces, slapstick staging", music: false },
+  { id: "short_film", fr: "Court-métrage", en: "Short film", direction: "short film, narrative drama, cinematic storytelling", music: false },
+  { id: "ad", fr: "Publicité", en: "Advertisement", direction: "polished product advertisement, bright commercial look", music: false },
+  { id: "social", fr: "Vidéo pour les réseaux sociaux", en: "Social media video", direction: "social media clip, bold captions-friendly framing, punchy rhythm", music: false },
+  { id: "fairy", fr: "Conte féérique animé", en: "Fairy-tale animation", direction: "fairy-tale animation, enchanted forest, soft glowing magic", music: false },
+  { id: "dialogue", fr: "Scène avec dialogues", en: "Dialogue scene", direction: "dialogue scene, natural acting, shot-reverse-shot staging", music: false },
+  { id: "instrumental", fr: "Vidéo instrumentale", en: "Instrumental video", direction: "ambient instrumental visual, flowing imagery, no vocals", music: true },
+  { id: "custom", fr: "Création personnalisée", en: "Custom creation", direction: "creative video", music: false }
 ];
 
 const STYLES = [
@@ -53,11 +61,29 @@ const FORMATS = [
   { id: "4:5", label: "4:5", fr: "Publications sociales", en: "Social posts", w: 4, h: 5 }
 ];
 
-const DURATIONS = [
-  { id: "10", seconds: 10 }, { id: "15", seconds: 15 },
-  { id: "30", seconds: 30 }, { id: "60", seconds: 60 },
-  { id: "custom", seconds: 0 }, { id: "full", seconds: -1 }
+// Phase 4 — Magic Duration: Short (5-30s), Clip (30-60s), Full (custom / song / film).
+const DURATION_GROUPS = [
+  {
+    id: "short", fr: "Magic Short", en: "Magic Short",
+    entries: [
+      { id: "5", seconds: 5 }, { id: "10", seconds: 10 }, { id: "15", seconds: 15 },
+      { id: "20", seconds: 20 }, { id: "30", seconds: 30 }
+    ]
+  },
+  {
+    id: "clip", fr: "Magic Clip", en: "Magic Clip",
+    entries: [
+      { id: "30", seconds: 30 }, { id: "45", seconds: 45 }, { id: "60", seconds: 60 }
+    ]
+  },
+  {
+    id: "full", fr: "Magic Full", en: "Magic Full",
+    entries: [
+      { id: "custom", seconds: 0 }, { id: "full", seconds: -1 }, { id: "film", seconds: -2 }
+    ]
+  }
 ];
+const DURATIONS = DURATION_GROUPS.flatMap(group => group.entries);
 
 function lang() {
   return (document.documentElement.lang || "en") === "fr" ? "fr" : "en";
@@ -119,6 +145,7 @@ function applyMode(mode) {
     document.querySelectorAll("main > .panel:not(#panel-magic), main > .form-grid, main > section:not(#panel-magic)")
       .forEach(node => { node.hidden = true; });
     if (sidebar) sidebar.style.display = "none";
+    document.querySelector(".shell")?.classList.add("magic-solo");
     if (magicBtn) magicBtn.classList.add("active");
     if (pro) pro.classList.remove("active");
   } else {
@@ -127,6 +154,7 @@ function applyMode(mode) {
       .forEach(node => { node.hidden = false; });
     document.querySelectorAll("main > .form-grid").forEach(node => { node.hidden = false; });
     if (sidebar) sidebar.style.display = "";
+    document.querySelector(".shell")?.classList.remove("magic-solo");
     if (pro) pro.classList.add("active");
     if (magicBtn) magicBtn.classList.remove("active");
     // restore whatever panel the navigation had selected
@@ -292,33 +320,44 @@ function renderDurations() {
   if (!box) return;
   box.innerHTML = "";
   const total = state.spanEnd - state.spanStart || state.songDuration || 0;
-  for (const entry of DURATIONS) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "magic-chip" + (state.duration === entry.id ? " selected" : "");
-    const label = entry.id === "full" ? (lang() === "fr" ? "Chanson complète" : "Full song")
-      : entry.id === "custom" ? (lang() === "fr" ? "Personnalisée" : "Custom")
-        : `${entry.seconds}s`;
-    chip.textContent = label;
-    if (entry.seconds > 0 && total > 0 && entry.seconds > total) {
-      chip.disabled = true;
-      chip.title = lang() === "fr"
-        ? `Indisponible — la sélection dure ${fmt(total)}`
-        : `Unavailable — the selection is ${fmt(total)} long`;
+  for (const group of DURATION_GROUPS) {
+    const title = document.createElement("div");
+    title.className = "magic-duration-group";
+    title.textContent = pick(group);
+    box.append(title);
+    for (const entry of group.entries) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "magic-chip" + (state.duration === entry.id ? " selected" : "");
+      const label = entry.id === "full" ? (lang() === "fr" ? "Chanson complète" : "Full song")
+        : entry.id === "film" ? (lang() === "fr" ? "Film / séquences" : "Film / sequences")
+          : entry.id === "custom" ? (lang() === "fr" ? "Personnalisée" : "Custom")
+            : `${entry.seconds}s`;
+      chip.textContent = label;
+      if (entry.seconds > 0 && total > 0 && entry.seconds > total && state.musicNeeded !== false) {
+        chip.disabled = true;
+        chip.title = lang() === "fr"
+          ? `Indisponible — la sélection dure ${fmt(total)}`
+          : `Unavailable — the selection is ${fmt(total)} long`;
+      }
+      chip.onclick = () => {
+        state.duration = entry.id;
+        $("#magic-custom-duration-row").hidden = entry.id !== "custom";
+        renderDurations();
+        saveState();
+      };
+      box.append(chip);
     }
-    chip.onclick = () => {
-      state.duration = entry.id;
-      $("#magic-custom-duration-row").hidden = entry.id !== "custom";
-      renderDurations();
-      saveState();
-    };
-    box.append(chip);
   }
   const note = $("#magic-duration-note");
-  if (note && total > 0) {
-    note.textContent = lang() === "fr"
-      ? `Durées réellement disponibles sur votre sélection : jusqu'à ${fmt(total)}.`
-      : `Durations actually available for your selection: up to ${fmt(total)}.`;
+  if (note) {
+    note.textContent = total > 0
+      ? (lang() === "fr"
+        ? `Durées réellement disponibles sur votre sélection : jusqu'à ${fmt(total)}.`
+        : `Durations actually available for your selection: up to ${fmt(total)}.`)
+      : (lang() === "fr"
+        ? "Sans musique : la durée totale est celle que vous choisissez (30 s par défaut)."
+        : "Without music: the total duration is the one you choose (30 s by default).");
   }
 }
 
@@ -328,6 +367,9 @@ function renderConfig() {
   renderCardRow("#magic-styles", STYLES, "style");
   renderFormats();
   renderDurations();
+  renderImageLibrary();
+  renderEngineStrip();
+  renderModels();
 }
 
 // ---------------------------------------------------------------- create
@@ -336,13 +378,42 @@ async function createStoryboard() {
   const button = $("#magic-create-storyboard");
   const status = $("#magic-config-status");
   try {
-    if (!state.song) {
-      notice(t("magic.no_song", "Import your song first."));
-      return;
+    if (!state.song && state.musicNeeded !== false) {
+      // Music is optional (Phase 4): without a song we build a scripted storyboard.
+      state.musicNeeded = false;
     }
     state.busy = true;
     setBusy(button, true);
     if (status) status.textContent = t("magic.creating", "Analysing the music and building your storyboard…");
+
+    const description = $("#magic-description")?.value?.trim() || "";
+    const typeEntry = TYPES.find(entry => entry.id === state.type) || TYPES[0];
+    const styleEntry = STYLES.find(entry => entry.id === state.style) || STYLES[1];
+
+    if (state.musicNeeded === false) {
+      const seconds = state.duration === "custom"
+        ? Math.max(5, Number($("#magic-custom-duration")?.value) || 30)
+        : state.duration === "full" || state.duration === "film" ? 60
+          : Math.max(5, Number(state.duration) || 30);
+      const simple = await (await api("/api/vyrola/scenario/simple", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: `${pick(typeEntry)} — ${new Date().toLocaleDateString()}`,
+          description, project_type: state.type,
+          style_direction: `${styleEntry.direction}; ${typeEntry.direction}`,
+          duration_seconds: seconds, scene_seconds: 6,
+          singer_id: state.singerId, decor: typeEntry.direction
+        })
+      })).json();
+      state.scenarioId = simple.id;
+      state.scenario = simple.scenario;
+      saveState();
+      if (status) status.textContent = t("magic.created", "Storyboard ready — review your scenes below.");
+      notice(`✓ ${t("magic.created", "Storyboard ready")} — ${simple.timing_note_en || ""}`);
+      showStep("storyboard");
+      return;
+    }
 
     const lyrics = $("#magic-instrumental")?.checked ? "" : ($("#magic-lyrics")?.value || "");
     const type = TYPES.find(entry => entry.id === state.type) || TYPES[0];
@@ -440,17 +511,28 @@ function sceneCard(scene, index) {
   const editBox = document.createElement("div");
   editBox.className = "magic-scene-edit";
   editBox.hidden = true;
-  editBox.innerHTML = `<textarea rows="3"></textarea>`;
+  editBox.innerHTML = `<textarea rows="3"></textarea>
+    <label class="muted">${lang() === "fr" ? "Mon mouvement (description simple)" : "My motion (simple description)"}
+      <input class="magic-scene-motion" type="text" placeholder="${lang() === "fr" ? "ex : la caméra avance lentement, le personnage glisse et se relève" : "e.g. camera slowly moves in, the character slips and gets up"}"></label>
+    <label class="muted">${lang() === "fr" ? "Image personnelle assignée" : "Assigned personal image"}
+      <select class="magic-scene-image-select"></select></label>`;
   editBox.querySelector("textarea").value = scene.prompt || "";
+  editBox.querySelector(".magic-scene-motion").value = scene.motion || "";
+  const imageSelect = editBox.querySelector(".magic-scene-image-select");
+  imageSelect.innerHTML = `<option value="">—</option>` +
+    (state.imageLibrary || []).map(image => `<option value="${image.file}" ${scene.image_id === image.id ? "selected" : ""}>${image.file}</option>`).join("");
   const saveEdit = mk("magic.save_scene", "Save this scene", "primary", async () => {
     await sceneAction("/api/vyrola/scenario/scene/edit",
-      { scenario_id: state.scenarioId, index: scene.index, prompt: editBox.querySelector("textarea").value });
+      { scenario_id: state.scenarioId, index: scene.index, prompt: editBox.querySelector("textarea").value,
+        motion: editBox.querySelector(".magic-scene-motion").value,
+        image_id: imageSelect.value ? imageSelect.value.replace(/\.[^.]+$/, "") : "" });
     editBox.hidden = true;
   });
   editBox.append(saveEdit);
 
   actions.append(
     mk("magic.modify_scene", "Modify", "secondary", () => { editBox.hidden = !editBox.hidden; }),
+    mk("magic.animate_scene", "Animate this image (real render)", "primary", () => animateScene(scene)),
     mk("magic.regen_scene", "Regenerate", "quiet", () => sceneAction("/api/vyrola/scenario/scene",
       { scenario_id: state.scenarioId, index: scene.index, singer_id: state.singerId })),
     mk("magic.duplicate_scene", "Duplicate", "quiet", () => sceneAction("/api/vyrola/scenario/scene/duplicate",
@@ -611,6 +693,9 @@ async function refreshVideoStep() {
   // Pause support honesty
   const pause = $("#magic-pause");
   if (pause) pause.title = t("magic.pause_unsupported", "The current engine does not support pausing a run…");
+  // Phase 4 — live queue state (finished scenes are kept across interruptions)
+  refreshQueue();
+  renderHighlight();
 }
 
 function magicRequestFor(sceneIndex, trimmedSong, seconds) {
@@ -732,6 +817,299 @@ async function exportMagic() {
   outputsNav?.click();
 }
 
+// ------------------------------------------------ Phase 4 — Magic Image Direct
+async function importImages(files) {
+  if (!files?.length || state.busy) return;
+  try {
+    state.busy = true;
+    const body = new FormData();
+    for (const file of files) body.append("files", file);
+    await api("/api/vyrola/images", { method: "POST", body });
+    await renderImageLibrary();
+    notice(`✓ ${lang() === "fr" ? "Images importées (originales conservées)" : "Images imported (originals kept)"}`);
+  } catch (error) {
+    notice(String(error?.message || error));
+  } finally {
+    state.busy = false;
+  }
+}
+
+async function renderImageLibrary() {
+  const box = $("#magic-image-library");
+  if (!box) return;
+  try {
+    const data = await (await api("/api/vyrola/images")).json();
+    state.imageLibrary = data.images || [];
+    box.innerHTML = "";
+    for (const image of state.imageLibrary) {
+      const cell = document.createElement("div");
+      cell.className = "magic-image-cell";
+      const src = `/api/vyrola/images/file/${encodeURIComponent(image.thumbnail || image.file)}`;
+      cell.innerHTML = `<img src="${src}" alt="${image.file}"><small>${image.file}</small>`;
+      const assign = document.createElement("button");
+      assign.type = "button";
+      assign.className = "quiet";
+      assign.textContent = lang() === "fr" ? "→ Scène sélectionnée" : "→ Selected scene";
+      assign.onclick = async () => {
+        if (state.selectedScene < 0 || !state.scenarioId) {
+          notice(t("magic.select_first", "Choose a scene first (click a card)."));
+          return;
+        }
+        await sceneAction("/api/vyrola/scenario/scene/edit", {
+          scenario_id: state.scenarioId, index: state.selectedScene,
+          image_id: image.file.replace(/\.[^.]+$/, "")
+        });
+        notice(`✓ ${image.file} → #${state.selectedScene + 1}`);
+      };
+      cell.append(assign);
+      box.append(cell);
+    }
+  } catch { /* library stays empty on error */ }
+}
+
+// ------------------------------------------------ Phase 4 — Magic Highlight
+function renderHighlight() {
+  const box = $("#magic-highlight");
+  if (!box) return;
+  box.innerHTML = "";
+  const scenes = state.scenario?.scenes || [];
+  if (!scenes.length) {
+    box.innerHTML = `<div class="muted">${lang() === "fr" ? "Créez d'abord un storyboard (avec musique) pour obtenir des candidats." : "Create a storyboard first (with music) to get candidates."}</div>`;
+    return;
+  }
+  const windows = [];
+  const byEnergy = [...scenes].sort((a, b) => (b.energy || 0) - (a.energy || 0));
+  const byEmotion = [...scenes].sort((a, b) => ((b.emotion?.arousal || 0) + (b.emotion?.valence || 0)) - ((a.emotion?.arousal || 0) + (a.emotion?.valence || 0)));
+  const mkCandidate = (id, scene) => ({
+    id, start: scene.start_second,
+    end: Math.min(scene.end_second + 8, state.spanEnd || state.songDuration || scene.end_second + 8),
+    label: { fr: `${id.fr} — à ${fmt(scene.start_second)}`, en: `${id.en} — at ${fmt(scene.start_second)}` }
+  });
+  if (byEnergy[0]) windows.push(mkCandidate({ fr: "Refrain (énergie max)", en: "Chorus (max energy)" }, byEnergy[0]));
+  if (byEnergy[1]) windows.push(mkCandidate({ fr: "Solo / passage intense", en: "Solo / intense passage" }, byEnergy[1]));
+  if (byEmotion[0]) windows.push(mkCandidate({ fr: "Montée émotionnelle", en: "Emotional build" }, byEmotion[0]));
+  const energetic = [...scenes].sort((a, b) => (b.emotion?.arousal || 0) - (a.emotion?.arousal || 0))[0];
+  if (energetic) windows.push(mkCandidate({ fr: "Passage énergique", en: "Energetic passage" }, energetic));
+  const calm = [...scenes].sort((a, b) => (a.energy || 0) - (b.energy || 0))[0];
+  if (calm) windows.push(mkCandidate({ fr: "Instrumental / calme", en: "Instrumental / calm" }, calm));
+  for (const candidate of windows) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "magic-chip";
+    chip.textContent = pick(candidate.label);
+    chip.onclick = () => {
+      state.spanStart = Math.max(0, candidate.start);
+      state.spanEnd = candidate.end;
+      $("#magic-start").value = String(state.spanStart);
+      $("#magic-end").value = String(state.spanEnd);
+      renderDurations();
+      const audio = $("#magic-audio");
+      if (audio) {
+        audio.currentTime = state.spanStart;
+        audio.play();
+        const stop = () => {
+          if (audio.currentTime >= state.spanEnd) { audio.pause(); audio.removeEventListener("timeupdate", stop); }
+        };
+        audio.addEventListener("timeupdate", stop);
+      }
+      notice(`✓ ${pick(candidate.label)}`);
+      saveState();
+    };
+    box.append(chip);
+  }
+}
+
+// ------------------------------------------------ Phase 4 — Engine Auto / Benchmark / Models
+async function renderEngineStrip() {
+  const box = $("#magic-engine-strip");
+  if (!box) return;
+  try {
+    const data = await (await api("/api/vyrola/engines")).json();
+    const labels = data.status_labels || {};
+    box.innerHTML = `<div class="muted">💻 ${data.machine?.family || "?"} · ${data.machine?.system || ""} ${data.machine?.machine || ""}</div>`;
+    for (const engine of data.engines || []) {
+      const line = document.createElement("div");
+      line.className = "magic-engine-line " + engine.status;
+      const label = labels[engine.status]?.[lang()] || engine.status;
+      line.textContent = `${engine.status === "installed_tested" ? "✅" : engine.status === "installed_untested" ? "⚙️" : engine.status === "theoretical" ? "🖥️" : "—"} ${engine.label} — ${label}`;
+      if (engine.disclosure_en) line.title = lang() === "fr" ? engine.disclosure_fr : engine.disclosure_en;
+      box.append(line);
+    }
+    state.engineData = data;
+    renderProdModes();
+  } catch {
+    box.textContent = t("magic.engine_missing", "No video engine detected.");
+  }
+}
+
+function renderProdModes() {
+  const box = $("#magic-prod-modes");
+  if (!box) return;
+  box.innerHTML = "";
+  const modes = state.engineData?.production_modes || {};
+  for (const [id, mode] of Object.entries(modes)) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "magic-chip" + (state.productionMode === id ? " selected" : "");
+    chip.textContent = lang() === "fr" ? mode.label_fr : mode.label_en;
+    chip.title = lang() === "fr" ? mode.note_fr : mode.note_en;
+    chip.onclick = () => {
+      state.productionMode = id;
+      renderProdModes();
+      saveState();
+    };
+    box.append(chip);
+  }
+}
+
+async function runBenchmark() {
+  const out = $("#magic-benchmark-out");
+  const button = $("#magic-benchmark-btn");
+  const image = (state.imageLibrary || [])[0];
+  if (!image) {
+    notice(lang() === "fr" ? "Importez d'abord au moins une image pour le test." : "Import at least one image for the test first.");
+    return;
+  }
+  try {
+    setBusy(button, true);
+    const result = await (await api("/api/vyrola/benchmark", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image_file: image.file, seconds: 5 })
+    })).json();
+    const m = result.measured || {};
+    if (out) out.innerHTML = lang() === "fr"
+      ? `⏱ Mesuré (vrai rendu de 5 s) : rendu ${m.render_seconds}s · ${m.render_fps} img/s · ${m.output_resolution} · ${m.output_mb} Mo. Estimation suivante (fourchette ±40 %) : 30 s vidéo ≈ ${result.estimate_next?.ranges?.[0]?.estimated_render_minutes?.join("–")} min.`
+      : `⏱ Measured (real 5 s render): render ${m.render_seconds}s · ${m.render_fps} fps · ${m.output_resolution} · ${m.output_mb} MB. Next estimate (range ±40%): 30 s video ≈ ${result.estimate_next?.ranges?.[0]?.estimated_render_minutes?.join("–")} min.`;
+    notice(`✓ ${lang() === "fr" ? "Benchmark terminé (mesures réelles)" : "Benchmark finished (real measurements)"}`);
+  } catch (error) {
+    notice(String(error?.message || error));
+  } finally {
+    setBusy(button, false, null, t("magic.benchmark", "⏱ Magic Benchmark — test réel de 5 s"));
+  }
+}
+
+async function renderModels() {
+  const box = $("#magic-models-list");
+  if (!box) return;
+  try {
+    const data = await (await api("/api/vyrola/models")).json();
+    box.innerHTML = `<div class="muted">${lang() === "fr" ? data.policy_fr : data.policy_en}</div>`;
+    for (const model of data.models || []) {
+      const line = document.createElement("div");
+      line.className = "magic-model-line" + (model.warning_en ? " warning" : "");
+      line.innerHTML = `<strong>${model.name}</strong> — ${lang() === "fr" ? model.function_fr : model.function_en}
+        · ${model.size_gb} Go · ${model.license}
+        · ${lang() === "fr" ? model.compat_fr : model.compat_en}
+        · ${lang() === "fr" ? "mémoire" : "memory"} ${model.memory_gb} Go
+        · ${lang() === "fr" ? "non testé" : "not tested"}` +
+        (model.warning_en ? `<br>⚠ ${lang() === "fr" ? model.warning_fr : model.warning_en}` : "");
+      box.append(line);
+    }
+  } catch { box.textContent = "—"; }
+}
+
+// ------------------------------------------------ Phase 4 — Queue / real renders / montage
+async function refreshQueue() {
+  const box = $("#magic-queue");
+  if (!box || !state.projectId) return;
+  try {
+    const data = await (await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}`)).json();
+    box.innerHTML = `<div>${data.done_count ?? 0}/${data.total ?? 0} ${lang() === "fr" ? "scènes rendues" : "scenes rendered"}${data.paused ? " · ⏸" : ""}</div>
+      <div class="magic-progress-bar"><div style="width:${Math.round((data.progress || 0) * 100)}%"></div></div>`;
+    for (const job of data.jobs || []) {
+      const line = document.createElement("div");
+      line.className = "magic-queue-line " + job.state;
+      line.textContent = `${job.state === "done" ? "✅" : job.state === "failed" ? "❌" : job.state === "running" ? "⏳" : "•"} #${job.scene_number ?? job.scene_index + 1} — ${job.state}${job.error ? ` : ${job.error}` : ""}`;
+      box.append(line);
+    }
+    state.queueData = data;
+  } catch { /* keep last view */ }
+}
+
+async function animateScene(scene) {
+  if (state.busy) return;
+  const imageFile = scene.image_id
+    ? ((state.imageLibrary || []).find(img => img.file.replace(/\.[^.]+$/, "") === scene.image_id) || {}).file
+    : (state.imageLibrary || [])[0]?.file;
+  if (!imageFile) {
+    notice(lang() === "fr"
+      ? "Assignez d'abord une image personnelle à cette scène (ou importez des images)."
+      : "Assign a personal image to this scene first (or import images).");
+    return;
+  }
+  const seconds = Math.max(3, Math.min(30, scene.duration || 5));
+  try {
+    state.busy = true;
+    const result = await (await api("/api/vyrola/scene/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: state.projectId, scene_index: scene.index,
+        image_file: imageFile, motion: scene.motion || $("#magic-scene-motion")?.value || "",
+        seconds, fps: 24, width: 1280, height: 720
+      })
+    })).json();
+    notice(`✓ ${lang() === "fr" ? result.camera_animation_warning_fr : result.camera_animation_warning_en}`);
+    await refreshQueue();
+    const player = $("#magic-player");
+    if (player) {
+      player.hidden = false;
+      player.src = `/api/vyrola/renders/${encodeURIComponent(result.output.split("/").pop())}`;
+    }
+    const note = $("#magic-player-note");
+    if (note) note.textContent = lang() === "fr" ? result.message_fr : result.message_en;
+  } catch (error) {
+    notice(String(error?.message || error));
+  } finally {
+    state.busy = false;
+    refreshQueue();
+  }
+}
+
+async function renderAllScenes() {
+  const scenes = state.scenario?.scenes || [];
+  if (!scenes.length) {
+    notice(t("scenario.no_scenario", "No scenario yet — analyse a song and press Generate."));
+    return;
+  }
+  notice(lang() === "fr" ? "Rendu séquentiel des scènes — les scènes terminées sont conservées même en cas d'échec." : "Sequential scene rendering — finished scenes are kept even if one fails.");
+  for (const scene of scenes) {
+    await animateScene(scene);
+  }
+  refreshQueue();
+}
+
+async function assembleMontage() {
+  const out = $("#magic-montage-out");
+  try {
+    await refreshQueue();
+    const clips = (state.queueData?.jobs || []).filter(job => job.state === "done" && job.output).map(job => job.output);
+    if (!clips.length) {
+      notice(lang() === "fr" ? "Rendez d'abord quelques scènes (animation réelle)." : "Render some scenes first (real animation).");
+      return;
+    }
+    const tracks = state.song ? [{ path: `uploads/${state.song}`, kind: "music", volume: 1.0 }] : [];
+    const result = await (await api("/api/vyrola/montage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: state.projectId, clips, audio_tracks: tracks,
+        master_volume: 1.0, fade_in: 0.5, fade_out: 1.5
+      })
+    })).json();
+    if (out) out.textContent = `🎬 ${result.output} (${result.clips} ${lang() === "fr" ? "clips" : "clips"}, ${result.audio_tracks} ${lang() === "fr" ? "piste(s) audio" : "audio track(s)"})`;
+    const player = $("#magic-player");
+    if (player) {
+      player.hidden = false;
+      player.src = `/api/vyrola/exports/${encodeURIComponent(result.output)}`;
+    }
+    notice(`✓ ${lang() === "fr" ? "Montage assemblé" : "Montage assembled"}`);
+  } catch (error) {
+    notice(String(error?.message || error));
+  }
+}
+
 // ---------------------------------------------------------------- boot
 export async function initMagic() {
   try {
@@ -743,7 +1121,10 @@ export async function initMagic() {
   state.type = "cinematic";
   state.style = "cinematic";
   state.format = "16:9";
-  state.duration = "full";
+  state.duration = "30";              // Phase 4 — Magic default: 30 seconds
+  state.musicNeeded = true;
+  state.productionMode = "balanced";
+  state.imageLibrary = [];
 
   $("#mode-magic")?.addEventListener("click", () => applyMode("magic"));
   $("#mode-pro")?.addEventListener("click", () => applyMode("pro"));
@@ -864,6 +1245,47 @@ export async function initMagic() {
   });
   $("#magic-preview")?.addEventListener("click", previewStoryboard);
   $("#magic-export")?.addEventListener("click", exportMagic);
+
+  // ---- Phase 4 wiring ----
+  $("#magic-music-needed")?.addEventListener("change", event => {
+    state.musicNeeded = event.target.checked;
+    const drop = $("#magic-drop"), highlight = $("#magic-highlight-field");
+    if (drop) drop.style.opacity = state.musicNeeded ? "1" : "0.45";
+    if (highlight) highlight.hidden = !state.musicNeeded;
+    renderDurations();
+    saveState();
+  });
+  $("#magic-image-drop")?.addEventListener("click", () => $("#magic-image-input")?.click());
+  $("#magic-image-input")?.addEventListener("change", event => importImages(event.target.files));
+  const imageDrop = $("#magic-image-drop");
+  if (imageDrop) {
+    imageDrop.ondragover = event => { event.preventDefault(); imageDrop.classList.add("over"); };
+    imageDrop.ondragleave = () => imageDrop.classList.remove("over");
+    imageDrop.ondrop = event => {
+      event.preventDefault();
+      imageDrop.classList.remove("over");
+      importImages(event.dataTransfer.files);
+    };
+  }
+  $("#magic-benchmark-btn")?.addEventListener("click", runBenchmark);
+  $("#magic-render-scenes")?.addEventListener("click", renderAllScenes);
+  $("#magic-montage-btn")?.addEventListener("click", assembleMontage);
+  $("#magic-queue-retry")?.addEventListener("click", async () => {
+    try {
+      await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}/retry-failed`, { method: "POST" });
+      await refreshQueue();
+    } catch (error) { notice(String(error?.message || error)); }
+  });
+  $("#magic-queue-pause")?.addEventListener("click", async () => {
+    try {
+      const paused = !(state.queueData?.paused);
+      await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}/pause`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paused })
+      });
+      await refreshQueue();
+    } catch (error) { notice(String(error?.message || error)); }
+  });
 
   // Resume an interrupted session if one exists
   try {

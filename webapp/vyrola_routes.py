@@ -17,8 +17,14 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from mmv.storage import Storage, identifier, inside, read_json, write_json
+from mmv.vyrola import benchmark as vy_benchmark
 from mmv.vyrola import engine_matrix
+from mmv.vyrola import image_direct, models_registry, render_queue
+from mmv.vyrola import montage as vy_montage
 from mmv.vyrola import safety as safety_mod
+from mmv.vyrola.video_engines import detect_all as detect_video_engines
+from mmv.vyrola.video_engines import machine_profile, select_video_engine
+from mmv.vyrola.video_engines.ffmpeg_motion import FFmpegMotionEngine, motion_from_description
 from mmv.vyrola.continuity import check_continuity
 from mmv.vyrola.diagnostics import run_diagnostics
 from mmv.vyrola.emotion import analyze_song
@@ -127,6 +133,8 @@ class SceneEditBody(BaseModel):
     characters: str | None = None
     singer_id: str = ""
     style_direction: str = ""
+    image_id: str | None = None
+    motion: str | None = None
 
 
 class SceneMoveBody(BaseModel):
@@ -381,7 +389,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
                               action=value.action, camera=value.camera,
                               shot_scale=value.shot_scale, decor=value.decor,
                               characters=value.characters, singer=singer,
-                              style_direction=value.style_direction or None)
+                              style_direction=value.style_direction or None,
+                              image_id=value.image_id, motion=value.motion)
         cached["scenario"] = scenario
         write_json(directory / f"{identifier(value.scenario_id)}.json", cached)
         return {"id": value.scenario_id, "scenario": scenario}
@@ -689,3 +698,288 @@ class _OllamaClient:
 
     def generate(self, model: str, prompt: str, system: str | None = None) -> str:
         return ollama_generate(model, prompt, system=system)
+
+
+# ------------------------------------------------- Phase 4 — Magic Video Engine Universal
+
+class _BenchmarkRequest(BaseModel):
+    image_file: str = Field(description="Image from the personal library used for the 5s test")
+    seconds: float = 5.0
+    engine: str = "ffmpeg_motion"
+
+
+class _QueueSync(BaseModel):
+    scenes: list[dict] = Field(default_factory=list)
+
+
+class _QueueMark(BaseModel):
+    scene_index: int
+    state: str
+    output: str = ""
+    error: str = ""
+
+
+class _QueuePause(BaseModel):
+    paused: bool
+
+
+class _SceneRender(BaseModel):
+    project_id: str = Field(description="Queue/project identifier")
+    scene_index: int
+    image_file: str = Field(description="Personal image (library file) to animate")
+    motion: str = ""
+    seconds: float = 5.0
+    fps: int = 24
+    width: int = 1280
+    height: int = 720
+
+
+class _MontageTrack(BaseModel):
+    path: str = ""
+    kind: str = "music"
+    volume: float = 1.0
+
+
+class _MontageRequest(BaseModel):
+    project_id: str
+    clips: list[str] = Field(default_factory=list)
+    audio_tracks: list[_MontageTrack] = Field(default_factory=list)
+    subtitles: list[dict] = Field(default_factory=list)
+    credits_text: str = ""
+    transition_seconds: float = 0.0
+    master_volume: float = 1.0
+    fade_in: float = 0.0
+    fade_out: float = 1.0
+
+
+class _ModelConfirm(BaseModel):
+    model_id: str
+    confirmed: bool
+
+
+def install_phase4_routes(app: FastAPI, store: Storage) -> None:
+    def render_dir() -> Path:
+        directory = store.home / "vyrola" / "renders"
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    @app.get("/api/vyrola/engines")
+    def engines_auto() -> dict:
+        """MAGIC ENGINE AUTO — real hardware detection + engine statuses."""
+        report = run_diagnostics(store.home, settings=store.settings())
+        profile = machine_profile(report)
+        selection = select_video_engine(profile)
+        selection["detect"] = {"video_engines": detect_video_engines(),
+                               "ai_generation": engine_matrix.matrix()}
+        return selection
+
+    @app.post("/api/vyrola/benchmark")
+    def benchmark_run(value: _BenchmarkRequest) -> dict:
+        """MAGIC BENCHMARK — a real 5s render with measured numbers only."""
+        image = image_direct.image_path(store.home, value.image_file)
+        return vy_benchmark.run_benchmark(store.home, image, seconds=value.seconds,
+                                          engine_name=value.engine)
+
+    @app.get("/api/vyrola/images")
+    def images_list() -> dict:
+        return {"images": image_direct.list_images(store.home),
+                "accepted": sorted(image_direct.ACCEPTED)}
+
+    @app.post("/api/vyrola/images")
+    async def images_add(files: list[UploadFile] = File(default=[])) -> dict:
+        """Magic Image Direct — multi-import originals (never regenerated)."""
+        if not files:
+            raise ValueError("No image received")
+        added = []
+        for upload in files:
+            content = await upload.read()
+            _safety_guard(upload.filename or "", stage="image_import")
+            added.append(image_direct.add_image(store.home, upload.filename or "image.png", content))
+        return {"added": added}
+
+    @app.get("/api/vyrola/images/file/{filename:path}")
+    def images_file(filename: str):
+        path = image_direct.image_path(store.home, filename)
+        if not path.is_file():
+            raise ValueError("Image not found")
+        return FileResponse(path)
+
+    @app.delete("/api/vyrola/images/{filename}")
+    def images_delete(filename: str) -> dict:
+        return image_direct.delete_image(store.home, filename)
+
+    @app.get("/api/vyrola/queue/{project_id}")
+    def queue_view(project_id: str) -> dict:
+        return render_queue.RenderQueue(store.home).view(project_id)
+
+    @app.post("/api/vyrola/queue/{project_id}/sync")
+    def queue_sync(project_id: str, value: _QueueSync) -> dict:
+        queue = render_queue.RenderQueue(store.home)
+        queue.sync_scenes(project_id, value.scenes)
+        return queue.view(project_id)
+
+    @app.post("/api/vyrola/queue/{project_id}/mark")
+    def queue_mark(project_id: str, value: _QueueMark) -> dict:
+        queue = render_queue.RenderQueue(store.home)
+        queue.mark(project_id, value.scene_index, value.state,
+                   output=value.output, error=value.error)
+        return queue.view(project_id)
+
+    @app.post("/api/vyrola/queue/{project_id}/retry-failed")
+    def queue_retry(project_id: str) -> dict:
+        queue = render_queue.RenderQueue(store.home)
+        queue.retry_failed(project_id)
+        return queue.view(project_id)
+
+    @app.post("/api/vyrola/queue/{project_id}/pause")
+    def queue_pause(project_id: str, value: _QueuePause) -> dict:
+        queue = render_queue.RenderQueue(store.home)
+        queue.set_paused(project_id, value.paused)
+        return queue.view(project_id)
+
+    @app.post("/api/vyrola/scene/render")
+    def scene_render(value: _SceneRender) -> dict:
+        """Render one scene clip from a personal image. REAL frames, honest label:
+        camera animation (FFmpeg) unless a real AI engine produced it."""
+        _safety_guard(value.motion, stage="motion_description")
+        if value.seconds <= 0 or value.seconds > 30:
+            raise ValueError("Scene length must be between 0 and 30 seconds")
+        image = image_direct.image_path(store.home, value.image_file)
+        queue = render_queue.RenderQueue(store.home)
+        try:
+            queue.mark(value.project_id, value.scene_index, "running")
+        except ValueError:
+            queue.sync_scenes(value.project_id, [{"index": value.scene_index}])
+            queue.mark(value.project_id, value.scene_index, "running")
+        try:
+            data = FFmpegMotionEngine().render_clip(
+                image, render_dir() / f"{value.project_id}-scene{value.scene_index:03d}.mp4",
+                seconds=value.seconds,
+                motion=motion_from_description(value.motion),
+                fps=value.fps, width=value.width, height=value.height)
+        except ValueError as exc:
+            queue.mark(value.project_id, value.scene_index, "failed", error=str(exc))
+            raise
+        queue.mark(value.project_id, value.scene_index, "done", output=data["output"])
+        return {**data, "camera_animation_warning_en":
+                "Camera animation on a still image — real movement generation "
+                "(walk, gestures) requires an installed AI video engine (WanGP / Phosphene).",
+                "camera_animation_warning_fr":
+                "Animation caméra sur une image fixe — la génération de mouvement réel "
+                "(marche, gestes) nécessite un moteur vidéo IA installé (WanGP / Phosphene)."}
+
+    @app.post("/api/vyrola/montage")
+    def montage_assemble(value: _MontageRequest) -> dict:
+        """Magic Montage — real FFmpeg assembly with multi-track audio mixing."""
+        clips = [inside(store.home, clip) for clip in value.clips]
+        tracks = []
+        for track in value.audio_tracks:
+            path = track.path
+            if path:
+                path = str(inside(store.home, track.path))
+            tracks.append({"path": path, "kind": track.kind, "volume": track.volume})
+        subtitles = None
+        if value.subtitles:
+            subtitles = render_dir() / f"{value.project_id}-subtitles.srt"
+            vy_montage.write_srt(subtitles, value.subtitles)
+        target = store.home / "vyrola" / "exports" / f"{value.project_id}-montage.mp4"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        result = vy_montage.assemble(
+            [str(clip) for clip in clips], target, audio_tracks=tracks,
+            subtitles=subtitles, credits_text=value.credits_text,
+            transition_seconds=value.transition_seconds,
+            master_volume=value.master_volume,
+            fade_in=value.fade_in, fade_out=value.fade_out)
+        result["output"] = str(Path(result["output"]).name)
+        return result
+
+    @app.get("/api/vyrola/renders/{filename}")
+    def renders_file(filename: str):
+        path = inside(render_dir(), filename)
+        if not path.is_file():
+            raise ValueError("Rendered clip not found")
+        return FileResponse(path)
+
+    @app.get("/api/vyrola/exports/{filename}")
+    def exports_file(filename: str):
+        directory = store.home / "vyrola" / "exports"
+        path = inside(directory, filename)
+        if not path.is_file():
+            raise ValueError("Montage not found")
+        return FileResponse(path)
+
+    @app.get("/api/vyrola/models")
+    def models_list() -> dict:
+        """Magic Model Manager — full disclosure BEFORE any download."""
+        return models_registry.list_models(store.home)
+
+    @app.post("/api/vyrola/models/confirm")
+    def models_confirm(value: _ModelConfirm) -> dict:
+        return models_registry.confirm_download(store.home, value.model_id, value.confirmed)
+
+
+class _SimpleScenario(BaseModel):
+    title: str = "Magic Create"
+    description: str = ""
+    project_type: str = "short_film"
+    style_direction: str = "cinematic"
+    duration_seconds: float = 30.0
+    scene_seconds: float = 6.0
+    singer_id: str = ""
+    decor: str = ""
+
+
+def install_musicless_routes(app: FastAPI, store: Storage) -> None:
+    @app.post("/api/vyrola/scenario/simple")
+    def simple_scenario(value: _SimpleScenario) -> dict:
+        """Universal creation WITHOUT music (Phase 4): comedy, short film, ad,
+        social clip, dialogue film… The timeline comes from the chosen duration
+        only — labelled honestly as scripted pacing, not music analysis."""
+        _safety_guard(value.description, value.title, value.decor, stage="request")
+        if not 5 <= value.duration_seconds <= 600:
+            raise ValueError("Duration must be between 5 and 600 seconds")
+        from mmv.vyrola.scenario import build_scenario
+
+        count = max(1, round(value.duration_seconds / max(3.0, value.scene_seconds)))
+        sections = []
+        for index in range(count):
+            start = value.duration_seconds * index / count
+            end = value.duration_seconds * (index + 1) / count
+            energy = 0.35 + 0.3 * ((index % 3) / 2)
+            energy_label = "low" if energy < 0.45 else ("mid" if energy < 0.6 else "high")
+            sections.append({
+                "start_second": round(start, 3), "end_second": round(end, 3),
+                "energy": round(energy, 3), "energy_label": energy_label,
+                "valence": 0.55, "arousal": round(energy, 3),
+                "mood_en": "neutral", "mood_fr": "neutre",
+            })
+        analysis = {"total_seconds": value.duration_seconds, "tempo_bpm": 0,
+                    "sections": sections,
+                    "emotion": {"mood_en": "neutral", "mood_fr": "neutre",
+                                "valence": 0.55, "arousal": 0.5},
+                    "lyrics_timed": [],
+                    "timing_source": "scripted_pacing"}
+        singer = None
+        if value.singer_id:
+            library = SingerLibrary(store.home)
+            try:
+                singer = library.get(value.singer_id)
+            except ValueError:
+                singer = None
+        style_direction = value.style_direction or "cinematic"
+        if value.description:
+            style_direction = f"{style_direction}; {value.description}"
+        scenario = build_scenario(analysis, singer=singer, title=value.title,
+                                  style_direction=style_direction,
+                                  target_scene_seconds=value.scene_seconds,
+                                  decor=value.decor or value.project_type)
+        identifier_value = f"scn-{int(time.time())}-{hashlib.sha1(value.title.encode()).hexdigest()[:6]}"
+        directory = _vyrola_dir(store) / "scenarios"
+        directory.mkdir(parents=True, exist_ok=True)
+        write_json(directory / f"{identifier(identifier_value)}.json",
+                   {"id": identifier_value, "scenario": scenario,
+                    "music_required": False, "project_type": value.project_type,
+                    "description": value.description, "created_at": time.time()})
+        return {"id": identifier_value, "scenario": scenario, "music_required": False,
+                "timing_note_en": "Scene pacing scripted from your duration (no music analysis).",
+                "timing_note_fr": "Découpage scripté à partir de votre durée (sans analyse musicale)."}
