@@ -1,7 +1,11 @@
-// Virtual Singers — permanent library panel (Vyrola).
+// Virtual Singers — permanent library panel (Vyrola) + Magic Singer casting.
+// "Cast in next video" syncs the singer into the Mondo actor cast (no duplicates),
+// selects her in the Music Video project and persists the assignment.
 
 import { $, $$, api, notice } from "./core.js";
 import { t } from "./i18n.js";
+import { loadActors } from "./library.js";
+import { scheduleSave } from "./project.js";
 
 let singers = [];
 let selectedId = "";
@@ -13,6 +17,10 @@ async function loadSingers() {
   singers = data.singers || [];
   renderLibrary();
   renderSingerOptions();
+}
+
+function castCheckbox(singerId) {
+  return document.querySelector(`#cast-checkbox-list input[value="${CSS.escape(singerId)}"]`);
 }
 
 function renderSingerOptions() {
@@ -30,7 +38,7 @@ function renderSingerOptions() {
     option.textContent = singer.name;
     select.append(option);
   }
-  select.value = current;
+  select.value = current || selectedId;
 }
 
 function renderLibrary() {
@@ -53,6 +61,12 @@ function renderLibrary() {
     const tag = document.createElement("span");
     tag.className = "singer-tag";
     tag.textContent = t(`singers.gender.${singer.gender}`, singer.gender);
+    if (castCheckbox(singer.id)?.checked) {
+      const castTag = document.createElement("span");
+      castTag.className = "singer-tag vyrola-cast-ok";
+      castTag.textContent = `✓ ${t("singers.cast_in", "Distribuée dans le clip")}`;
+      title.append(" ", castTag);
+    }
 
     const appearance = document.createElement("p");
     appearance.textContent = singer.appearance || "";
@@ -72,16 +86,19 @@ function renderLibrary() {
     edit.textContent = t("singers.edit", "Edit");
     edit.onclick = () => fillForm(singer);
 
-    const select = document.createElement("button");
-    select.className = "secondary";
-    select.textContent = t("singers.use", "Cast in next video");
-    select.onclick = () => {
-      selectedId = singer.id;
-      renderLibrary();
-      renderRefs();
-      const option = $("#scenario-singer");
-      if (option) option.value = singer.id;
-    };
+    const cast = document.createElement("button");
+    cast.className = "primary";
+    cast.textContent = t("singers.use", "Cast in next video");
+    cast.onclick = () => castSinger(singer, cast);
+
+    actions.append(edit, cast);
+    if (castCheckbox(singer.id)?.checked) {
+      const uncast = document.createElement("button");
+      uncast.className = "quiet";
+      uncast.textContent = t("singers.uncast", "Retirer du clip");
+      uncast.onclick = () => uncastSinger(singer);
+      actions.append(uncast);
+    }
 
     const del = document.createElement("button");
     del.className = "quiet";
@@ -94,11 +111,49 @@ function renderLibrary() {
       await loadSingers();
       renderRefs();
     };
+    actions.append(del);
 
-    actions.append(edit, select, del);
     card.append(title, tag, appearance, voice, refs, actions);
     grid.append(card);
   }
+}
+
+async function castSinger(singer, button) {
+  try {
+    if (button) { button.disabled = true; button.textContent = t("status.working", "Action en cours…"); }
+    const response = await api(`/api/vyrola/singers/${encodeURIComponent(singer.id)}/cast`, { method: "POST" });
+    const data = await response.json();
+    await loadActors();
+    const checkbox = castCheckbox(data.actor.id);
+    if (checkbox && !checkbox.checked) {
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    const option = $("#scenario-singer");
+    if (option) option.value = singer.id;
+    selectedId = singer.id;
+    try { localStorage.setItem("vyrola-cast-singer", singer.id); } catch {}
+    scheduleSave();
+    notice(`✓ ${singer.name} — ${t("singers.cast_ok", "distribuée dans le prochain clip (visible dans l'onglet Clip musical)")}`);
+  } catch (error) {
+    notice(String(error?.message || error));
+  } finally {
+    if (button) { button.disabled = false; button.textContent = t("singers.use", "Cast in next video"); }
+    renderLibrary();
+    renderRefs();
+  }
+}
+
+function uncastSinger(singer) {
+  const checkbox = castCheckbox(singer.id);
+  if (checkbox?.checked) {
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  try { localStorage.removeItem("vyrola-cast-singer"); } catch {}
+  scheduleSave();
+  notice(`${singer.name} — ${t("singers.uncast_ok", "retirée du clip")}`);
+  renderLibrary();
 }
 
 function fillForm(singer) {
@@ -149,19 +204,23 @@ function renderRefs() {
     list.append(wrap);
   }
 
-  const upload = document.createElement("input");
-  upload.type = "file";
-  upload.accept = "image/*";
-  upload.onchange = async () => {
-    if (!upload.files.length) return;
+  const uploadInput = document.createElement("input");
+  uploadInput.type = "file";
+  uploadInput.accept = "image/*";
+  uploadInput.onchange = async () => {
+    if (!uploadInput.files.length) return;
     const body = new FormData();
-    body.append("file", upload.files[0]);
-    await api(`/api/vyrola/singers/${encodeURIComponent(singer.id)}/references`, { method: "POST", body });
-    notice(t("singers.upload", "Add reference image"));
+    body.append("file", uploadInput.files[0]);
+    try {
+      await api(`/api/vyrola/singers/${encodeURIComponent(singer.id)}/references`, { method: "POST", body });
+      notice(t("singers.upload", "Add reference image"));
+    } catch (error) {
+      notice(String(error?.message || error));
+    }
     await loadSingers();
     renderRefs();
   };
-  list.append(upload);
+  list.append(uploadInput);
 }
 
 function initForm() {
@@ -205,7 +264,7 @@ function initForm() {
       await loadSingers();
       renderRefs();
     } catch (error) {
-      notice(error.message);
+      notice(String(error?.message || error));
     }
   };
 }
@@ -215,6 +274,15 @@ export async function initSingers() {
   try {
     await loadSingers();
     renderRefs();
+    let stored = "";
+    try { stored = localStorage.getItem("vyrola-cast-singer") || ""; } catch {}
+    if (stored && singers.some(s => s.id === stored)) {
+      selectedId = stored;
+      const option = $("#scenario-singer");
+      if (option) option.value = stored;
+      renderLibrary();
+      renderRefs();
+    }
   } catch {
     // Server not reachable yet; the panel will load on demand.
   }

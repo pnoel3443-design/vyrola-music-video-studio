@@ -122,6 +122,7 @@ def _scene_prompt(scene: dict, identity_block: str, style_direction: str, title:
         f"{identity_block}\n\n"
         f"SCENE {scene['index'] + 1} — {scene['role_en'].upper()} ({scene['start_second']}s to {scene['end_second']}s, "
         f"section energy {scene['energy_label']}, mood: {scene['mood_en']}).\n"
+        f"Characters: {scene.get('characters', 'virtual singer')}. Decor: {scene.get('decor', 'the set')}.\n"
         f"Shot: {scene['shot_scale']}. Camera: {scene['camera']}. Action: {scene['action']}.\n"
         f"Emotional target: {scene['mood_en']} (valence {scene['valence']}, arousal {scene['arousal']}).\n"
         f"{CONTINUITY_RULES}\n"
@@ -140,6 +141,7 @@ def build_scenario(
     ollama_client=None,
     ollama_model: str | None = None,
     target_scene_seconds: float = 8.0,
+    decor: str = "",
 ) -> dict:
     """Build a full cinematic scenario from an analysis dict.
 
@@ -153,6 +155,8 @@ def build_scenario(
 
     identity_block = (SingerLibrary.identity_prompt_block(singer) if singer
                       else "SINGER IDENTITY: virtual singer, consistent face and styling in every shot.")
+    characters = singer["name"] if singer else "virtual singer"
+    decor_text = decor.strip() or "cinematic music-video set matching the artistic direction"
 
     # Subdivide long sections so scenes stay around target_scene_seconds, aligned on section edges.
     scenes_raw = []
@@ -173,22 +177,34 @@ def build_scenario(
         actions = ENERGY_ACTIONS[section["energy_label"]]
         scene = {
             "index": i,
+            "number": i + 1,
             "start_second": section["start_second"],
             "end_second": section["end_second"],
             "start_frame": round(section["start_second"] * 24),
             "end_frame": round(section["end_second"] * 24),
+            "duration": round(section["end_second"] - section["start_second"], 3),
             "energy": round(energy, 3),
             "energy_label": section["energy_label"],
             "valence": section.get("valence", 0.5),
             "arousal": section.get("arousal", 0.5),
             "mood_en": section.get("mood_en", "neutral"),
             "mood_fr": section.get("mood_fr", "neutre"),
+            "emotion": {
+                "en": section.get("mood_en", "neutral"),
+                "fr": section.get("mood_fr", "neutre"),
+                "valence": round(section.get("valence", 0.5), 3),
+                "arousal": round(section.get("arousal", 0.5), 3),
+            },
             "role_en": role[0],
             "role_fr": role[1],
+            "characters": characters,
+            "decor": decor_text,
             "shot_scale": rng.choice(scales),
             "camera": rng.choice(cameras),
             "action": rng.choice(actions),
             "lyrics_excerpt": "",
+            "state": "planned",
+            "generation_state": "not_generated",
         }
         scene["prompt"] = _scene_prompt(scene, identity_block, style_direction, title)
         scenes.append(scene)
@@ -254,4 +270,63 @@ def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
     identity_block = (SingerLibrary.identity_prompt_block(singer) if singer else scenario.get("identity_block", ""))
     scene["prompt"] = _scene_prompt(scene, identity_block, style_direction or "Cinematic photography.", scenario.get("title", "Untitled song"))
     scene["regenerated"] = True
+    scene["state"] = "regenerated"
+    return scenario
+
+
+def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
+               action: str | None = None, camera: str | None = None,
+               shot_scale: str | None = None, decor: str | None = None,
+               characters: str | None = None,
+               singer: dict | None = None, style_direction: str | None = None) -> dict:
+    """Manual scene editing: override staging fields and/or the prompt text.
+
+    A free-text prompt edit is kept verbatim (the creator's words win); a field
+    edit rebuilds the prompt deterministically so continuity rules stay inside.
+    """
+    if not 0 <= index < len(scenario.get("scenes", [])):
+        raise ValueError("Unknown scene index")
+    scene = scenario["scenes"][index]
+    if prompt is not None:
+        text = prompt.strip()
+        if not text:
+            raise ValueError("Scene prompt cannot be empty")
+        scene["prompt"] = text
+        scene["prompt_edited"] = True
+    for key, value in (("action", action), ("camera", camera), ("shot_scale", shot_scale),
+                       ("decor", decor), ("characters", characters)):
+        if value is not None and str(value).strip():
+            scene[key] = str(value).strip()
+    if prompt is None:
+        identity_block = (SingerLibrary.identity_prompt_block(singer) if singer
+                          else scenario.get("identity_block", ""))
+        scene["prompt"] = _scene_prompt(scene, identity_block,
+                                        style_direction or "Cinematic photography.",
+                                        scenario.get("title", "Untitled song"))
+    scene["state"] = "edited"
+    return scenario
+
+
+def swap_scene_staging(scenario: dict, index: int, offset: int) -> dict:
+    """Move a scene's staging to another time slot (montage edit before rendering).
+
+    Time slots stay anchored to the music (start/end, energy and emotion belong
+    to the slot); only the staging (shot, camera, action, decor, characters,
+    prompt) travels. This keeps every cut beat-locked whatever the order chosen.
+    """
+    scenes = scenario.get("scenes", [])
+    target = index + offset
+    if not (0 <= index < len(scenes) and 0 <= target < len(scenes)):
+        raise ValueError("Cannot move the scene there")
+    staging_keys = ("shot_scale", "camera", "action", "decor", "characters", "prompt",
+                    "prompt_edited", "lyrics_excerpt")
+    for key in staging_keys:
+        left = scenes[index].pop(key, None)
+        right = scenes[target].pop(key, None)
+        if left is not None:
+            scenes[target][key] = left
+        if right is not None:
+            scenes[index][key] = right
+    for scene in (scenes[index], scenes[target]):
+        scene["state"] = "edited"
     return scenario

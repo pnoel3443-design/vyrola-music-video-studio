@@ -24,7 +24,9 @@ from mmv.vyrola.estimates import estimate
 from mmv.vyrola.export import ASPECTS, QUALITIES, export_clip
 from mmv.vyrola.i18n import get_language, languages
 from mmv.vyrola.ollama import detect as detect_ollama, generate as ollama_generate
-from mmv.vyrola.scenario import build_scenario, parse_timed_lyrics, regenerate_scene
+from mmv.vyrola.concert import DEFAULT_CHRISTMAS_CONCERT, build_concert_scenario
+from mmv.vyrola.scenario import (build_scenario, edit_scene, parse_timed_lyrics,
+                                 regenerate_scene, swap_scene_staging)
 from mmv.vyrola.singers import GENDERS, SingerLibrary
 
 
@@ -67,10 +69,41 @@ class ScenarioBody(BaseModel):
     singer_id: str = ""
     style_direction: str = ("Cinematic music-video photography, expressive lighting, "
                             "rich color, rhythmic movement.")
+    decor: str = ""
     seed: int = 42
     use_ollama: bool = False
     ollama_model: str = ""
     target_scene_seconds: float = Field(default=8.0, ge=3.0, le=30.0)
+
+
+class ConcertBody(BaseModel):
+    analysis_id: str = ""
+    title: str = "Christmas Concert"
+    singer_id: str = ""
+    seed: int = 42
+    use_ollama: bool = False
+    ollama_model: str = ""
+    target_scene_seconds: float = Field(default=8.0, ge=3.0, le=30.0)
+    concert: dict = Field(default_factory=dict)
+
+
+class SceneEditBody(BaseModel):
+    scenario_id: str
+    index: int
+    prompt: str | None = None
+    action: str | None = None
+    camera: str | None = None
+    shot_scale: str | None = None
+    decor: str | None = None
+    characters: str | None = None
+    singer_id: str = ""
+    style_direction: str = ""
+
+
+class SceneMoveBody(BaseModel):
+    scenario_id: str
+    index: int
+    offset: int = Field(ge=-50, le=50)
 
 
 class SceneRegenBody(BaseModel):
@@ -171,6 +204,61 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
     def vyrola_singer_reference_get(singer_id: str, filename: str):
         return FileResponse(singers.reference_path(singer_id, filename))
 
+    # -- Magic Singer: bridge into the Mondo cast system ------------------------
+    @app.post("/api/vyrola/singers/{singer_id}/cast")
+    def vyrola_singer_cast(singer_id: str):
+        """Sync a virtual singer into the Mondo actor cast (no duplicates).
+
+        The singer's first reference image becomes the actor reference; name and
+        visual description are kept in sync. The actor then appears in the
+        Music Video cast list and receives all standard Mondo casting features.
+        """
+        from mmv import actors as mondo_actors
+
+        record = singers.get(singer_id)
+        references = record.get("references") or []
+        if not references:
+            raise ValueError(
+                "Ajoutez une image de référence à cette chanteuse pour la distribuer dans le clip "
+                "(Add a reference image to this singer before casting her)")
+        portrait = singers.reference_path(singer_id, references[0])
+        description = record["appearance"]
+        if record.get("identity_notes"):
+            description += f"\nIdentity anchors: {record['identity_notes']}"
+        voice = record.get("voice", {})
+        voice_bits = " · ".join(v for v in (voice.get("timbre"), voice.get("range")) if v)
+        if voice_bits:
+            description += f"\nVoice profile: {voice_bits}"
+        description += "\nWardrobe, hairstyle, face and age stay identical in every scene."
+
+        actor_id = identifier(singer_id)
+        actor_path = store.home / "actors" / actor_id / "actor.json"
+        if actor_path.exists():
+            actor = read_json(actor_path) or {}
+            actor["name"] = record["name"]
+            actor["description"] = description
+            write_json(actor_path, actor)
+            action = "updated"
+        else:
+            actor = mondo_actors.create_actor(store, actor_id, record["name"], description,
+                                              portrait.read_bytes())
+            action = "created"
+        return {"actor": actor, "action": action,
+                "portrait": f"/api/vyrola/singers/{identifier(singer_id)}/references/{references[0]}",
+                "selected_in": "video-form"}
+
+    @app.delete("/api/vyrola/singers/{singer_id}/cast")
+    def vyrola_singer_uncast(singer_id: str):
+        """Remove the singer's cast actor from the next clip (explicit user action)."""
+        import shutil
+
+        actor_id = identifier(singer_id)
+        actor_dir = store.home / "actors" / actor_id
+        if not actor_dir.is_dir():
+            raise ValueError("This singer is not cast in the video.")
+        shutil.rmtree(actor_dir)
+        return {"removed": True, "actor_id": actor_id}
+
     # -- analysis -------------------------------------------------------------
     @app.post("/api/vyrola/analyze")
     def vyrola_analyze(value: AnalyzeBody):
@@ -223,7 +311,7 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
             analysis, singer=singer, style_direction=value.style_direction,
             title=value.title, seed=value.seed, ollama_client=client,
             ollama_model=model if value.use_ollama else None,
-            target_scene_seconds=value.target_scene_seconds,
+            target_scene_seconds=value.target_scene_seconds, decor=value.decor,
         )
         scenario_id = hashlib.sha256(
             (value.title + json.dumps(analysis.get("beat_frames", []), separators=(",", ":")) + str(value.seed)).encode()
@@ -245,6 +333,60 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
         cached["scenario"] = scenario
         write_json(directory / f"{identifier(value.scenario_id)}.json", cached)
         return {"id": value.scenario_id, "scenario": scenario}
+
+    @app.post("/api/vyrola/scenario/scene/edit")
+    def vyrola_scene_edit(value: SceneEditBody):
+        directory = _vyrola_dir(store) / "scenarios"
+        cached = read_json(directory / f"{identifier(value.scenario_id)}.json")
+        if not cached:
+            raise ValueError("Scenario not found")
+        singer = singers.get(value.singer_id) if value.singer_id else None
+        scenario = edit_scene(cached["scenario"], value.index, prompt=value.prompt,
+                              action=value.action, camera=value.camera,
+                              shot_scale=value.shot_scale, decor=value.decor,
+                              characters=value.characters, singer=singer,
+                              style_direction=value.style_direction or None)
+        cached["scenario"] = scenario
+        write_json(directory / f"{identifier(value.scenario_id)}.json", cached)
+        return {"id": value.scenario_id, "scenario": scenario}
+
+    @app.post("/api/vyrola/scenario/scene/move")
+    def vyrola_scene_move(value: SceneMoveBody):
+        directory = _vyrola_dir(store) / "scenarios"
+        cached = read_json(directory / f"{identifier(value.scenario_id)}.json")
+        if not cached:
+            raise ValueError("Scenario not found")
+        scenario = swap_scene_staging(cached["scenario"], value.index, value.offset)
+        cached["scenario"] = scenario
+        write_json(directory / f"{identifier(value.scenario_id)}.json", cached)
+        return {"id": value.scenario_id, "scenario": scenario}
+
+    # -- Magic Concert --------------------------------------------------------
+    @app.get("/api/vyrola/concert/preset")
+    def vyrola_concert_preset():
+        return {"preset": DEFAULT_CHRISTMAS_CONCERT}
+
+    @app.post("/api/vyrola/concert")
+    def vyrola_concert(value: ConcertBody):
+        analysis = _load_analysis(ScenarioBody(analysis_id=value.analysis_id, title=value.title))
+        singer = singers.get(value.singer_id) if value.singer_id else None
+        client = None
+        model = value.ollama_model or detect_ollama().get("suggested_model")
+        if value.use_ollama and model:
+            client = _OllamaClient()
+        scenario = build_concert_scenario(
+            analysis, singer=singer, concert=value.concert, title=value.title,
+            seed=value.seed, ollama_client=client,
+            ollama_model=model if value.use_ollama else None,
+            target_scene_seconds=value.target_scene_seconds,
+        )
+        scenario_id = hashlib.sha256(
+            ("concert" + value.title + str(value.seed) + json.dumps(value.concert, sort_keys=True)).encode()
+        ).hexdigest()[:16]
+        directory = _vyrola_dir(store) / "scenarios"
+        directory.mkdir(exist_ok=True)
+        write_json(directory / f"{scenario_id}.json", {"id": scenario_id, "created_at": time.time(), "scenario": scenario})
+        return {"id": scenario_id, "scenario": scenario}
 
     @app.get("/api/vyrola/scenarios")
     def vyrola_scenarios():
@@ -279,6 +421,49 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
     @app.get("/api/vyrola/diagnostics")
     def vyrola_diagnostics():
         return run_diagnostics(store.home, settings=store.settings())
+
+    @app.get("/api/vyrola/engine-select")
+    def vyrola_engine_select(verify: bool = False):
+        """Smart engine selection from real probes (optionally with smoke tests)."""
+        import os as _os
+
+        from mmv.vyrola.engine_select import select_engines
+
+        settings = store.settings()
+        report = run_diagnostics(store.home, settings=settings)
+        ollama_info = report.get("ollama") or {}
+
+        installed = {"ollama": ollama_info.get("models", [])}
+        # Real model presence in a configured ComfyUI models folder (never downloaded here).
+        comfy_models_dir = ""
+        if settings.get("comfy_input"):
+            candidate = Path(settings["comfy_input"]).expanduser().parent / "models"
+            if candidate.is_dir():
+                comfy_models_dir = str(candidate)
+        video_names, lipsync_names = [], []
+        if comfy_models_dir:
+            for folder, bucket in (("diffusion_models", video_names), ("unet", video_names),
+                                   ("checkpoints", video_names), ("loras", lipsync_names)):
+                target = Path(comfy_models_dir) / folder
+                if target.is_dir():
+                    names = [p.name for p in sorted(target.iterdir())
+                             if p.suffix.lower() in (".safetensors", ".ckpt", ".pt", ".pth")]
+                    bucket.extend(names[:20])
+        installed["comfy_video"] = video_names
+        installed["comfy_lipsync"] = lipsync_names
+
+        smoke: dict = {}
+        if verify and ollama_info.get("available"):
+            model = ollama_info.get("suggested_model")
+            if model:
+                try:
+                    ollama_generate(model, "Reply with the single word: ready", timeout=45)
+                    smoke["ollama"] = True
+                except Exception:
+                    smoke["ollama"] = False
+        result = select_engines(report, settings, installed_models=installed, smoke_tests=smoke)
+        result["comfy_models_dir"] = comfy_models_dir
+        return result
 
     @app.get("/api/vyrola/ollama")
     def vyrola_ollama():

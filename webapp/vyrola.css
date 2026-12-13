@@ -328,3 +328,128 @@ pre {
 
 /* Footer note */
 .sidebar-note { color: var(--muted); }
+
+/* ==== Phase 2 — full-width studio layout & liquid-glass polish ==== */
+main {
+  max-width: none;
+  width: 100%;
+  padding: 28px clamp(20px, 3.2vw, 56px) 40px;
+}
+.shell { grid-template-columns: 242px minmax(0, 1fr); }
+body { font-size: 15px; }
+.intro { font-size: 16.5px; line-height: 1.75; max-width: 860px; }
+label { font-size: 14px; }
+.muted, small, .file-receipt { font-size: 13px; }
+h2 { font-size: 25px; }
+.form-grid { gap: 26px; }
+@media (min-width: 1700px) {
+  .form-grid { grid-template-columns: 1fr 1fr; }
+  .singer-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+}
+[data-theme=dark] .card {
+  background: rgba(12, 24, 48, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+[data-theme=dark] header {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  background: rgba(8, 16, 34, 0.85);
+}
+button { transition: background .15s ease, box-shadow .15s ease, transform .12s ease, opacity .15s ease; }
+.quiet:active, .primary:active, .secondary:active { transform: translateY(1px); }
+input[type=range] { accent-color: var(--v-neon); }
+
+/* ==== Phase 2 — professional timeline ==== */
+.vyrola-timeline-pro {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: rgba(47, 107, 255, 0.05);
+  margin-bottom: 18px;
+}
+.tl-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.tl-controls .quiet { min-width: 42px; font-size: 15px; }
+.tl-clock {
+  font-family: ui-monospace, monospace;
+  font-size: 13.5px;
+  color: var(--v-neon);
+  min-width: 110px;
+}
+.tl-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 0 auto;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.tl-zoom input { width: 170px; margin: 0; }
+.tl-scene-track {
+  display: flex;
+  gap: 6px;
+  min-height: 66px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.tl-block {
+  min-width: 96px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: #fff;
+  cursor: pointer;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  font-size: 11px;
+}
+.tl-block.active {
+  border-color: var(--v-neon);
+  box-shadow: 0 0 0 2px rgba(53, 224, 255, 0.55), 0 8px 22px rgba(47, 107, 255, 0.35);
+}
+.tl-thumb {
+  width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(5, 11, 24, 0.55);
+  border-radius: 7px;
+  font-weight: 700;
+}
+.tl-role { text-transform: uppercase; letter-spacing: 1px; }
+.tl-time { opacity: .8; }
+.tl-selection {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(53, 224, 255, 0.08);
+  border: 1px solid rgba(53, 224, 255, 0.3);
+  font-size: 13px;
+  line-height: 1.9;
+}
+
+/* scene cards */
+.vyrola-scene .vyrola-scene-head { gap: 8px; }
+.scene-edit-form {
+  margin-top: 10px;
+  border-top: 1px dashed var(--line);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scene-edit-form textarea, .scene-edit-form input { font-size: 13.5px; }
+.vyrola-mode-note { margin-bottom: 10px; font-size: 13.5px; }
+
+/* 7 engine statuses */
+.vyrola-badge.installed_tested { background: rgba(52, 211, 153, .16); color: #34d399; border: 1px solid rgba(52, 211, 153, .4); }
+.vyrola-badge.installed_untested { background: rgba(255, 214, 102, .14); color: #ffd666; border: 1px solid rgba(255, 214, 102, .4); }
+.vyrola-badge.theoretical { background: rgba(147, 197, 253, .12); color: #93c5fd; border: 1px solid rgba(147, 197, 253, .35); }
+.vyrola-badge.incompatible { background: rgba(248, 113, 113, .16); color: #f87171; border: 1px solid rgba(248, 113, 113, .4); }
+.vyrola-cast-ok { background: rgba(52, 211, 153, .16) !important; color: #34d399 !important; border-color: rgba(52, 211, 153, .4) !important; }

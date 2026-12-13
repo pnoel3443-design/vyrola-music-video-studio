@@ -1,9 +1,11 @@
 """Local Ollama detection and connection (free, on-device).
 
-Probes the standard local Ollama HTTP API. No key, no cost, no cloud:
-if the server is not running, detection reports it and the pipeline falls back
-to its deterministic modes. Override the endpoint with ``MMV_OLLAMA_URL`` or
-``OLLAMA_HOST`` (values may include or omit a scheme).
+Probes the local Ollama server through its **OpenAI-compatible API** first
+(``/v1/models``, ``/v1/chat/completions`` — the endpoint served at
+``http://127.0.0.1:11434/v1``) and falls back to the native ``/api/*`` API.
+No key, no cost, no cloud: if the server is not running, detection reports it
+and the pipeline falls back to its deterministic modes. Override the endpoint
+with ``MMV_OLLAMA_URL`` or ``OLLAMA_HOST``.
 """
 from __future__ import annotations
 
@@ -27,6 +29,10 @@ def base_url() -> str:
     return raw.rstrip("/")
 
 
+def _openai_url() -> str:
+    return base_url() + "/v1"
+
+
 def _get(path: str, timeout: float = 3.0) -> dict | None:
     try:
         with urllib.request.urlopen(base_url() + path, timeout=timeout) as response:
@@ -35,14 +41,33 @@ def _get(path: str, timeout: float = 3.0) -> dict | None:
         return None
 
 
+def _post(path: str, body: dict, timeout: float) -> dict:
+    request = urllib.request.Request(
+        base_url() + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode())
+
+
 def detect(timeout: float = 3.0) -> dict:
-    """Probe the local Ollama server. Returns availability, version and model list."""
+    """Probe the local Ollama server (OpenAI-compatible first). Reports versions and models."""
     version = _get("/api/version", timeout)
     tags = _get("/api/tags", timeout)
-    models = [m.get("name", "") for m in (tags or {}).get("models", []) if m.get("name")]
+    openai_models = _get("/v1/models", timeout)
+
+    models: list[str] = []
+    if isinstance(tags, dict):
+        models = [m.get("name", "") for m in tags.get("models", []) if m.get("name")]
+    if not models and isinstance(openai_models, dict):
+        models = [m.get("id", "") for m in openai_models.get("data", []) if m.get("id")]
+
     return {
-        "available": bool(version or tags),
+        "available": bool(version or tags or openai_models),
         "url": base_url(),
+        "openai_url": _openai_url(),
+        "openai_compatible": bool(openai_models),
         "version": (version or {}).get("version", ""),
         "models": sorted(models),
         "suggested_model": best_model(models),
@@ -60,20 +85,36 @@ def best_model(models: list[str]) -> str | None:
 
 
 def generate(model: str, prompt: str, *, system: str | None = None, timeout: float = 180.0) -> str:
-    """One non-streaming generation call to the local Ollama server (free)."""
+    """One generation call to the local Ollama server (free).
+
+    Tries the OpenAI-compatible ``/v1/chat/completions`` endpoint first, then the
+    native ``/api/generate`` endpoint. Never fabricates a response: any failure
+    raises ``ValueError`` so callers can fall back to deterministic behaviour.
+    """
+    # 1 — OpenAI-compatible (what llama3.2:latest / qwen2.5vl serve at /v1)
+    try:
+        messages = ([{"role": "system", "content": system}] if system else []) + [
+            {"role": "user", "content": prompt}]
+        data = _post("/v1/chat/completions",
+                     {"model": model, "messages": messages, "stream": False,
+                      "options": {"temperature": 0.7}}, timeout)
+        text = (((data.get("choices") or [{}])[0].get("message")) or {}).get("content", "").strip()
+        if text:
+            return text
+    except Exception as openai_error:      # noqa: BLE001 — fall back to the native API
+        native_error = openai_error
+    else:
+        native_error = None
+
+    # 2 — native Ollama API
     body = {"model": model, "prompt": prompt, "stream": False}
     if system:
         body["system"] = system
-    request = urllib.request.Request(
-        base_url() + "/api/generate",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            data = json.loads(response.read().decode())
+        data = _post("/api/generate", body, timeout)
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise ValueError(f"Ollama call failed: {exc}") from exc
+        detail = f"{native_error or ''} / {exc}".strip(" /")
+        raise ValueError(f"Ollama call failed: {detail}") from exc
     text = (data.get("response") or "").strip()
     if not text:
         raise ValueError("Ollama returned an empty response")

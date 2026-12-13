@@ -105,8 +105,8 @@
   </div>
 </section>
 
-<section id="panel-video" class="panel" data-component="Music Video Panel" data-component-id="panel-video" data-component-source="webapp/index.html"><div class="eyebrow">01 / THE MAIN EVENT</div><h1>Your song.<br><em>A world of its own.</em></h1><p class="intro">Your music drives the cuts. Beat and downbeat detection, energy-aware montage planning and your chosen visual style shape a complete music video.</p>
-<form id="video-form" class="production-form" data-kind="video" data-component="Video Production Form" data-component-id="video-production-form" data-component-source="webapp/index.html"><div class="quick-start-bar"><button type="button" id="quick-start" class="quick-start-btn" data-tooltip="New here? One click picks sensible settings (and a random cast and dance if you have actors) and takes you to the preview. Nothing is rendered or charged until you accept the preview.">Just do the thing! <span>→</span></button><small>Pick a song, then Mondo does the rest. You still approve the preview before anything is made.</small><button type="button" id="start-fresh" class="quiet" data-tooltip="Clear this panel back to its defaults:
+<section id="panel-video" class="panel" data-component="Music Video Panel" data-component-id="panel-video" data-component-source="webapp/index.html"><div class="eyebrow">01 / THE MAIN EVENT</div><h1><span data-i18n="video.title">Your song.</span><br><em data-i18n="video.title_em">A world of its own.</em></h1><p class="intro" data-i18n="video.intro">Your music drives the cuts. Beat and downbeat detection, energy-aware montage planning and your chosen visual style shape a complete music video.</p>
+<form id="video-form" class="production-form" data-kind="video" data-component="Video Production Form" data-component-id="video-production-form" data-component-source="webapp/index.html"><div class="quick-start-bar"><button type="button" id="quick-start" class="quick-start-btn" data-i18n="video.quick" data-tooltip="New here? One click picks sensible settings (and a random cast and dance if you have actors) and takes you to the preview. Nothing is rendered or charged until you accept the preview.">Just do the thing! <span>→</span></button><small>Pick a song, then Mondo does the rest. You still approve the preview before anything is made.</small><button type="button" id="start-fresh" class="quiet" data-tooltip="Clear this panel back to its defaults:
    song, direction, cast, references and storyboard">Start fresh</button></div><div class="form-grid">
   <!-- CARD 1: Core Track & Direction -->
   <div class="card" data-component="Track & Direction Card" data-component-id="card-track-direction" data-component-source="webapp/index.html"><div class="card-title"><span class="step">1</span> Set the direction</div>
@@ -261,8 +261,8 @@
   <!-- ACTION BAR -->
   <div class="action-bar-wrap">
     <div class="action-bar">
-      <button class="primary" type="submit" data-tooltip="Analyze audio, generate shot plan, and preview costs before rendering">Preview production <span>↗</span></button>
-      <small>Review the montage plan, scene descriptions, and estimated charges before rendering.</small>
+      <button class="primary" type="submit" data-i18n="video.preview" data-tooltip="Analyze audio, generate shot plan, and preview costs before rendering">Preview production <span>↗</span></button>
+      <small data-i18n="video.preview_note">Review the montage plan, scene descriptions, and estimated charges before rendering.</small>
     </div>
     <div class="vyrola-estimate-strip">
       <button type="button" id="vyrola-estimate-btn" class="quiet" data-i18n="estimate.run" data-tooltip="Estimate time, memory, render jobs and possible external cost before generating anything. Pure arithmetic — nothing is spent.">Estimate before generating</button>
@@ -601,6 +601,7 @@
     <div class="card">
       <div class="card-title"><span class="step">2</span> <span data-i18n="scenario.generate">Generate the scenario</span></div>
       <label>Title<input id="scenario-title" maxlength="160" placeholder="Untitled song"></label>
+      <label data-i18n="scenario.decor">Decor / setting<input id="scenario-decor" maxlength="600" placeholder="neon rooftop at golden hour, city skyline"></label>
       <label class="check"><input type="checkbox" id="scenario-use-ollama"> Local Ollama enrichment (free, auto-detected)</label>
       <div id="scenario-ollama-status" class="muted"></div>
       <button type="button" id="scenario-generate-btn" class="primary" data-i18n="scenario.generate">Generate the scenario</button>
@@ -610,9 +611,23 @@
   <div class="card">
     <div class="card-title"><span class="step">3</span> <span data-i18n="scenario.timeline">Storyboard timeline</span></div>
     <div id="scenario-synopsis" class="vyrola-synopsis" hidden></div>
-    <div class="vyrola-waveform-wrap">
-      <div class="vyrola-waveform-label" data-i18n="scenario.waveform">Audio waveform</div>
-      <canvas id="scenario-waveform" height="90"></canvas>
+    <div class="vyrola-timeline-pro">
+      <div class="tl-controls">
+        <button type="button" id="tl-play" class="quiet" data-tooltip="Lecture">▶</button>
+        <button type="button" id="tl-pause" class="quiet" data-tooltip="Pause">⏸</button>
+        <button type="button" id="tl-stop" class="quiet" data-tooltip="Arrêt">⏹</button>
+        <span id="tl-clock" class="tl-clock">0:00 / 0:00</span>
+        <label class="tl-zoom">🔍 <span data-i18n="scenario.zoom">Zoom</span>
+          <input type="range" id="tl-zoom" min="20" max="400" step="10" value="80">
+        </label>
+      </div>
+      <div class="vyrola-waveform-wrap">
+        <div class="vyrola-waveform-label" data-i18n="scenario.waveform">Audio waveform + music track</div>
+        <div id="tl-waveform"></div>
+      </div>
+      <div class="vyrola-waveform-label" data-i18n="scenario.scene_track">🎬 Scene track (click a block to select)</div>
+      <div id="tl-scene-track" class="tl-scene-track"></div>
+      <div id="tl-selection" class="tl-selection" hidden></div>
     </div>
     <div id="scenario-timeline" class="vyrola-timeline"></div>
     <div id="scenario-scenes" class="vyrola-scenes"></div>
@@ -625,9 +640,30 @@
       <pre id="diagnostics-out" class="vyrola-diagnostics-out" hidden></pre>
     </div>
     <div class="card">
+      <h2>🎛 <span data-i18n="engines.smart">Smart engine selection</span></h2>
+      <p class="muted" data-i18n="engines.smart_intro">What really runs on this machine — detected live, never assumed.</p>
+      <button type="button" id="engine-select-btn" class="secondary" data-i18n="engines.detect">Detect engines</button>
+      <div id="engine-select-out" class="vyrola-matrix"></div>
+    </div>
+    <div class="card">
       <h2 data-i18n="engine_matrix.title">Engine compatibility</h2>
       <p class="muted" data-i18n="engine_matrix.intro">Verified engines and honest limits for Mac M2 16 GB and Windows 11.</p>
       <div id="engine-matrix-out" class="vyrola-matrix"></div>
+    </div>
+    <div class="card" id="concert-card">
+      <h2>🎻 <span data-i18n="concert.title">Magic Concert — concert preparation</span></h2>
+      <p class="muted" data-i18n="concert.intro">Prepare a cinematic concert scenario (singer, orchestra, stage, lights). Usable without any video engine.</p>
+      <div class="vyrola-voice-grid">
+        <label><span data-i18n="concert.venue">Venue</span><input id="concert-venue" value="a magnificent theatre"></label>
+        <label><span data-i18n="concert.lighting">Lighting</span><input id="concert-lighting" value="warm golden light with soft emerald accents"></label>
+        <label><span data-i18n="concert.violins">Violinists</span><input id="concert-violins" type="number" min="0" max="40" value="12"></label>
+        <label><span data-i18n="concert.cellos">Cellists</span><input id="concert-cellos" type="number" min="0" max="24" value="6"></label>
+        <label><span data-i18n="concert.pianists">Pianists</span><input id="concert-pianists" type="number" min="0" max="4" value="1"></label>
+        <label><span data-i18n="concert.choir">Choir singers</span><input id="concert-choir" type="number" min="0" max="60" value="8"></label>
+      </div>
+      <label><span data-i18n="concert.decor">Decor</span><textarea id="concert-decor" rows="2">red velvet and emerald green curtains, golden arches, illuminated fir trees, candle-style chandeliers</textarea></label>
+      <label class="check"><input type="checkbox" id="concert-audience" checked> <span data-i18n="concert.audience">Audience</span></label>
+      <button type="button" id="concert-generate-btn" class="primary" data-i18n="concert.generate">Generate the concert scenario</button>
     </div>
   </div>
 </section>
