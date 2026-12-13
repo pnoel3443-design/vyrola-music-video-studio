@@ -8,7 +8,7 @@
 // timeline, and reports any console error or failed network request (404s).
 //
 // Requirements (one time):   npm i -D playwright && npx playwright install chromium
-// Default base URL:          http://127.0.0.1:8000
+// Default base URL:          http://127.0.0.1:8091
 // A test MP3 can be given with:  TEST_MP3=/path/to/song.mp3 node tools/browser-check.mjs
 //
 // This tool never spends money and never downloads models.
@@ -17,7 +17,7 @@ import { chromium } from "playwright";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
-const base = process.argv[2] || "http://127.0.0.1:8000";
+const base = process.argv[2] || "http://127.0.0.1:8091";
 const songPath = process.env.TEST_MP3 || "";
 const results = [];
 const problems = [];
@@ -45,7 +45,18 @@ try {
   const htmlLang = await page.getAttribute("html", "lang");
   record("language applied", !!htmlLang, `lang=${htmlLang}`);
 
-  // 3. scenario panel visible
+  // 2b. Magic Create mode is the default and the mode switch works (Phase 3)
+  record("magic panel visible by default", await page.isVisible("#panel-magic"));
+  record("config step visible", await page.isVisible("#magic-create-storyboard"));
+  await page.click("#mode-pro");
+  await page.waitForTimeout(300);
+  record("switch to Studio Pro", !(await page.isVisible("#panel-magic")));
+  await page.click("#mode-magic");
+  await page.waitForTimeout(300);
+  record("switch back to Magic Create", await page.isVisible("#panel-magic"));
+
+  // 3. scenario panel (Studio Pro) visible
+  await page.click("#mode-pro");
   await page.click('.nav[data-panel="scenario"]');
   await page.waitForTimeout(300);
   record("scenario panel opens", await page.isVisible("#scenario-analyze-btn"));
@@ -72,6 +83,23 @@ try {
       record("timeline blocks rendered", (await page.locator(".tl-block").count()) > 0);
     } catch {
       record("scenario generation", false, "no scene cards appeared");
+    }
+
+    // 5b. Magic Create flow (Phase 3): import → create storyboard → validate → video
+    await page.click("#mode-magic");
+    await page.waitForTimeout(300);
+    await page.setInputFiles("#magic-song-input", resolve(songPath));
+    await page.waitForTimeout(1500);
+    await page.click("#magic-create-storyboard");
+    try {
+      await page.waitForSelector(".magic-scene-card", { timeout: 120000 });
+      const count = await page.locator(".magic-scene-card").count();
+      record("magic storyboard cards", count > 0, `${count} cards`);
+      await page.click("#magic-validate-video");
+      await page.waitForTimeout(500);
+      record("magic video step opens", await page.isVisible("#magic-gen-all"));
+    } catch {
+      record("magic storyboard flow", false, "magic cards never appeared");
     }
   } else {
     results.push("--  skipped the MP3 chain: set TEST_MP3=/path/to/song.mp3 to run it");

@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field
 
 from mmv.storage import Storage, identifier, inside, read_json, write_json
 from mmv.vyrola import engine_matrix
+from mmv.vyrola import safety as safety_mod
+from mmv.vyrola.continuity import check_continuity
 from mmv.vyrola.diagnostics import run_diagnostics
 from mmv.vyrola.emotion import analyze_song
 from mmv.vyrola.estimates import estimate
@@ -25,7 +27,9 @@ from mmv.vyrola.export import ASPECTS, QUALITIES, export_clip
 from mmv.vyrola.i18n import get_language, languages
 from mmv.vyrola.ollama import detect as detect_ollama, generate as ollama_generate
 from mmv.vyrola.concert import DEFAULT_CHRISTMAS_CONCERT, build_concert_scenario
-from mmv.vyrola.scenario import (build_scenario, edit_scene, parse_timed_lyrics,
+from mmv.vyrola.projects import ProjectStore
+from mmv.vyrola.scenario import (add_scene, build_scenario, delete_scene, edit_scene,
+                                 duplicate_scene, lock_scene, parse_timed_lyrics,
                                  regenerate_scene, swap_scene_staging)
 from mmv.vyrola.singers import GENDERS, SingerLibrary
 
@@ -34,6 +38,31 @@ def _vyrola_dir(store: Storage) -> Path:
     directory = store.home / "vyrola"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
+
+
+def _safety_guard(*texts: str, stage: str = "request") -> None:
+    """Magic Safety: essential text control — always on, never disableable.
+
+    Raises a bilingual, explanatory error (without repeating the offending
+    content) when a prohibited category is detected.
+    """
+    combined = "\n".join(text for text in texts if text)
+    report = safety_mod.check_text(combined, stage=stage)
+    if not report.allowed:
+        raise ValueError(f"{report.message_fr} / {report.message_en}")
+
+
+def _ffmpeg_exe() -> str:
+    import shutil as _shutil
+
+    found = _shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:                              # pragma: no cover
+        raise ValueError("FFmpeg is required for this action — install it first.") from exc
 
 
 class SingerBody(BaseModel):
@@ -131,6 +160,8 @@ class ExportBody(BaseModel):
     aspect: str = "16:9"
     quality: str = "full_hd"
     dry_run: bool = False
+    ai_generated: bool = True
+    attested: bool = False
 
 
 def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
@@ -266,6 +297,7 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
         if not song.is_file():
             raise ValueError("Song not found — upload it first")
         lyrics = value.lyrics.strip()
+        _safety_guard(lyrics, stage="request")
         digest = hashlib.sha256(song.read_bytes()).hexdigest()
         cache = _vyrola_dir(store) / "analysis" / f"{digest}.json"
         cache.parent.mkdir(exist_ok=True)
@@ -299,6 +331,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
     # -- scenario --------------------------------------------------------------
     @app.post("/api/vyrola/scenario")
     def vyrola_scenario(value: ScenarioBody):
+        _safety_guard(value.title, value.style_direction, value.decor,
+                      value.lyrics, stage="scenario")
         analysis = _load_analysis(value)
         singer = None
         if value.singer_id:
@@ -336,6 +370,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
 
     @app.post("/api/vyrola/scenario/scene/edit")
     def vyrola_scene_edit(value: SceneEditBody):
+        _safety_guard(value.prompt, value.action, value.decor, value.characters,
+                      stage="prompt")
         directory = _vyrola_dir(store) / "scenarios"
         cached = read_json(directory / f"{identifier(value.scenario_id)}.json")
         if not cached:
@@ -368,6 +404,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
 
     @app.post("/api/vyrola/concert")
     def vyrola_concert(value: ConcertBody):
+        _safety_guard(value.title, json.dumps(value.concert, ensure_ascii=False),
+                      stage="scenario")
         analysis = _load_analysis(ScenarioBody(analysis_id=value.analysis_id, title=value.title))
         singer = singers.get(value.singer_id) if value.singer_id else None
         client = None
@@ -465,6 +503,133 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
         result["comfy_models_dir"] = comfy_models_dir
         return result
 
+    # -- Magic Safety (NEXORA shared moderation) -------------------------------
+    @app.get("/api/vyrola/safety/status")
+    def vyrola_safety_status():
+        return {
+            "engine": safety_mod.SAFETY_VERSION,
+            "guards": safety_mod.moderation_guards(),
+            "visual": safety_mod.check_visual_capability(False),
+        }
+
+    @app.post("/api/vyrola/safety/check")
+    def vyrola_safety_check(value: dict):
+        text = str(value.get("text", ""))
+        stage = str(value.get("stage", "request"))
+        _safety_guard(text, stage=stage)
+        return safety_mod.check_text(text, stage=stage).as_dict()
+
+    # -- Magic Project (autosave, library, undo/redo, resume) -------------------
+    @app.get("/api/vyrola/projects")
+    def vyrola_projects():
+        return {"projects": ProjectStore(store.home).list()}
+
+    @app.post("/api/vyrola/projects")
+    def vyrola_project_upsert(value: dict):
+        _safety_guard(str(value.get("title", "")), stage="request")
+        return ProjectStore(store.home).upsert(value)
+
+    @app.get("/api/vyrola/projects/{project_id}")
+    def vyrola_project_get(project_id: str):
+        return ProjectStore(store.home).get(identifier(project_id))
+
+    @app.delete("/api/vyrola/projects/{project_id}")
+    def vyrola_project_delete(project_id: str):
+        return ProjectStore(store.home).delete(identifier(project_id))
+
+    @app.post("/api/vyrola/projects/{project_id}/undo")
+    def vyrola_project_undo(project_id: str):
+        return ProjectStore(store.home).undo(identifier(project_id))
+
+    @app.post("/api/vyrola/projects/{project_id}/redo")
+    def vyrola_project_redo(project_id: str):
+        return ProjectStore(store.home).redo(identifier(project_id))
+
+    @app.get("/api/vyrola/projects/{project_id}/resume")
+    def vyrola_project_resume(project_id: str):
+        return ProjectStore(store.home).resume(identifier(project_id))
+
+    # -- storyboard scene operations (Magic Storyboard) -------------------------
+    def _load_scenario_cached(scenario_id: str) -> tuple[dict, Path]:
+        directory = _vyrola_dir(store) / "scenarios"
+        path = directory / f"{identifier(scenario_id)}.json"
+        cached = read_json(path)
+        if not cached:
+            raise ValueError("Scenario not found")
+        return cached, path
+
+    @app.post("/api/vyrola/scenario/scene/duplicate")
+    def vyrola_scene_duplicate(value: SceneMoveBody):
+        cached, path = _load_scenario_cached(value.scenario_id)
+        scenario = duplicate_scene(cached["scenario"], value.index)
+        cached["scenario"] = scenario
+        write_json(path, cached)
+        return {"id": value.scenario_id, "scenario": scenario}
+
+    @app.post("/api/vyrola/scenario/scene/add")
+    def vyrola_scene_add(value: SceneRegenBody):
+        cached, path = _load_scenario_cached(value.scenario_id)
+        singer = singers.get(value.singer_id) if value.singer_id else None
+        scenario = add_scene(cached["scenario"], value.index, seed=value.seed,
+                             singer=singer, style_direction=value.style_direction or None)
+        cached["scenario"] = scenario
+        write_json(path, cached)
+        return {"id": value.scenario_id, "scenario": scenario}
+
+    @app.post("/api/vyrola/scenario/scene/delete")
+    def vyrola_scene_delete(value: SceneMoveBody):
+        cached, path = _load_scenario_cached(value.scenario_id)
+        scenario = delete_scene(cached["scenario"], value.index)
+        cached["scenario"] = scenario
+        write_json(path, cached)
+        return {"id": value.scenario_id, "scenario": scenario}
+
+    @app.post("/api/vyrola/scenario/scene/lock")
+    def vyrola_scene_lock(value: dict):
+        scenario_id = str(value.get("scenario_id", ""))
+        index = int(value.get("index", -1))
+        locked = bool(value.get("locked", True))
+        cached, path = _load_scenario_cached(scenario_id)
+        scenario = lock_scene(cached["scenario"], index, locked)
+        cached["scenario"] = scenario
+        write_json(path, cached)
+        return {"id": scenario_id, "scenario": scenario}
+
+    @app.post("/api/vyrola/scenario/continuity")
+    def vyrola_continuity(value: dict):
+        cached, _ = _load_scenario_cached(str(value.get("scenario_id", "")))
+        return check_continuity(cached["scenario"])
+
+    # -- Magic Video helpers (real FFmpeg trims for test extracts) ---------------
+    @app.post("/api/vyrola/magic/trim")
+    def vyrola_magic_trim(value: dict):
+        """Trim the imported song to a span with real FFmpeg (test extracts).
+
+        body: {song, start?, end?, seconds?} -> {song, duration}
+        """
+        import subprocess
+
+        song_name = inside(store.home / "uploads", str(value.get("song", "")))
+        if not song_name.is_file():
+            raise ValueError("Song not found — upload it first")
+        start = max(0.0, float(value.get("start") or 0.0))
+        if value.get("seconds"):
+            end = start + max(3.0, min(60.0, float(value["seconds"])))
+        else:
+            end = float(value.get("end") or (start + 10.0))
+        if end <= start:
+            raise ValueError("The end must be after the start")
+        digest = hashlib.sha256(f"{song_name.name}-{start}-{end}".encode()).hexdigest()[:12]
+        target = store.home / "uploads" / f"trim-{digest}.mp3"
+        if not target.is_file():
+            command = [_ffmpeg_exe(), "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}",
+                       "-i", str(song_name), "-codec:a", "libmp3lame", "-b:a", "192k", str(target)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode != 0:
+                raise ValueError("FFmpeg could not trim the song — check the FFmpeg installation.")
+        return {"song": target.name, "start": start, "end": end,
+                "duration": round(end - start, 3)}
+
     @app.get("/api/vyrola/ollama")
     def vyrola_ollama():
         return detect_ollama()
@@ -491,6 +656,16 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
 
     @app.post("/api/vyrola/export")
     def vyrola_export(value: ExportBody):
+        # Magic Safety — essential text control at export, then the honest
+        # visual-verification gate: without a detector, the user must attest.
+        _safety_guard(value.source, stage="export")
+        visual = safety_mod.check_visual_capability(False)
+        if value.ai_generated and not value.attested:
+            raise ValueError(
+                "Confirmez avoir regardé la vidéo avant export (la modération visuelle "
+                "automatique n'est pas disponible sur cette machine). / Confirm you have "
+                "watched the video before export (automatic visual moderation is not "
+                "available on this machine).")
         if value.aspect not in ASPECTS:
             raise ValueError(f"Unknown aspect — choose one of {', '.join(ASPECTS)}")
         if value.quality not in QUALITIES:
@@ -499,8 +674,13 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
         if not source.is_file():
             raise ValueError("Source video not found")
         target = store.home / "exports" / f"{source.stem}-{value.aspect.replace(':', 'x')}-{value.quality}.mp4"
-        result = export_clip(source, target, value.aspect, value.quality, dry_run=value.dry_run)
+        result = export_clip(source, target, value.aspect, value.quality,
+                             ffmpeg=_ffmpeg_exe(), dry_run=value.dry_run)
         result["output"] = str(Path(result["output"]).name)
+        result["safety"] = {"text_checked": True, "visual_checked": False,
+                            "attested": value.attested,
+                            "visual_message_en": visual["message_en"],
+                            "visual_message_fr": visual["message_fr"]}
         return result
 
 

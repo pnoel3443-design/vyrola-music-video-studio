@@ -45,6 +45,11 @@ function initExport() {
       return;
     }
     try {
+      // Magic Safety: honest pre-export attestation (no visual detector locally).
+      const attested = confirm(
+        "Confirmez avoir regardé la vidéo avant export (la modération visuelle automatique n'est pas disponible).\n" +
+        "Confirm you have watched the video before export (automatic visual moderation is not available).");
+      if (!attested) return;
       button.disabled = true;
       if (status) status.textContent = "…";
       const response = await api("/api/vyrola/export", {
@@ -53,13 +58,16 @@ function initExport() {
         body: JSON.stringify({
           source,
           aspect: $("#vyrola-export-aspect")?.value || "16:9",
-          quality: $("#vyrola-export-quality")?.value || "full_hd"
+          quality: $("#vyrola-export-quality")?.value || "full_hd",
+          ai_generated: true,
+          attested: true
         })
       });
       const result = await response.json();
       if (status) {
+        const qualityLabel = result.label_en ? ` — ${result.label_en}` : "";
         status.textContent = result.ran
-          ? `✓ ${result.output} (${(result.bytes / 1024 / 1024).toFixed(1)} MB)`
+          ? `✓ ${result.output} (${(result.bytes / 1024 / 1024).toFixed(1)} MB)${qualityLabel}`
           : result.command.join(" ");
       }
       notice("Export complete");

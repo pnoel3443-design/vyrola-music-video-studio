@@ -10,7 +10,7 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 
-const base = process.argv[2] || "http://127.0.0.1:8000";
+const base = process.argv[2] || "http://127.0.0.1:8091";
 const outDir = process.argv[3] || "docs/screenshots";
 mkdirSync(outDir, { recursive: true });
 

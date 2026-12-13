@@ -11,6 +11,7 @@ a fully offline machine.
 """
 from __future__ import annotations
 
+import copy
 import random
 import re
 
@@ -259,6 +260,8 @@ def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
     """Regenerate one scene's staging and prompt in place (individual scene re-roll)."""
     if not 0 <= index < len(scenario.get("scenes", [])):
         raise ValueError("Unknown scene index")
+    if scenario["scenes"][index].get("locked"):
+        raise ValueError("This scene is locked — unlock it first")
     scene = scenario["scenes"][index]
     rng = random.Random((seed if seed is not None else scenario.get("seed", 42)) + index * 7 + 1)
     scales = _pick(SHOT_SCALES_BY_ENERGY, scene["energy"])
@@ -286,6 +289,8 @@ def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
     """
     if not 0 <= index < len(scenario.get("scenes", [])):
         raise ValueError("Unknown scene index")
+    if scenario["scenes"][index].get("locked"):
+        raise ValueError("This scene is locked — unlock it first")
     scene = scenario["scenes"][index]
     if prompt is not None:
         text = prompt.strip()
@@ -318,6 +323,8 @@ def swap_scene_staging(scenario: dict, index: int, offset: int) -> dict:
     target = index + offset
     if not (0 <= index < len(scenes) and 0 <= target < len(scenes)):
         raise ValueError("Cannot move the scene there")
+    if scenes[index].get("locked") or scenes[target].get("locked"):
+        raise ValueError("A locked scene cannot move — unlock it first")
     staging_keys = ("shot_scale", "camera", "action", "decor", "characters", "prompt",
                     "prompt_edited", "lyrics_excerpt")
     for key in staging_keys:
@@ -329,4 +336,104 @@ def swap_scene_staging(scenario: dict, index: int, offset: int) -> dict:
             scenes[index][key] = right
     for scene in (scenes[index], scenes[target]):
         scene["state"] = "edited"
+    return scenario
+
+
+# ---------------------------------------------------------------------------
+# Storyboard scene operations (Phase 3 — Magic Storyboard)
+# ---------------------------------------------------------------------------
+def _reindex(scenario: dict) -> None:
+    scenes = scenario.get("scenes", [])
+    for i, scene in enumerate(scenes):
+        scene["index"] = i
+        scene["number"] = i + 1
+    scenario["scene_count"] = len(scenes)
+
+
+def _set_span(scene: dict, start: float, end: float) -> None:
+    scene["start_second"] = round(start, 3)
+    scene["end_second"] = round(end, 3)
+    scene["start_frame"] = round(start * 24)
+    scene["end_frame"] = round(end * 24)
+    scene["duration"] = round(end - start, 3)
+
+
+def lock_scene(scenario: dict, index: int, locked: bool = True) -> dict:
+    """Lock/unlock a scene: locked scenes resist edits, moves and regenerations."""
+    scenes = scenario.get("scenes", [])
+    if not 0 <= index < len(scenes):
+        raise ValueError("Unknown scene index")
+    scenes[index]["locked"] = bool(locked)
+    return scenario
+
+
+def duplicate_scene(scenario: dict, index: int) -> dict:
+    """Duplicate a scene into the second half of its time slot (beat-lock kept).
+
+    The slot is split at its midpoint: outer cut points stay on the musical
+    grid, the new internal cut is the slot midpoint (documented honestly)."""
+    scenes = scenario.get("scenes", [])
+    if not 0 <= index < len(scenes):
+        raise ValueError("Unknown scene index")
+    if scenes[index].get("locked"):
+        raise ValueError("This scene is locked — unlock it first")
+    scene = scenes[index]
+    if scene["end_second"] - scene["start_second"] < 2.0:
+        raise ValueError("This scene is too short to duplicate")
+    mid = (scene["start_second"] + scene["end_second"]) / 2
+    original_end = scene["end_second"]
+    _set_span(scene, scene["start_second"], mid)
+    clone = copy.deepcopy(scene)
+    _set_span(clone, mid, original_end)
+    clone["state"] = "duplicated"
+    clone["generation_state"] = "not_generated"
+    scenes.insert(index + 1, clone)
+    _reindex(scenario)
+    return scenario
+
+
+def add_scene(scenario: dict, index: int, *, seed: int | None = None,
+              singer: dict | None = None, style_direction: str | None = None) -> dict:
+    """Add a new scene by splitting the selected slot; fresh staging is rolled."""
+    scenes = scenario.get("scenes", [])
+    if not 0 <= index < len(scenes):
+        raise ValueError("Unknown scene index")
+    if scenes[index].get("locked"):
+        raise ValueError("This scene is locked — unlock it first")
+    scene = scenes[index]
+    if scene["end_second"] - scene["start_second"] < 2.0:
+        raise ValueError("This scene is too short to split")
+    mid = (scene["start_second"] + scene["end_second"]) / 2
+    end = scene["end_second"]
+    _set_span(scene, scene["start_second"], mid)
+    clone = copy.deepcopy(scene)
+    _set_span(clone, mid, end)
+    clone["state"] = "added"
+    clone["generation_state"] = "not_generated"
+    clone.pop("prompt_edited", None)
+    scenes.insert(index + 1, clone)
+    _reindex(scenario)
+    regenerate_scene(scenario, index + 1, seed=seed, singer=singer, style_direction=style_direction)
+    scenes[index + 1]["state"] = "added"
+    return scenario
+
+
+def delete_scene(scenario: dict, index: int) -> dict:
+    """Delete a scene and merge its span back into the neighbour (coverage kept)."""
+    scenes = scenario.get("scenes", [])
+    if not 0 <= index < len(scenes):
+        raise ValueError("Unknown scene index")
+    if scenes[index].get("locked"):
+        raise ValueError("This scene is locked — unlock it first")
+    if len(scenes) < 2:
+        raise ValueError("A scenario keeps at least one scene")
+    scene = scenes.pop(index)
+    neighbor_index = index - 1 if index > 0 else 0
+    neighbor = scenes[neighbor_index]
+    if index > 0:
+        _set_span(neighbor, neighbor["start_second"], scene["end_second"])
+    else:
+        _set_span(neighbor, scene["start_second"], neighbor["end_second"])
+    neighbor["state"] = "edited"
+    _reindex(scenario)
     return scenario

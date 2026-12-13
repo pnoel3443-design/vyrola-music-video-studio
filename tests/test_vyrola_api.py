@@ -112,13 +112,17 @@ def test_export_over_http_dry_run(client, tmp_path):
     uploads.mkdir(exist_ok=True)
     source = uploads / "clip.mp4"
     source.write_bytes(b"\x00" * 32)
-    response = client.post("/api/vyrola/export", json={"source": "uploads/clip.mp4", "aspect": "4:5", "dry_run": True})
+    # Phase 3: AI-content exports require the honest pre-export attestation.
+    gated = client.post("/api/vyrola/export", json={"source": "uploads/clip.mp4", "aspect": "4:5", "dry_run": True})
+    assert gated.status_code == 400
+    response = client.post("/api/vyrola/export", json={"source": "uploads/clip.mp4", "aspect": "4:5",
+                                                       "dry_run": True, "attested": True})
     assert response.status_code == 200
     result = response.json()
     assert result["dry_run"] is True
     assert any("scale=1080:1350" in part for part in result["command"])
 
-    denied = client.post("/api/vyrola/export", json={"source": "../etc/passwd", "dry_run": True})
+    denied = client.post("/api/vyrola/export", json={"source": "../etc/passwd", "dry_run": True, "attested": True})
     assert denied.status_code == 400
 
 

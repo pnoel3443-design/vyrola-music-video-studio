@@ -17,6 +17,10 @@
   <button type="button" id="theme-toggle" class="secondary" aria-label="Dark mode" aria-pressed="true">Dark mode</button>
   <div class="protocol-badges"><button type="button" class="oap-badge oap-help-btn" data-tooltip="Open Actor Protocol specification version supported by this studio — Click for guide and details">OAP <span id="oap-version"></span> <span class="oap-badge-info">&#x2139;&#xFE0F;</span></button>
   <button type="button" class="oap-badge opp-help-btn" data-tooltip="Open Prop Protocol version supported by this studio — Click for guide and details">OPP <span id="opp-version"></span> <span class="oap-badge-info">&#x2139;&#xFE0F;</span></button></div></div></header>
+<div class="mode-switch" role="tablist" aria-label="Mode">
+  <button type="button" id="mode-magic" class="mode-btn active" data-i18n-tooltip="tip.mode_magic" data-i18n="mode.magic">Magic Create</button>
+  <button type="button" id="mode-pro" class="mode-btn" data-i18n-tooltip="tip.mode_pro" data-i18n="mode.pro">Studio Pro</button>
+</div>
 <div class="shell">
 <aside data-component="Navigation Sidebar" data-component-id="nav-sidebar" data-component-source="webapp/index.html" data-tooltip-position="right"><div class="nav-label" data-i18n="nav.section">YOUR STUDIO</div><nav aria-label="Studio sections">
   <button class="nav active" data-panel="video" data-i18n="nav.video" data-tooltip="Create a beat-driven music video from your uploaded song">Music Video <span>01</span></button>
@@ -105,8 +109,154 @@
   </div>
 </section>
 
+<section id="panel-magic" class="panel magic-panel">
+  <div class="magic-stepper">
+    <button type="button" class="magic-step-chip active" data-step="config"><span>1</span> <span data-i18n="magic.step_config">Configuration</span></button>
+    <span class="magic-step-arrow">→</span>
+    <button type="button" class="magic-step-chip" data-step="storyboard"><span>2</span> <span data-i18n="magic.step_storyboard">Storyboard</span></button>
+    <span class="magic-step-arrow">→</span>
+    <button type="button" class="magic-step-chip" data-step="video"><span>3</span> <span data-i18n="magic.step_video">Vidéo</span></button>
+    <div class="magic-save-state" id="magic-save-state" data-i18n="magic.saved">Projet enregistré automatiquement</div>
+  </div>
+
+  <!-- ================= STEP 1 — CONFIGURATION ================= -->
+  <div id="magic-step-config">
+    <div class="magic-hero">
+      <h1><span data-i18n="magic.hero_a">J'importe ma chanson.</span><br><em data-i18n="magic.hero_b">Le studio s'occupe du reste.</em></h1>
+      <p class="intro" data-i18n="magic.hero_intro">Aucun jargon, aucun modèle IA à choisir : glissez votre musique, choisissez votre univers, et créez votre storyboard.</p>
+    </div>
+
+    <div class="magic-config-grid">
+      <div class="magic-preview-card">
+        <div class="magic-preview-title" data-i18n="magic.music">🎵 Ma musique</div>
+        <div id="magic-drop" class="magic-drop" data-i18n="magic.drop">Glissez votre fichier ici (MP3, WAV, FLAC, M4A) — ou cliquez pour choisir</div>
+        <input type="file" id="magic-song-input" accept="audio/*" hidden>
+        <audio id="magic-audio" controls hidden></audio>
+        <canvas id="magic-waveform" height="72" hidden></canvas>
+        <div class="magic-song-meta" id="magic-song-meta" hidden>
+          <span id="magic-song-name"></span>
+          <span id="magic-song-duration" class="vyrola-chip"></span>
+        </div>
+        <div class="magic-span-row" id="magic-span-row" hidden>
+          <label>▶ <span data-i18n="magic.span_start">Début</span> <input type="number" id="magic-start" min="0" step="0.5" value="0"></label>
+          <label>⏹ <span data-i18n="magic.span_end">Fin</span> <input type="number" id="magic-end" min="0" step="0.5" value="0"></label>
+          <button type="button" id="magic-full-song" class="secondary" data-i18n="magic.full_song">Utiliser toute la chanson</button>
+        </div>
+      </div>
+
+      <div class="magic-settings-card">
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.singer">🎤 Mon chanteur</div>
+          <div id="magic-singer-cards" class="magic-singer-cards"></div>
+          <button type="button" id="magic-new-singer" class="quiet" data-i18n="magic.new_singer">+ Créer un nouveau chanteur</button>
+          <div id="magic-singer-form" class="magic-singer-form" hidden>
+            <input id="magic-singer-name" data-i18n-placeholder="magic.singer_name" placeholder="Nom de scène">
+            <input type="file" id="magic-singer-photo" accept="image/*">
+            <button type="button" id="magic-singer-save" class="primary" data-i18n="magic.create_singer">Créer la chanteuse</button>
+          </div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.creation_type">🎬 Type de création</div>
+          <div id="magic-types" class="magic-card-row"></div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.style">✨ Style visuel</div>
+          <div id="magic-styles" class="magic-card-row"></div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.format">📐 Format vidéo</div>
+          <div id="magic-formats" class="magic-format-row"></div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.duration">⏱ Durée</div>
+          <div id="magic-durations" class="magic-chip-row"></div>
+          <div id="magic-duration-note" class="muted"></div>
+          <div class="magic-span-row" id="magic-custom-duration-row" hidden>
+            <label><span data-i18n="magic.custom_duration">Durée personnalisée (s)</span>
+              <input type="number" id="magic-custom-duration" min="5" max="300" step="1" value="30"></label>
+          </div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.lyrics">🎤 Paroles (optionnel)</div>
+          <textarea id="magic-lyrics" rows="3" data-i18n-placeholder="magic.lyrics_ph" placeholder="Collez vos paroles ici, ou importez un fichier texte…"></textarea>
+          <div class="magic-chip-row">
+            <button type="button" id="magic-lyrics-import" class="quiet" data-i18n="magic.lyrics_import">Importer un fichier de paroles</button>
+            <label class="check"><input type="checkbox" id="magic-instrumental"> <span data-i18n="magic.instrumental">Musique instrumentale (sans paroles)</span></label>
+          </div>
+          <div id="magic-lyrics-note" class="muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="magic-cta-wrap">
+      <button type="button" id="magic-create-storyboard" class="magic-cta">🎬 <span data-i18n="magic.create_storyboard">CRÉER MON STORYBOARD</span></button>
+      <div id="magic-config-status" class="magic-status"></div>
+    </div>
+  </div>
+
+  <!-- ================= STEP 2 — STORYBOARD ================= -->
+  <div id="magic-step-storyboard" hidden>
+    <div class="magic-storyboard-head">
+      <h1><span data-i18n="magic.sb_title">Mon</span> <em data-i18n="magic.sb_title_em">storyboard.</em></h1>
+      <div class="magic-undo-row">
+        <button type="button" id="magic-undo" class="quiet" data-i18n-tooltip="tip.undo">↶</button>
+        <button type="button" id="magic-redo" class="quiet" data-i18n-tooltip="tip.redo">↷</button>
+      </div>
+    </div>
+    <div class="magic-continuity-wrap">
+      <button type="button" id="magic-continuity-btn" class="secondary" data-i18n="magic.continuity_run">Magic Continuity — vérifier la cohérence</button>
+      <div id="magic-continuity-out" class="magic-continuity-out" hidden></div>
+    </div>
+    <div id="magic-scenes" class="magic-scenes"></div>
+    <div class="magic-validation-row">
+      <button type="button" id="magic-back-config" class="secondary" data-i18n="magic.edit_storyboard">MODIFIER MON STORYBOARD</button>
+      <button type="button" id="magic-validate-video" class="magic-cta" data-i18n="magic.validate_video">VALIDER ET PASSER À LA VIDÉO</button>
+    </div>
+  </div>
+
+  <!-- ================= STEP 3 — VIDEO ================= -->
+  <div id="magic-step-video" hidden>
+    <h1><span data-i18n="magic.video_title">Ma</span> <em data-i18n="magic.video_title_em">vidéo.</em></h1>
+    <div class="magic-video-grid">
+      <div class="magic-player-card">
+        <video id="magic-player" controls hidden></video>
+        <div id="magic-player-placeholder" class="magic-player-placeholder">
+          <div class="magic-player-icon">🎬</div>
+          <div id="magic-player-note" data-i18n="magic.player_note">La vidéo apparaîtra ici dès la première scène générée.</div>
+        </div>
+        <audio id="magic-video-audio" controls></audio>
+      </div>
+      <div class="magic-thumbs" id="magic-thumbs"></div>
+    </div>
+    <div class="magic-engine-banner" id="magic-engine-banner"></div>
+    <div class="magic-gen-controls">
+      <button type="button" id="magic-gen-scene" class="primary" data-i18n="magic.gen_scene">Générer cette scène</button>
+      <button type="button" id="magic-gen-all" class="magic-cta" data-i18n="magic.gen_all">Générer toutes les scènes</button>
+      <button type="button" id="magic-test-10" class="secondary" data-i18n="magic.test_10">TESTER 10 SECONDES</button>
+      <button type="button" id="magic-test-15" class="secondary" data-i18n="magic.test_15">TESTER 15 SECONDES</button>
+      <button type="button" id="magic-pause" class="quiet" data-i18n="magic.pause">Mettre en pause</button>
+      <button type="button" id="magic-resume" class="quiet" data-i18n="magic.resume">Reprendre</button>
+      <button type="button" id="magic-cancel" class="quiet" data-i18n="magic.cancel">Annuler</button>
+      <button type="button" id="magic-preview" class="secondary" data-i18n="magic.preview_storyboard">Prévisualiser le storyboard</button>
+      <button type="button" id="magic-export" class="primary" data-i18n="magic.export">Exporter</button>
+    </div>
+    <div id="magic-progress" class="magic-progress"></div>
+    <div id="magic-video-status" class="magic-status"></div>
+    <div class="magic-timeline-mini">
+      <div class="vyrola-waveform-label" data-i18n="scenario.waveform">Audio waveform + music track</div>
+      <div id="magic-tl-wave"></div>
+      <div id="magic-tl-scenes" class="tl-scene-track"></div>
+    </div>
+  </div>
+</section>
+
 <section id="panel-video" class="panel" data-component="Music Video Panel" data-component-id="panel-video" data-component-source="webapp/index.html"><div class="eyebrow">01 / THE MAIN EVENT</div><h1><span data-i18n="video.title">Your song.</span><br><em data-i18n="video.title_em">A world of its own.</em></h1><p class="intro" data-i18n="video.intro">Your music drives the cuts. Beat and downbeat detection, energy-aware montage planning and your chosen visual style shape a complete music video.</p>
-<form id="video-form" class="production-form" data-kind="video" data-component="Video Production Form" data-component-id="video-production-form" data-component-source="webapp/index.html"><div class="quick-start-bar"><button type="button" id="quick-start" class="quick-start-btn" data-i18n="video.quick" data-tooltip="New here? One click picks sensible settings (and a random cast and dance if you have actors) and takes you to the preview. Nothing is rendered or charged until you accept the preview.">Just do the thing! <span>→</span></button><small>Pick a song, then Mondo does the rest. You still approve the preview before anything is made.</small><button type="button" id="start-fresh" class="quiet" data-tooltip="Clear this panel back to its defaults:
+<form id="video-form" class="production-form" data-kind="video" data-component="Video Production Form" data-component-id="video-production-form" data-component-source="webapp/index.html"><div class="quick-start-bar"><button type="button" id="quick-start" class="quick-start-btn" data-i18n="video.quick" data-i18n-tooltip="tip.quick" data-tooltip="New here? One click picks sensible settings (and a random cast and dance if you have actors) and takes you to the preview. Nothing is rendered or charged until you accept the preview.">Just do the thing! <span>→</span></button><small>Pick a song, then Mondo does the rest. You still approve the preview before anything is made.</small><button type="button" id="start-fresh" class="quiet" data-i18n-tooltip="tip.start_fresh" data-tooltip="Clear this panel back to its defaults:
    song, direction, cast, references and storyboard">Start fresh</button></div><div class="form-grid">
   <!-- CARD 1: Core Track & Direction -->
   <div class="card" data-component="Track & Direction Card" data-component-id="card-track-direction" data-component-source="webapp/index.html"><div class="card-title"><span class="step">1</span> Set the direction</div>
@@ -265,7 +415,7 @@
       <small data-i18n="video.preview_note">Review the montage plan, scene descriptions, and estimated charges before rendering.</small>
     </div>
     <div class="vyrola-estimate-strip">
-      <button type="button" id="vyrola-estimate-btn" class="quiet" data-i18n="estimate.run" data-tooltip="Estimate time, memory, render jobs and possible external cost before generating anything. Pure arithmetic — nothing is spent.">Estimate before generating</button>
+      <button type="button" id="vyrola-estimate-btn" class="quiet" data-i18n="estimate.run" data-i18n-tooltip="tip.estimate" data-tooltip="Estimate time, memory, render jobs and possible external cost before generating anything. Pure arithmetic — nothing is spent.">Estimate before generating</button>
       <div id="vyrola-estimate-result" class="vyrola-estimate-result" hidden></div>
     </div>
   </div>
@@ -486,7 +636,7 @@
       </label>
     </div>
   </div>
-  <button type="button" id="vyrola-export-btn" class="primary" data-i18n="export.run">Export MP4</button>
+  <button type="button" id="vyrola-export-btn" class="primary" data-i18n="export.run" data-i18n-tooltip="tip.export">Export MP4</button>
   <div id="vyrola-export-status" class="muted"></div>
 </div>
 </div>
@@ -591,7 +741,7 @@
   <div class="form-grid">
     <div class="card">
       <div class="card-title"><span class="step">1</span> <span data-i18n="scenario.analyze">Analyse the song</span></div>
-      <label data-i18n="nav.video">Music Video<input type="file" id="scenario-song" accept="audio/*" data-tooltip="MP3 or WAV master track — beat, energy and emotion analysis runs locally"></label>
+      <label data-i18n="nav.video">Music Video<input type="file" id="scenario-song" accept="audio/*" data-i18n-tooltip="tip.upload_song" data-tooltip="MP3 or WAV master track — beat, energy and emotion analysis runs locally"></label>
       <label>Lyrics (optional · LRC timed or plain)<textarea id="scenario-lyrics" rows="3" placeholder="[00:12.50] First line of the song…"></textarea></label>
       <label data-i18n="singers.use">Cast in next video<select id="scenario-singer"><option value="">—</option></select></label>
       <label data-i18n="nav.styles">Style<textarea id="scenario-style" rows="3">Cinematic music-video photography, expressive lighting, rich color, rhythmic movement.</textarea></label>
@@ -613,9 +763,9 @@
     <div id="scenario-synopsis" class="vyrola-synopsis" hidden></div>
     <div class="vyrola-timeline-pro">
       <div class="tl-controls">
-        <button type="button" id="tl-play" class="quiet" data-tooltip="Lecture">▶</button>
-        <button type="button" id="tl-pause" class="quiet" data-tooltip="Pause">⏸</button>
-        <button type="button" id="tl-stop" class="quiet" data-tooltip="Arrêt">⏹</button>
+        <button type="button" id="tl-play" class="quiet" data-i18n-tooltip="tip.play">▶</button>
+        <button type="button" id="tl-pause" class="quiet" data-i18n-tooltip="tip.pause">⏸</button>
+        <button type="button" id="tl-stop" class="quiet" data-i18n-tooltip="tip.stop">⏹</button>
         <span id="tl-clock" class="tl-clock">0:00 / 0:00</span>
         <label class="tl-zoom">🔍 <span data-i18n="scenario.zoom">Zoom</span>
           <input type="range" id="tl-zoom" min="20" max="400" step="10" value="80">

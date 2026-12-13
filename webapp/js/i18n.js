@@ -42,6 +42,12 @@ export function applyI18n() {
     const value = state.strings[el.dataset.i18nAria];
     if (value) el.setAttribute("aria-label", value);
   });
+  $$("[data-i18n-tooltip]").forEach(el => {
+    const value = state.strings[el.dataset.i18nTooltip];
+    if (!value) return;
+    el.title = value;
+    el.dataset.tooltip = value;
+  });
   document.documentElement.lang = state.lang;
   const toggle = $("#lang-toggle");
   if (toggle) toggle.textContent = t("lang.toggle", state.lang === "fr" ? "EN" : "FR");
