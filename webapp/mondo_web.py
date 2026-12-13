@@ -2655,9 +2655,10 @@ def create_app(home=None, *, test_hosts=False):
                 run_id=captions.run_name(store, value.source, looks))
 
     from .vyrola_routes import (install_musicless_routes, install_phase4_routes,
-                                install_vyrola_routes)
+                                install_phase5_routes, install_vyrola_routes)
     install_vyrola_routes(app, store)
     install_phase4_routes(app, store)
     install_musicless_routes(app, store)
+    install_phase5_routes(app, store)
 
     return app

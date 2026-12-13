@@ -983,3 +983,44 @@ def install_musicless_routes(app: FastAPI, store: Storage) -> None:
         return {"id": identifier_value, "scenario": scenario, "music_required": False,
                 "timing_note_en": "Scene pacing scripted from your duration (no music analysis).",
                 "timing_note_fr": "Découpage scripté à partir de votre durée (sans analyse musicale)."}
+
+
+# ------------------------------------------------- Phase 5 — Ultra Premium shell + NEXORA
+
+def install_phase5_routes(app: FastAPI, store: Storage) -> None:
+    web_root = Path(__file__).parent
+    assets_root = Path(__file__).resolve().parents[1] / "assets" / "vyrola"
+
+    @app.get("/nexora.css")
+    def nexora_css():
+        return FileResponse(web_root / "nexora.css", media_type="text/css")
+
+    @app.get("/assets/vyrola/{filename}")
+    def vyrola_asset(filename: str):
+        path = inside(assets_root, filename)
+        if not path.is_file():
+            raise ValueError("Asset not found")
+        return FileResponse(path)
+
+    @app.get("/api/vyrola/voice")
+    def voice_status():
+        from mmv.vyrola import voice as voice_mod
+        return voice_mod.detect()
+
+    @app.get("/api/vyrola/nexora")
+    def nexora_status():
+        """NEXORA MAGIC ENGINE — one honest snapshot of every shared engine."""
+        from mmv.nexora import aggregate_status, resource_report
+        return {"engine": aggregate_status(), "resources": resource_report()}
+
+    @app.post("/api/vyrola/voice/speak")
+    def voice_speak(text: str = "", lang: str = "fr", voice: str = ""):
+        from mmv.vyrola import voice as voice_mod
+        _safety_guard(text, stage="request")
+        if not text.strip():
+            raise ValueError("No narration text")
+        if len(text) > 5000:
+            raise ValueError("Narration text too long (5000 chars max)")
+        output = store.home / "vyrola" / "narration" / f"narration-{int(time.time())}.wav"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        return voice_mod.synthesize(text, output, lang=lang, voice=voice)

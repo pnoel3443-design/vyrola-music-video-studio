@@ -8,10 +8,208 @@
       if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
     } catch {}
   </script>
-  <title>⚡ Vyrola Music Video Studio — Cinematic Music Video Engine</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vyrola.css"><script type="module" src="/app.js"></script>
+  <title>VYROLA — AI Content Creation Studio</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vyrola.css"><link rel="stylesheet" href="/nexora.css"><script type="module" src="/app.js"></script><script type="module" src="/js/home.js"></script>
 </head>
 <body>
-<header data-component="Studio Header" data-component-id="studio-header" data-component-source="webapp/index.html"><a class="brand" href="/"><span class="brand-mark">V</span><span>VYROLA<small>MUSIC VIDEO STUDIO</small></span></a>
+<!-- ==================== PHASE 5 — VYROLA ULTRA PREMIUM HOME (maquette officielle) ==================== -->
+<div class="nx-app" id="nx-app">
+  <div class="nx-topbar">
+    <div class="nx-logo">
+      <div class="nx-logo-badge"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></div>
+      <div><div class="nx-logo-title">VYROLA</div><div class="nx-logo-sub">AI CONTENT CREATION STUDIO</div></div>
+    </div>
+    <nav class="nx-topnav" aria-label="Navigation principale">
+      <button type="button" class="active" data-nav="home"><span class="nx-nav-ico">🏠</span>Accueil</button>
+      <button type="button" data-nav="projects"><span class="nx-nav-ico">📁</span>Projets</button>
+      <button type="button" data-nav="library"><span class="nx-nav-ico">🖼</span>Bibliothèque</button>
+      <button type="button" data-nav="models"><span class="nx-nav-ico">🧩</span>Modèles</button>
+      <button type="button" data-nav="tools"><span class="nx-nav-ico">🛠</span>Outils IA</button>
+    </nav>
+    <div class="nx-top-right">
+      <button type="button" class="nx-engine-pill" id="nx-engine-pill" data-nav="engines">Moteurs IA <b id="nx-engine-state">…</b></button>
+      <button type="button" class="nx-icon-btn" id="nx-settings-btn" title="Réglages / Settings">⚙</button>
+      <div class="nx-win-controls" title="Commandes de fenêtre — disponibles dans l'application de bureau (macOS / Windows)">
+        <button type="button" title="Réduire (application de bureau)">─</button>
+        <button type="button" title="Agrandir (application de bureau)">□</button>
+        <button type="button" title="Fermer (application de bureau)">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="nx-body">
+    <aside class="nx-sidebar">
+      <button type="button" class="nx-side-item active" data-side="magic"><span class="nx-side-ico">✨</span>MAGIC CREATE</button>
+      <button type="button" class="nx-side-item" data-side="pro"><span class="nx-side-ico">🎛</span>Studio Pro</button>
+      <button type="button" class="nx-side-item" data-side="music"><span class="nx-side-ico">🎵</span>Clips Musicaux</button>
+      <button type="button" class="nx-side-item" data-side="cuisine"><span class="nx-side-ico">🥞</span>Recettes Cuisine</button>
+      <button type="button" class="nx-side-item" data-side="pub"><span class="nx-side-ico">📣</span>Publicités</button>
+      <button type="button" class="nx-side-item" data-side="short"><span class="nx-side-ico">🎬</span>Courts-Métrages</button>
+      <button type="button" class="nx-side-item" data-side="doc"><span class="nx-side-ico">🌍</span>Documentaires</button>
+      <button type="button" class="nx-side-item" data-side="humour"><span class="nx-side-ico">😄</span>Vidéos Humour</button>
+      <button type="button" class="nx-side-item" data-side="models"><span class="nx-side-ico">⭐</span>Mes Modèles</button>
+      <div class="nx-side-brand" data-nav="engines" title="NEXORA MAGIC ENGINE — technologie commune">
+        <div class="atom">⚛</div><strong>NEXORA</strong><small>MAGIC ENGINE</small>
+      </div>
+    </aside>
+
+    <section class="nx-stage">
+      <div class="nx-hero-art" role="img" aria-label="Illustration cinématographique : créatrice avec casque audio rouge, clap et pellicule"></div>
+      <div class="nx-stage-inner">
+        <h1 class="nx-title">VYROLA</h1>
+        <p class="nx-slogan">Votre imagination devient une <em>vidéo réelle.</em></p>
+
+        <div class="nx-stepper" id="nx-stepper">
+          <button type="button" class="nx-step active" data-step="1"><span class="num">1</span><span><b>CRÉATION</b><small>Décrivez votre vidéo</small></span></button>
+          <button type="button" class="nx-step disabled" data-step="2"><span class="num">2</span><span><b>STORYBOARD</b><small>Scénario et scènes</small></span></button>
+          <button type="button" class="nx-step disabled" data-step="3"><span class="num">3</span><span><b>VIDÉO</b><small>Génération et export</small></span></button>
+        </div>
+
+        <!-- STEP 1 — CRÉATION -->
+        <div id="nx-pane-1">
+          <div class="nx-prompt">
+            <textarea id="nx-prompt-text" maxlength="1000" placeholder="Décrivez la vidéo de vos rêves..."></textarea>
+            <div class="nx-prompt-side">
+              <button type="button" class="rnd main" id="nx-dream" title="Idée d'exemple">✨</button>
+              <button type="button" class="rnd" id="nx-mic" title="Dictée vocale (selon le navigateur / l'application)">🎙</button>
+            </div>
+            <div class="nx-prompt-meta"><span id="nx-prompt-hint">Décrivez librement : sujet, ambiance, durée, musique…</span><span id="nx-prompt-count">0 / 1000</span></div>
+          </div>
+
+          <div class="nx-examples"><small>Exemples :</small>
+            <button type="button" data-example="Recette de crêpes">🥞 Recette de crêpes</button>
+            <button type="button" data-example="Clip musical">🎵 Clip musical</button>
+            <button type="button" data-example="Bande-annonce">🎞 Bande-annonce</button>
+            <button type="button" data-example="Documentaire">🌍 Documentaire</button>
+          </div>
+
+          <div class="nx-cats" id="nx-cats">
+            <button type="button" class="nx-cat selected" data-cat="cuisine" data-type="cuisine"><img src="/assets/vyrola/cat-cuisine.webp" alt="Cuisine"><span>🍴 Cuisine</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="music" data-type="music"><img src="/assets/vyrola/cat-music.webp" alt="Clip Musical"><span>🎵 Clip Musical</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="pub" data-type="ad"><img src="/assets/vyrola/cat-pub.webp" alt="Publicité"><span>🎁 Publicité</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="humour" data-type="humoristic"><img src="/assets/vyrola/cat-humour.webp" alt="Humour"><span>😄 Humour</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="cinema" data-type="short_film"><img src="/assets/vyrola/cat-cinema.webp" alt="Cinéma"><span>🎥 Cinéma</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="doc" data-type="documentary"><img src="/assets/vyrola/cat-doc.webp" alt="Documentaire"><span>🌍 Documentaire</span><i class="tick">✓</i></button>
+          </div>
+
+          <div class="nx-settings">
+            <div class="nx-setting"><label>⏱ Durée</label>
+              <select id="nx-duration">
+                <option value="5">5 secondes</option><option value="10">10 secondes</option>
+                <option value="15">15 secondes</option><option value="20">20 secondes</option>
+                <option value="30" selected>30 secondes</option><option value="45">45 secondes</option>
+                <option value="60">60 secondes</option><option value="120">Film (2 minutes)</option>
+              </select></div>
+            <div class="nx-setting"><label>📐 Format</label>
+              <select id="nx-format">
+                <option value="16:9" selected>16:9 — YouTube</option><option value="9:16">9:16 — TikTok / Reels</option>
+                <option value="1:1">1:1 — Carré</option><option value="4:5">4:5 — Publications</option>
+              </select></div>
+            <div class="nx-setting"><label>⚡ Moteur IA</label>
+              <select id="nx-engine">
+                <option value="auto" selected>Automatique (moteur détecté)</option>
+                <option value="ultra">Ultra Premium (LTX 2.5)</option>
+                <option value="phosphene">Phosphene / LTX (Mac)</option>
+                <option value="wangp">WanGP (Windows)</option>
+                <option value="camera">Animation caméra (sans IA)</option>
+              </select></div>
+            <div class="nx-setting"><label>🎙 Narration</label>
+              <select id="nx-narration">
+                <option value="none">Aucune</option>
+                <option value="fr" selected>Français — Voix naturelle</option>
+                <option value="en">English — Natural voice</option>
+              </select></div>
+            <div class="nx-setting"><label>🖥 Résolution</label>
+              <select id="nx-resolution">
+                <option value="480p">480p</option><option value="720p" selected>HD 720p</option>
+                <option value="1080p">Full HD 1080p</option><option value="4k">4K (selon le moteur)</option>
+              </select></div>
+            <div class="nx-setting"><label>💎 Qualité</label>
+              <select id="nx-quality">
+                <option value="fast">Rapide</option><option value="balanced" selected>Équilibrée</option>
+                <option value="ultra">Ultra Premium</option>
+              </select></div>
+            <div class="nx-setting"><label>🎵 Musique</label>
+              <select id="nx-music">
+                <option value="auto" selected>Musique douce (optionnel)</option>
+                <option value="none">Sans musique</option>
+                <option value="import">Importer ma musique…</option>
+              </select></div>
+            <div class="nx-setting"><label>💬 Sous-titres</label>
+              <select id="nx-subtitles">
+                <option value="on" selected>Activés</option><option value="off">Désactivés</option>
+              </select></div>
+          </div>
+
+          <div class="nx-create-wrap">
+            <button type="button" class="nx-create" id="nx-create">
+              <span>✨ MAGIC CREATE</span>
+              <span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span>
+            </button>
+            <div class="nx-status" id="nx-status"></div>
+          </div>
+        </div>
+
+        <!-- STEP 2 — STORYBOARD -->
+        <div id="nx-pane-2" hidden>
+          <div class="nx-scene-grid" id="nx-scenes"></div>
+          <div class="nx-create-wrap">
+            <button type="button" class="nx-create" id="nx-validate"><span>✅ VALIDER LE STORYBOARD</span><span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span></button>
+          </div>
+        </div>
+
+        <!-- STEP 3 — VIDÉO -->
+        <div id="nx-pane-3" hidden>
+          <div class="nx-scene-grid" id="nx-renders"></div>
+          <div class="nx-create-wrap">
+            <button type="button" class="nx-create" id="nx-render-all"><span>🎞 GÉNÉRER MES SCÈNES</span><span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span></button>
+            <button type="button" class="nx-create" id="nx-assemble" style="margin-left:12px"><span>🎬 MONTAGE AUTOMATIQUE</span><span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span></button>
+            <div class="nx-status" id="nx-status-3"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="nx-right">
+      <div class="nx-card">
+        <div class="nx-player" id="nx-player-box">
+          <img id="nx-poster" src="/assets/vyrola/cat-cuisine.webp" alt="Aperçu">
+          <video id="nx-video" hidden controls playsinline></video>
+          <div class="badge" id="nx-res-badge">APERÇU — résolution réelle affichée</div>
+        </div>
+        <div class="nx-player-controls">
+          <span id="nx-play-time">0:00 / 0:00</span>
+          <div class="bar"><i id="nx-play-bar"></i></div>
+          <span id="nx-play-note">Aucune vidéo générée pour l'instant</span>
+        </div>
+      </div>
+
+      <div class="nx-card">
+        <div class="nx-engine-card-head">
+          <img src="/assets/vyrola/nexora-chip.webp" alt="Processeur NEXORA">
+          <strong>NEXORA MAGIC ENGINE</strong>
+        </div>
+        <div class="nx-engine-lines" id="nx-engine-lines"></div>
+      </div>
+
+      <div class="nx-card">
+        <div class="nx-projects-head"><strong>Projets récents</strong><a data-nav="projects">Tout voir →</a></div>
+        <div id="nx-projects"></div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="nx-bottom">
+    <button type="button" class="nx-quick" data-quick="scenario"><span class="q-ico">📋</span>Scénario IA</button>
+    <button type="button" class="nx-quick" data-quick="images"><span class="q-ico">🖼</span>Images IA</button>
+    <button type="button" class="nx-quick" data-quick="videos"><span class="q-ico">🎬</span>Vidéos IA</button>
+    <button type="button" class="nx-quick" data-quick="voice"><span class="q-ico">🎙</span>Voix IA</button>
+    <button type="button" class="nx-quick" data-quick="music"><span class="q-ico">🎵</span>Musique IA</button>
+    <button type="button" class="nx-quick" data-quick="subtitles"><span class="q-ico">💬</span>Sous-titres</button>
+    <button type="button" class="nx-quick" data-quick="montage"><span class="q-ico">✂</span>Montage Auto</button>
+  </div>
+</div>
+<!-- ==================== /PHASE 5 HOME — le studio existant reste intact ci-dessous ==================== -->
+<div id="nx-studio" hidden>
   <div class="edition" data-i18n="app.edition">CINEMATIC MUSIC VIDEO ENGINE<span><span data-i18n="app.powered">Powered by the Mondo engines · Maximum Goose Laboratory</span> <span id="version"></span></span></div>
   <div class="header-actions">  <button type="button" id="lang-toggle" class="secondary lang-toggle" data-i18n-aria="lang.label" aria-label="Language" data-tooltip="Interface language / Langue de l'interface">FR</button>
   <button type="button" id="theme-toggle" class="secondary" aria-label="Dark mode" aria-pressed="true">Dark mode</button>
@@ -874,6 +1072,7 @@
 <section id="panel-teaser" class="panel" data-component="Teaser Preview Panel" data-component-id="panel-teaser" data-component-source="webapp/index.html" hidden><div class="eyebrow">A BIGGER STUDIO AWAITS</div><h1 id="teaser-title"></h1><p class="intro" id="teaser-description"></p><div class="card narrow"><h2>Part of the full Mondo studio</h2><p>This feature is not included in Mondo Music Video. This community edition is dedicated to music videos, actors, styles, and idents.</p><button id="back-to-video" class="primary" data-tooltip="Return to the music video creation studio">Back to making music videos</button></div></section>
 <footer>MAXIMUM GOOSE LABORATORY <span data-tooltip="Mondo Music Video motto">MAKE SOMETHING THAT MOVES.</span></footer>
 </main></div>
+</div><!-- /nx-studio -->
 <dialog id="start-fresh-dialog" data-component="Start Fresh Dialog" data-component-id="start-fresh-dialog" data-component-source="webapp/index.html"><div class="eyebrow">START FRESH</div><h2>Clear the Music Video panel?</h2><p>This removes your song, title, direction, cast, reference images, storyboard, lyrics, vocabulary choices and every other option on this panel, and puts them back to their defaults. Your renderer and resolution, your library of actors, styles and worlds, and finished videos are not touched. This cannot be undone.</p><div class="dialog-actions"><button type="button" id="start-fresh-cancel" class="secondary">Keep my panel</button><button type="button" id="start-fresh-confirm" class="primary">Clear the panel</button></div></dialog>
 <dialog id="purge-restart-dialog" data-component="Purge and Start Fresh Dialog" data-component-id="purge-restart-dialog" data-component-source="webapp/index.html"><div class="eyebrow">RECOVER &amp; START FRESH</div><h2>Purge incomplete draft?</h2><p>This removes the unfinished draft files for this production and resets the studio status back to ready.</p><label class="check" style="margin: 16px 0; display: flex; align-items: center; gap: 8px; cursor: pointer;"><input id="purge-clear-log-check" type="checkbox" checked> Also clear the diagnostic operation log</label><div class="dialog-actions"><button type="button" id="purge-restart-cancel" class="secondary">Cancel</button><button type="button" id="purge-restart-confirm" class="primary">Purge &amp; Start Fresh</button></div></dialog>
 <dialog id="quick-start-dialog" data-component="Quick Start Dialog" data-component-id="quick-start-dialog" data-component-source="webapp/index.html"><form method="dialog"><button class="dialog-close" aria-label="Close quick start" title="Close">×</button></form><div class="eyebrow">QUICK START</div><h2>Select a song to begin</h2><label class="quick-start-drop" data-tooltip="Choose WAV, MP3, FLAC, OGG, M4A, AAC, or AIFF (up to 256MB), or drop it here"><span>Browse for a song</span><input type="file" id="quick-start-song" accept="audio/*"><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><p class="muted" id="quick-start-note">WAV, MP3, FLAC, OGG, M4A, AAC or AIFF · up to 256 MB</p></dialog>
