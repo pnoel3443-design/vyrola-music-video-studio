@@ -8,26 +8,231 @@
       if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
     } catch {}
   </script>
-  <title>🪿 Mondo Music Video — Maximum Goose Laboratories</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+  <title>VYROLA — AI Content Creation Studio</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate icon" href="/favicon.ico"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vyrola.css"><link rel="stylesheet" href="/nexora.css"><script type="module" src="/app.js"></script><script type="module" src="/js/home.js"></script>
 </head>
 <body>
-<header data-component="Studio Header" data-component-id="studio-header" data-component-source="webapp/index.html"><a class="brand" href="/"><span class="brand-mark">M</span><span>MONDO<small>MUSIC VIDEO</small></span></a>
-  <div class="edition">FILMED IN MACHINE COLOUR<span>Community edition <span id="version"></span></span></div>
-  <div class="header-actions">  <button type="button" id="theme-toggle" class="secondary" aria-label="Dark mode" aria-pressed="true">Dark mode</button>
+<!-- ==================== PHASE 5 — VYROLA ULTRA PREMIUM HOME (maquette officielle) ==================== -->
+<div class="nx-app" id="nx-app">
+  <div class="nx-topbar">
+    <div class="nx-logo">
+      <div class="nx-logo-badge"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></div>
+      <div><div class="nx-logo-title">VYROLA</div><div class="nx-logo-sub">AI CONTENT CREATION STUDIO</div></div>
+    </div>
+    <nav class="nx-topnav" aria-label="Navigation principale">
+      <button type="button" class="active" data-nav="home"><span class="nx-nav-ico">🏠</span>Accueil</button>
+      <button type="button" data-nav="projects"><span class="nx-nav-ico">📁</span>Projets</button>
+      <button type="button" data-nav="library"><span class="nx-nav-ico">🖼</span>Bibliothèque</button>
+      <button type="button" data-nav="models"><span class="nx-nav-ico">🧩</span>Modèles</button>
+      <button type="button" data-nav="tools"><span class="nx-nav-ico">🛠</span>Outils IA</button>
+    </nav>
+    <div class="nx-top-right">
+      <button type="button" class="nx-engine-pill" id="nx-engine-pill" data-nav="engines">Moteurs IA <b id="nx-engine-state">…</b></button>
+      <button type="button" class="nx-icon-btn" id="nx-settings-btn" title="Réglages / Settings">⚙</button>
+      <div class="nx-win-controls" title="Commandes de fenêtre — disponibles dans l'application de bureau (macOS / Windows)">
+        <button type="button" title="Réduire (application de bureau)">─</button>
+        <button type="button" title="Agrandir (application de bureau)">□</button>
+        <button type="button" title="Fermer (application de bureau)">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="nx-body">
+    <aside class="nx-sidebar">
+      <button type="button" class="nx-side-item active" data-side="magic"><span class="nx-side-ico">✨</span>MAGIC CREATE</button>
+      <button type="button" class="nx-side-item" data-side="pro"><span class="nx-side-ico">🎛</span>Studio Pro</button>
+      <button type="button" class="nx-side-item" data-side="music"><span class="nx-side-ico">🎵</span>Clips Musicaux</button>
+      <button type="button" class="nx-side-item" data-side="cuisine"><span class="nx-side-ico">🥞</span>Recettes Cuisine</button>
+      <button type="button" class="nx-side-item" data-side="pub"><span class="nx-side-ico">📣</span>Publicités</button>
+      <button type="button" class="nx-side-item" data-side="short"><span class="nx-side-ico">🎬</span>Courts-Métrages</button>
+      <button type="button" class="nx-side-item" data-side="doc"><span class="nx-side-ico">🌍</span>Documentaires</button>
+      <button type="button" class="nx-side-item" data-side="humour"><span class="nx-side-ico">😄</span>Vidéos Humour</button>
+      <button type="button" class="nx-side-item" data-side="models"><span class="nx-side-ico">⭐</span>Mes Modèles</button>
+      <div class="nx-side-brand" data-nav="engines" title="NEXORA MAGIC ENGINE — technologie commune">
+        <div class="atom">⚛</div><strong>NEXORA</strong><small>MAGIC ENGINE</small>
+      </div>
+    </aside>
+
+    <section class="nx-stage">
+      <div class="nx-hero-art" role="img" aria-label="Illustration cinématographique : créatrice avec casque audio rouge, clap et pellicule"></div>
+      <div class="nx-stage-inner">
+        <h1 class="nx-title">VYROLA</h1>
+        <p class="nx-slogan">Votre imagination devient une <em>vidéo réelle.</em></p>
+
+        <div class="nx-stepper" id="nx-stepper">
+          <button type="button" class="nx-step active" data-step="1"><span class="num">1</span><span><b>CRÉATION</b><small>Décrivez votre vidéo</small></span></button>
+          <button type="button" class="nx-step disabled" data-step="2"><span class="num">2</span><span><b>STORYBOARD</b><small>Scénario et scènes</small></span></button>
+          <button type="button" class="nx-step disabled" data-step="3"><span class="num">3</span><span><b>VIDÉO</b><small>Génération et export</small></span></button>
+        </div>
+
+        <!-- STEP 1 — CRÉATION -->
+        <div id="nx-pane-1">
+          <div class="nx-prompt">
+            <textarea id="nx-prompt-text" maxlength="1000" placeholder="Décrivez la vidéo de vos rêves..."></textarea>
+            <div class="nx-prompt-side">
+              <button type="button" class="rnd main" id="nx-dream" title="Idée d'exemple">✨</button>
+              <button type="button" class="rnd" id="nx-mic" title="Dictée vocale (selon le navigateur / l'application)">🎙</button>
+            </div>
+            <div class="nx-prompt-meta"><span id="nx-prompt-hint">Décrivez librement : sujet, ambiance, durée, musique…</span><span id="nx-prompt-count">0 / 1000</span></div>
+          </div>
+
+          <div class="nx-examples"><small>Exemples :</small>
+            <button type="button" data-example="Recette de crêpes">🥞 Recette de crêpes</button>
+            <button type="button" data-example="Clip musical">🎵 Clip musical</button>
+            <button type="button" data-example="Bande-annonce">🎞 Bande-annonce</button>
+            <button type="button" data-example="Documentaire">🌍 Documentaire</button>
+          </div>
+
+          <div class="nx-cats" id="nx-cats">
+            <button type="button" class="nx-cat selected" data-cat="cuisine" data-type="cuisine"><img src="/assets/vyrola/cat-cuisine.webp" alt="Cuisine"><span>🍴 Cuisine</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="music" data-type="music"><img src="/assets/vyrola/cat-music.webp" alt="Clip Musical"><span>🎵 Clip Musical</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="pub" data-type="ad"><img src="/assets/vyrola/cat-pub.webp" alt="Publicité"><span>🎁 Publicité</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="humour" data-type="humoristic"><img src="/assets/vyrola/cat-humour.webp" alt="Humour"><span>😄 Humour</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="cinema" data-type="short_film"><img src="/assets/vyrola/cat-cinema.webp" alt="Cinéma"><span>🎥 Cinéma</span><i class="tick">✓</i></button>
+            <button type="button" class="nx-cat" data-cat="doc" data-type="documentary"><img src="/assets/vyrola/cat-doc.webp" alt="Documentaire"><span>🌍 Documentaire</span><i class="tick">✓</i></button>
+          </div>
+
+          <div class="nx-settings">
+            <div class="nx-setting"><label>⏱ Durée</label>
+              <select id="nx-duration">
+                <option value="5">5 secondes</option><option value="10">10 secondes</option>
+                <option value="15">15 secondes</option><option value="20">20 secondes</option>
+                <option value="30" selected>30 secondes</option><option value="45">45 secondes</option>
+                <option value="60">60 secondes</option><option value="120">Film (2 minutes)</option>
+              </select></div>
+            <div class="nx-setting"><label>📐 Format</label>
+              <select id="nx-format">
+                <option value="16:9" selected>16:9 — YouTube</option><option value="9:16">9:16 — TikTok / Reels</option>
+                <option value="1:1">1:1 — Carré</option><option value="4:5">4:5 — Publications</option>
+              </select></div>
+            <div class="nx-setting"><label>⚡ Moteur IA</label>
+              <select id="nx-engine">
+                <option value="auto" selected>Automatique (moteur détecté)</option>
+                <option value="ultra">Ultra Premium (LTX 2.5)</option>
+                <option value="phosphene">Phosphene / LTX (Mac)</option>
+                <option value="wangp">WanGP (Windows)</option>
+                <option value="camera">Animation caméra (sans IA)</option>
+              </select></div>
+            <div class="nx-setting"><label>🎙 Narration</label>
+              <select id="nx-narration">
+                <option value="none">Aucune</option>
+                <option value="fr" selected>Français — Voix naturelle</option>
+                <option value="en">English — Natural voice</option>
+              </select></div>
+            <div class="nx-setting"><label>🖥 Résolution</label>
+              <select id="nx-resolution">
+                <option value="480p">480p</option><option value="720p" selected>HD 720p</option>
+                <option value="1080p">Full HD 1080p</option><option value="4k">4K (selon le moteur)</option>
+              </select></div>
+            <div class="nx-setting"><label>💎 Qualité</label>
+              <select id="nx-quality">
+                <option value="fast">Rapide</option><option value="balanced" selected>Équilibrée</option>
+                <option value="ultra">Ultra Premium</option>
+              </select></div>
+            <div class="nx-setting"><label>🎵 Musique</label>
+              <select id="nx-music">
+                <option value="auto" selected>Musique douce (optionnel)</option>
+                <option value="none">Sans musique</option>
+                <option value="import">Importer ma musique…</option>
+              </select></div>
+            <div class="nx-setting"><label>💬 Sous-titres</label>
+              <select id="nx-subtitles">
+                <option value="on" selected>Activés</option><option value="off">Désactivés</option>
+              </select></div>
+          </div>
+
+          <div class="nx-create-wrap">
+            <button type="button" class="nx-create" id="nx-create">
+              <span>✨ MAGIC CREATE</span>
+              <span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span>
+            </button>
+            <div class="nx-status" id="nx-status"></div>
+          </div>
+        </div>
+
+        <!-- STEP 2 — STORYBOARD -->
+        <div id="nx-pane-2" hidden>
+          <div class="nx-scene-grid" id="nx-scenes"></div>
+          <div class="nx-create-wrap">
+            <button type="button" class="nx-create" id="nx-validate"><span>✅ VALIDER LE STORYBOARD</span><span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span></button>
+          </div>
+        </div>
+
+        <!-- STEP 3 — VIDÉO -->
+        <div id="nx-pane-3" hidden>
+          <div class="nx-scene-grid" id="nx-renders"></div>
+          <div class="nx-create-wrap">
+            <button type="button" class="nx-create" id="nx-render-all"><span>🎞 GÉNÉRER MES SCÈNES</span><span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span></button>
+            <button type="button" class="nx-create" id="nx-assemble" style="margin-left:12px"><span>🎬 MONTAGE AUTOMATIQUE</span><span class="play"><svg viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></svg></span></button>
+            <div class="nx-status" id="nx-status-3"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="nx-right">
+      <div class="nx-card">
+        <div class="nx-player" id="nx-player-box">
+          <img id="nx-poster" src="/assets/vyrola/cat-cuisine.webp" alt="Aperçu">
+          <video id="nx-video" hidden controls playsinline></video>
+          <div class="badge" id="nx-res-badge">APERÇU — résolution réelle affichée</div>
+        </div>
+        <div class="nx-player-controls">
+          <span id="nx-play-time">0:00 / 0:00</span>
+          <div class="bar"><i id="nx-play-bar"></i></div>
+          <span id="nx-play-note">Aucune vidéo générée pour l'instant</span>
+        </div>
+      </div>
+
+      <div class="nx-card">
+        <div class="nx-engine-card-head">
+          <img src="/assets/vyrola/nexora-chip.webp" alt="Processeur NEXORA">
+          <strong>NEXORA MAGIC ENGINE</strong>
+        </div>
+        <div class="nx-engine-lines" id="nx-engine-lines"></div>
+      </div>
+
+      <div class="nx-card">
+        <div class="nx-projects-head"><strong>Projets récents</strong><a data-nav="projects">Tout voir →</a></div>
+        <div id="nx-projects"></div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="nx-bottom">
+    <button type="button" class="nx-quick" data-quick="scenario"><span class="q-ico">📋</span>Scénario IA</button>
+    <button type="button" class="nx-quick" data-quick="images"><span class="q-ico">🖼</span>Images IA</button>
+    <button type="button" class="nx-quick" data-quick="videos"><span class="q-ico">🎬</span>Vidéos IA</button>
+    <button type="button" class="nx-quick" data-quick="voice"><span class="q-ico">🎙</span>Voix IA</button>
+    <button type="button" class="nx-quick" data-quick="music"><span class="q-ico">🎵</span>Musique IA</button>
+    <button type="button" class="nx-quick" data-quick="subtitles"><span class="q-ico">💬</span>Sous-titres</button>
+    <button type="button" class="nx-quick" data-quick="montage"><span class="q-ico">✂</span>Montage Auto</button>
+  </div>
+</div>
+<!-- ==================== /PHASE 5 HOME — le studio existant reste intact ci-dessous ==================== -->
+<div id="nx-studio" hidden>
+  <div class="edition" data-i18n="app.edition">CINEMATIC MUSIC VIDEO ENGINE<span><span data-i18n="app.powered">Powered by the Mondo engines · Maximum Goose Laboratory</span> <span id="version"></span></span></div>
+  <div class="header-actions">  <button type="button" id="lang-toggle" class="secondary lang-toggle" data-i18n-aria="lang.label" aria-label="Language" data-tooltip="Interface language / Langue de l'interface">FR</button>
+  <button type="button" id="theme-toggle" class="secondary" aria-label="Dark mode" aria-pressed="true">Dark mode</button>
   <div class="protocol-badges"><button type="button" class="oap-badge oap-help-btn" data-tooltip="Open Actor Protocol specification version supported by this studio — Click for guide and details">OAP <span id="oap-version"></span> <span class="oap-badge-info">&#x2139;&#xFE0F;</span></button>
   <button type="button" class="oap-badge opp-help-btn" data-tooltip="Open Prop Protocol version supported by this studio — Click for guide and details">OPP <span id="opp-version"></span> <span class="oap-badge-info">&#x2139;&#xFE0F;</span></button></div></div></header>
+<div class="mode-switch" role="tablist" aria-label="Mode">
+  <button type="button" id="mode-magic" class="mode-btn active" data-i18n-tooltip="tip.mode_magic" data-i18n="mode.magic">Magic Create</button>
+  <button type="button" id="mode-pro" class="mode-btn" data-i18n-tooltip="tip.mode_pro" data-i18n="mode.pro">Studio Pro</button>
+</div>
 <div class="shell">
-<aside data-component="Navigation Sidebar" data-component-id="nav-sidebar" data-component-source="webapp/index.html" data-tooltip-position="right"><div class="nav-label">YOUR STUDIO</div><nav aria-label="Studio sections">
-  <button class="nav active" data-panel="video" data-tooltip="Create a beat-driven music video from your uploaded song">Music Video <span>01</span></button>
-  <button class="nav" data-panel="idents" data-tooltip="Design and render animated production idents or title cards">Credits &amp; Idents <span>02</span></button>
-  <button class="nav" data-panel="actors" data-tooltip="Manage your reference cast and props: Open Actor Protocol actors and Open Prop Protocol props">Actors &amp; Props <span>03</span></button>
-  <button class="nav" data-panel="styles" data-tooltip="Browse and create reusable visual style direction cards">Styles <span>04</span></button>
-  <button class="nav" data-panel="harvest" data-tooltip="Extract an aesthetic style language from reference images with vision AI">Style Harvest <span>05</span></button>
-  <button class="nav" data-panel="vocab" data-tooltip="Inspect and customize visual vocabulary pools and manage presets">Visual Vocabulary <span>06</span></button>
-  <button class="nav" data-panel="worlds" data-tooltip="Build shared worlds from pictures, writing and finished videos, then draw on them in any new video">Worlds <span>07</span></button>
-  <button class="nav" data-panel="queue" data-tooltip="Line up whole productions and let them run one after another">Queue <span>08</span></button>
-  <button class="nav" data-panel="outputs" data-tooltip="View, play, download, and upscale finished productions">Finished Videos <span>09</span></button>
-  <button class="nav" data-panel="settings" data-tooltip="Configure local models, ComfyUI, API endpoints, and credentials">Settings <span>10</span></button>
+<aside data-component="Navigation Sidebar" data-component-id="nav-sidebar" data-component-source="webapp/index.html" data-tooltip-position="right"><div class="nav-label" data-i18n="nav.section">YOUR STUDIO</div><nav aria-label="Studio sections">
+  <button class="nav active" data-panel="video" data-i18n="nav.video" data-tooltip="Create a beat-driven music video from your uploaded song">Music Video <span>01</span></button>
+  <button class="nav" data-panel="singers" data-i18n="nav.singers" data-tooltip="Permanent library of virtual singers with stable face, look and voice profile">Virtual Singers <span>02</span></button>
+  <button class="nav" data-panel="scenario" data-i18n="nav.scenario" data-tooltip="Automatic cinematic scenario, storyboard timeline with waveform and per-scene regeneration">Scenario &amp; Timeline <span>03</span></button>
+  <button class="nav" data-panel="idents" data-i18n="nav.idents" data-tooltip="Design and render animated production idents or title cards">Credits &amp; Idents <span>04</span></button>
+  <button class="nav" data-panel="actors" data-i18n="nav.actors" data-tooltip="Manage your reference cast and props: Open Actor Protocol actors and Open Prop Protocol props">Actors &amp; Props <span>05</span></button>
+  <button class="nav" data-panel="styles" data-i18n="nav.styles" data-tooltip="Browse and create reusable visual style direction cards">Styles <span>06</span></button>
+  <button class="nav" data-panel="harvest" data-i18n="nav.harvest" data-tooltip="Extract an aesthetic style language from reference images with vision AI">Style Harvest <span>07</span></button>
+  <button class="nav" data-panel="vocab" data-i18n="nav.vocab" data-tooltip="Inspect and customize visual vocabulary pools and manage presets">Visual Vocabulary <span>08</span></button>
+  <button class="nav" data-panel="worlds" data-i18n="nav.worlds" data-tooltip="Build shared worlds from pictures, writing and finished videos, then draw on them in any new video">Worlds <span>09</span></button>
+  <button class="nav" data-panel="queue" data-i18n="nav.queue" data-tooltip="Line up whole productions and let them run one after another">Queue <span>10</span></button>
+  <button class="nav" data-panel="outputs" data-i18n="nav.outputs" data-tooltip="View, play, download, and upscale finished productions">Finished Videos <span>11</span></button>
+  <button class="nav" data-panel="settings" data-i18n="nav.settings" data-tooltip="Configure local models, ComfyUI, API endpoints, and credentials">Settings <span>12</span></button>
 </nav>
 <details class="full-studio-dropdown" id="full-studio-details">
   <summary class="nav-label full-label" data-tooltip="Extended studio capabilities available in full Mondo editions. This community edition is dedicated to music videos, actors, styles, and idents."><span class="full-studio-toggle"><span>▶</span><span>FULL STUDIO features</span></span></summary>
@@ -102,8 +307,207 @@
   </div>
 </section>
 
-<section id="panel-video" class="panel" data-component="Music Video Panel" data-component-id="panel-video" data-component-source="webapp/index.html"><div class="eyebrow">01 / THE MAIN EVENT</div><h1>Your song.<br><em>A world of its own.</em></h1><p class="intro">Your music drives the cuts. Beat and downbeat detection, energy-aware montage planning and your chosen visual style shape a complete music video.</p>
-<form id="video-form" class="production-form" data-kind="video" data-component="Video Production Form" data-component-id="video-production-form" data-component-source="webapp/index.html"><div class="quick-start-bar"><button type="button" id="quick-start" class="quick-start-btn" data-tooltip="New here? One click picks sensible settings (and a random cast and dance if you have actors) and takes you to the preview. Nothing is rendered or charged until you accept the preview.">Just do the thing! <span>→</span></button><small>Pick a song, then Mondo does the rest. You still approve the preview before anything is made.</small><button type="button" id="start-fresh" class="quiet" data-tooltip="Clear this panel back to its defaults:
+<section id="panel-magic" class="panel magic-panel">
+  <div class="magic-stepper">
+    <button type="button" class="magic-step-chip active" data-step="config"><span>1</span> <span data-i18n="magic.step_config">Configuration</span></button>
+    <span class="magic-step-arrow">→</span>
+    <button type="button" class="magic-step-chip" data-step="storyboard"><span>2</span> <span data-i18n="magic.step_storyboard">Storyboard</span></button>
+    <span class="magic-step-arrow">→</span>
+    <button type="button" class="magic-step-chip" data-step="video"><span>3</span> <span data-i18n="magic.step_video">Vidéo</span></button>
+    <div class="magic-save-state" id="magic-save-state" data-i18n="magic.saved">Projet enregistré automatiquement</div>
+  </div>
+
+  <!-- ================= STEP 1 — CONFIGURATION ================= -->
+  <div id="magic-step-config">
+    <div class="magic-hero">
+      <h1><span data-i18n="magic.hero_a">J'importe ma chanson.</span><br><em data-i18n="magic.hero_b">Le studio s'occupe du reste.</em></h1>
+      <p class="intro" data-i18n="magic.hero_intro">Aucun jargon, aucun modèle IA à choisir : glissez votre musique, choisissez votre univers, et créez votre storyboard.</p>
+    </div>
+
+    <div class="magic-config-grid">
+      <div class="magic-preview-card">
+        <div class="magic-preview-title">🎵 <span data-i18n="magic.music">Ma musique</span>
+          <label class="check"><input type="checkbox" id="magic-music-needed" checked> <span data-i18n="magic.music_needed">Projet avec musique</span></label></div>
+        <div class="muted" data-i18n="magic.music_optional">La musique est optionnelle : humour, court-métrage, publicité, réseau social… fonctionnent sans musique.</div>
+        <div id="magic-drop" class="magic-drop" data-i18n="magic.drop">Glissez votre fichier ici (MP3, WAV, FLAC, M4A) — ou cliquez pour choisir</div>
+        <input type="file" id="magic-song-input" accept="audio/*" hidden>
+        <audio id="magic-audio" controls hidden></audio>
+        <canvas id="magic-waveform" height="72" hidden></canvas>
+        <div class="magic-song-meta" id="magic-song-meta" hidden>
+          <span id="magic-song-name"></span>
+          <span id="magic-song-duration" class="vyrola-chip"></span>
+        </div>
+        <div class="magic-span-row" id="magic-span-row" hidden>
+          <label>▶ <span data-i18n="magic.span_start">Début</span> <input type="number" id="magic-start" min="0" step="0.5" value="0"></label>
+          <label>⏹ <span data-i18n="magic.span_end">Fin</span> <input type="number" id="magic-end" min="0" step="0.5" value="0"></label>
+          <button type="button" id="magic-full-song" class="secondary" data-i18n="magic.full_song">Utiliser toute la chanson</button>
+        </div>
+        <div class="magic-field" id="magic-highlight-field">
+          <div class="magic-field-label" data-i18n="magic.highlight">⭐ Magic Highlight — choisir un extrait</div>
+          <div class="muted" data-i18n="magic.highlight_note">Candidats proposés à partir de l'analyse (énergie, émotion) — écoutez pour confirmer, rien n'est parfait automatiquement.</div>
+          <div id="magic-highlight" class="magic-chip-row"></div>
+        </div>
+      </div>
+
+      <div class="magic-settings-card">
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.singer">🎤 Mon chanteur</div>
+          <div id="magic-singer-cards" class="magic-singer-cards"></div>
+          <button type="button" id="magic-new-singer" class="quiet" data-i18n="magic.new_singer">+ Créer un nouveau chanteur</button>
+          <div id="magic-singer-form" class="magic-singer-form" hidden>
+            <input id="magic-singer-name" data-i18n-placeholder="magic.singer_name" placeholder="Nom de scène">
+            <input type="file" id="magic-singer-photo" accept="image/*">
+            <button type="button" id="magic-singer-save" class="primary" data-i18n="magic.create_singer">Créer la chanteuse</button>
+          </div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.creation_type">🎬 Type de création</div>
+          <div id="magic-types" class="magic-card-row"></div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.description">📝 Décrivez simplement votre vidéo</div>
+          <textarea id="magic-description" rows="3" data-i18n-placeholder="magic.description_ph" placeholder="Ex : le Père Noël glisse comiquement dans l'escalier, se relève et repart en riant…"></textarea>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.style">✨ Style visuel</div>
+          <div id="magic-styles" class="magic-card-row"></div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.format">📐 Format vidéo</div>
+          <div id="magic-formats" class="magic-format-row"></div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.duration">⏱ Durée</div>
+          <div id="magic-durations" class="magic-chip-row"></div>
+          <div id="magic-duration-note" class="muted"></div>
+          <div class="magic-span-row" id="magic-custom-duration-row" hidden>
+            <label><span data-i18n="magic.custom_duration">Durée personnalisée (s)</span>
+              <input type="number" id="magic-custom-duration" min="5" max="300" step="1" value="30"></label>
+          </div>
+        </div>
+
+        <div class="magic-field">
+          <div class="magic-field-label" data-i18n="magic.lyrics">🎤 Paroles (optionnel)</div>
+          <textarea id="magic-lyrics" rows="3" data-i18n-placeholder="magic.lyrics_ph" placeholder="Collez vos paroles ici, ou importez un fichier texte…"></textarea>
+          <div class="magic-chip-row">
+            <button type="button" id="magic-lyrics-import" class="quiet" data-i18n="magic.lyrics_import">Importer un fichier de paroles</button>
+            <label class="check"><input type="checkbox" id="magic-instrumental"> <span data-i18n="magic.instrumental">Musique instrumentale (sans paroles)</span></label>
+          </div>
+          <div id="magic-lyrics-note" class="muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="magic-config-grid">
+      <div class="magic-preview-card">
+        <div class="magic-preview-title">🖼 <span data-i18n="magic.images_title">Mes images (Magic Image Direct)</span></div>
+        <div class="muted" data-i18n="magic.images_note">Importez vos propres images (JPG, JPEG, PNG, WEBP) — l'original est conservé tel quel, jamais regénéré. Glissez-déposez ou sélectionnez plusieurs fichiers.</div>
+        <div id="magic-image-drop" class="magic-drop" data-i18n="magic.images_drop">Glissez vos images ici (JPG, PNG, WEBP) — ou cliquez pour choisir</div>
+        <input type="file" id="magic-image-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+        <div id="magic-image-library" class="magic-image-library"></div>
+      </div>
+      <div class="magic-settings-card">
+        <div class="magic-field">
+          <div class="magic-field-label">🎛 <span data-i18n="magic.engine_auto">Magic Engine Auto — moteurs détectés</span></div>
+          <div id="magic-engine-strip" class="magic-engine-strip"></div>
+          <div class="magic-field-label" data-i18n="magic.production_mode">Niveau de production</div>
+          <div id="magic-prod-modes" class="magic-chip-row"></div>
+          <div class="magic-chip-row">
+            <button type="button" id="magic-benchmark-btn" class="secondary" data-i18n="magic.benchmark">⏱ Magic Benchmark — test réel de 5 s</button>
+          </div>
+          <div id="magic-benchmark-out" class="muted"></div>
+        </div>
+        <div class="magic-field">
+          <details>
+            <summary data-i18n="magic.models_title">📦 Modèles IA — informations avant tout téléchargement</summary>
+            <div class="muted" data-i18n="magic.models_note">Aucun téléchargement automatique. Taille, licence, compatibilité et mémoire affichées avant tout choix.</div>
+            <div id="magic-models-list" class="magic-models-list"></div>
+          </details>
+        </div>
+      </div>
+    </div>
+
+    <div class="magic-cta-wrap">
+      <button type="button" id="magic-create-storyboard" class="magic-cta">🎬 <span data-i18n="magic.create_storyboard">CRÉER MON STORYBOARD</span></button>
+      <div id="magic-config-status" class="magic-status"></div>
+    </div>
+  </div>
+
+  <!-- ================= STEP 2 — STORYBOARD ================= -->
+  <div id="magic-step-storyboard" hidden>
+    <div class="magic-storyboard-head">
+      <h1><span data-i18n="magic.sb_title">Mon</span> <em data-i18n="magic.sb_title_em">storyboard.</em></h1>
+      <div class="magic-undo-row">
+        <button type="button" id="magic-undo" class="quiet" data-i18n-tooltip="tip.undo">↶</button>
+        <button type="button" id="magic-redo" class="quiet" data-i18n-tooltip="tip.redo">↷</button>
+      </div>
+    </div>
+    <div class="magic-continuity-wrap">
+      <button type="button" id="magic-continuity-btn" class="secondary" data-i18n="magic.continuity_run">Magic Continuity — vérifier la cohérence</button>
+      <div id="magic-continuity-out" class="magic-continuity-out" hidden></div>
+    </div>
+    <div id="magic-scenes" class="magic-scenes"></div>
+    <div class="magic-validation-row">
+      <button type="button" id="magic-back-config" class="secondary" data-i18n="magic.edit_storyboard">MODIFIER MON STORYBOARD</button>
+      <button type="button" id="magic-validate-video" class="magic-cta" data-i18n="magic.validate_video">VALIDER ET PASSER À LA VIDÉO</button>
+    </div>
+  </div>
+
+  <!-- ================= STEP 3 — VIDEO ================= -->
+  <div id="magic-step-video" hidden>
+    <h1><span data-i18n="magic.video_title">Ma</span> <em data-i18n="magic.video_title_em">vidéo.</em></h1>
+    <div class="magic-video-grid">
+      <div class="magic-player-card">
+        <video id="magic-player" controls hidden></video>
+        <div id="magic-player-placeholder" class="magic-player-placeholder">
+          <div class="magic-player-icon">🎬</div>
+          <div id="magic-player-note" data-i18n="magic.player_note">La vidéo apparaîtra ici dès la première scène générée.</div>
+        </div>
+        <audio id="magic-video-audio" controls></audio>
+      </div>
+      <div class="magic-thumbs" id="magic-thumbs"></div>
+    </div>
+    <div class="magic-engine-banner" id="magic-engine-banner"></div>
+    <div class="magic-motion-warning" id="magic-motion-warning">⚠ <span data-i18n="magic.motion_warning">L'animation caméra réelle (FFmpeg) anime vos images avec des mouvements de caméra. La génération de mouvement réel du personnage (marche, gestes) nécessite un moteur vidéo IA installé (WanGP sur Windows, Phosphene sur Mac) — jamais simulée en secret.</span></div>
+    <div class="magic-queue-panel">
+      <div class="magic-field-label">🧰 <span data-i18n="magic.queue_title">Magic Queue — production des scènes</span></div>
+      <div id="magic-queue" class="magic-queue"></div>
+      <div class="magic-gen-controls">
+        <button type="button" id="magic-render-scenes" class="magic-cta" data-i18n="magic.render_scenes">🎞 ANIMER MES IMAGES (rendu réel)</button>
+        <button type="button" id="magic-montage-btn" class="primary" data-i18n="magic.montage">🎬 ASSEMBLER LA VIDÉO</button>
+        <button type="button" id="magic-queue-retry" class="quiet" data-i18n="magic.queue_retry">Rejouer les scènes échouées</button>
+        <button type="button" id="magic-queue-pause" class="quiet" data-i18n="magic.queue_pause">Mettre la file en pause</button>
+      </div>
+      <div id="magic-montage-out" class="muted"></div>
+    </div>
+    <div class="magic-gen-controls">
+      <button type="button" id="magic-gen-scene" class="primary" data-i18n="magic.gen_scene">Générer cette scène</button>
+      <button type="button" id="magic-gen-all" class="magic-cta" data-i18n="magic.gen_all">Générer toutes les scènes</button>
+      <button type="button" id="magic-test-10" class="secondary" data-i18n="magic.test_10">TESTER 10 SECONDES</button>
+      <button type="button" id="magic-test-15" class="secondary" data-i18n="magic.test_15">TESTER 15 SECONDES</button>
+      <button type="button" id="magic-pause" class="quiet" data-i18n="magic.pause">Mettre en pause</button>
+      <button type="button" id="magic-resume" class="quiet" data-i18n="magic.resume">Reprendre</button>
+      <button type="button" id="magic-cancel" class="quiet" data-i18n="magic.cancel">Annuler</button>
+      <button type="button" id="magic-preview" class="secondary" data-i18n="magic.preview_storyboard">Prévisualiser le storyboard</button>
+      <button type="button" id="magic-export" class="primary" data-i18n="magic.export">Exporter</button>
+    </div>
+    <div id="magic-progress" class="magic-progress"></div>
+    <div id="magic-video-status" class="magic-status"></div>
+    <div class="magic-timeline-mini">
+      <div class="vyrola-waveform-label" data-i18n="scenario.waveform">Audio waveform + music track</div>
+      <div id="magic-tl-wave"></div>
+      <div id="magic-tl-scenes" class="tl-scene-track"></div>
+    </div>
+  </div>
+</section>
+
+<section id="panel-video" class="panel" data-component="Music Video Panel" data-component-id="panel-video" data-component-source="webapp/index.html"><div class="eyebrow">01 / THE MAIN EVENT</div><h1><span data-i18n="video.title">Your song.</span><br><em data-i18n="video.title_em">A world of its own.</em></h1><p class="intro" data-i18n="video.intro">Your music drives the cuts. Beat and downbeat detection, energy-aware montage planning and your chosen visual style shape a complete music video.</p>
+<form id="video-form" class="production-form" data-kind="video" data-component="Video Production Form" data-component-id="video-production-form" data-component-source="webapp/index.html"><div class="quick-start-bar"><button type="button" id="quick-start" class="quick-start-btn" data-i18n="video.quick" data-i18n-tooltip="tip.quick" data-tooltip="New here? One click picks sensible settings (and a random cast and dance if you have actors) and takes you to the preview. Nothing is rendered or charged until you accept the preview.">Just do the thing! <span>→</span></button><small>Pick a song, then Mondo does the rest. You still approve the preview before anything is made.</small><button type="button" id="start-fresh" class="quiet" data-i18n-tooltip="tip.start_fresh" data-tooltip="Clear this panel back to its defaults:
    song, direction, cast, references and storyboard">Start fresh</button></div><div class="form-grid">
   <!-- CARD 1: Core Track & Direction -->
   <div class="card" data-component="Track & Direction Card" data-component-id="card-track-direction" data-component-source="webapp/index.html"><div class="card-title"><span class="step">1</span> Set the direction</div>
@@ -124,7 +528,7 @@
         </select>
       </label>
       <div class="vocab-btn-row">
-        <button type="button" id="open-vocab-panel-btn" class="secondary" data-tooltip="Open Visual Vocabulary 06 to explore rotation pools or customize entries">Explore vocabulary <span>↗</span> <span id="vocab-custom-badge" class="vocab-badge" hidden>Customized</span></button>
+        <button type="button" id="open-vocab-panel-btn" class="secondary" data-tooltip="Open Visual Vocabulary 08 to explore rotation pools or customize entries">Explore vocabulary <span>↗</span> <span id="vocab-custom-badge" class="vocab-badge" hidden>Customized</span></button>
         <button type="button" class="secondary vocab-help-btn" data-tooltip="Read the Visual Vocabulary Architecture &amp; Customization Guide">&#x2139;&#xFE0F; Guide</button>
       </div>
     </div>
@@ -258,13 +662,17 @@
   <!-- ACTION BAR -->
   <div class="action-bar-wrap">
     <div class="action-bar">
-      <button class="primary" type="submit" data-tooltip="Analyze audio, generate shot plan, and preview costs before rendering">Preview production <span>↗</span></button>
-      <small>Review the montage plan, scene descriptions, and estimated charges before rendering.</small>
+      <button class="primary" type="submit" data-i18n="video.preview" data-tooltip="Analyze audio, generate shot plan, and preview costs before rendering">Preview production <span>↗</span></button>
+      <small data-i18n="video.preview_note">Review the montage plan, scene descriptions, and estimated charges before rendering.</small>
+    </div>
+    <div class="vyrola-estimate-strip">
+      <button type="button" id="vyrola-estimate-btn" class="quiet" data-i18n="estimate.run" data-i18n-tooltip="tip.estimate" data-tooltip="Estimate time, memory, render jobs and possible external cost before generating anything. Pure arithmetic — nothing is spent.">Estimate before generating</button>
+      <div id="vyrola-estimate-result" class="vyrola-estimate-result" hidden></div>
     </div>
   </div>
 </div></form></section>
 
-<section id="panel-vocab" class="panel" data-component="Visual Vocabulary Workspace" data-component-id="panel-vocab" data-component-source="webapp/index.html" hidden><div class="eyebrow">06 / VISUAL VOCABULARY ENGINE</div><div class="panel-header-row"><h1>Fine-tune your <em>visual language.</em></h1><div style="display:flex;gap:10px;align-items:center;"><button type="button" id="vocab-view-worlds-btn" class="secondary" data-tooltip="Switch to Thematic Worlds, semantic clustering, and juxtaposition control">🧭 Thematic Worlds &amp; Classification</button><button type="button" class="secondary vocab-help-btn" data-tooltip="Read the Visual Vocabulary Architecture &amp; Customization Guide">&#x2139;&#xFE0F; Vocabulary guide</button></div></div><p class="intro">Fine-tune the settings, lighting, framing, and other visual vocabulary the music-video planner samples. Filter built-in keywords, add custom terms, or align your prompt to semantic world clusters.</p>
+<section id="panel-vocab" class="panel" data-component="Visual Vocabulary Workspace" data-component-id="panel-vocab" data-component-source="webapp/index.html" hidden><div class="eyebrow">08 / VISUAL VOCABULARY ENGINE</div><div class="panel-header-row"><h1>Fine-tune your <em>visual language.</em></h1><div style="display:flex;gap:10px;align-items:center;"><button type="button" id="vocab-view-worlds-btn" class="secondary" data-tooltip="Switch to Thematic Worlds, semantic clustering, and juxtaposition control">🧭 Thematic Worlds &amp; Classification</button><button type="button" class="secondary vocab-help-btn" data-tooltip="Read the Visual Vocabulary Architecture &amp; Customization Guide">&#x2139;&#xFE0F; Vocabulary guide</button></div></div><p class="intro">Fine-tune the settings, lighting, framing, and other visual vocabulary the music-video planner samples. Filter built-in keywords, add custom terms, or align your prompt to semantic world clusters.</p>
 
 <div class="vocab-main-nav-bar" role="tablist">
   <button type="button" id="tab-vocab-keywords" class="vocab-main-tab active" data-tooltip="Inspect and filter individual vocabulary category keyword pools">📋 Keyword Pools (9 Tables)</button>
@@ -421,7 +829,7 @@
   </div>
 </div></section>
 
-<section id="panel-actors" class="panel" data-component="Actors &amp; Props Panel" data-component-id="panel-actors" data-component-source="webapp/index.html" hidden><div class="eyebrow">03 / THE COMPANY YOU KEEP</div><div class="panel-header-row"><h1>Meet your <em>cast.</em></h1><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><button type="button" class="secondary oap-help-btn" data-tooltip="Open the guide to understand Open Actor Protocol, digital signatures, and safety riders">&#x2139;&#xFE0F; What is Open Actor Protocol (OAP)?</button><button type="button" class="secondary opp-help-btn" data-tooltip="Open the guide to understand Open Prop Protocol, prop packages, and reference sheets">&#x2139;&#xFE0F; What is Open Prop Protocol?</button></div></div><p class="intro">Visual identities that travel. Create an actor from a reference image, or bring one in with Open Actor Protocol.</p>
+<section id="panel-actors" class="panel" data-component="Actors &amp; Props Panel" data-component-id="panel-actors" data-component-source="webapp/index.html" hidden><div class="eyebrow">05 / THE COMPANY YOU KEEP</div><div class="panel-header-row"><h1>Meet your <em>cast.</em></h1><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><button type="button" class="secondary oap-help-btn" data-tooltip="Open the guide to understand Open Actor Protocol, digital signatures, and safety riders">&#x2139;&#xFE0F; What is Open Actor Protocol (OAP)?</button><button type="button" class="secondary opp-help-btn" data-tooltip="Open the guide to understand Open Prop Protocol, prop packages, and reference sheets">&#x2139;&#xFE0F; What is Open Prop Protocol?</button></div></div><p class="intro">Visual identities that travel. Create an actor from a reference image, or bring one in with Open Actor Protocol.</p>
 <div id="actor-list" class="actor-grid" data-tooltip="Your studio actor library"></div><div class="form-grid"><form id="actor-form" class="card" data-component="Actor Creation Form" data-component-id="actor-create-form" data-component-source="webapp/index.html"><div class="card-title"><h2>Create an actor</h2></div><label data-tooltip="Unique machine-readable identifier for this actor (letters, numbers, hyphens)">Actor ID<input name="actor_id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required placeholder="electric_blue"></label><label data-tooltip="Human-readable display name for this character">Display name<input name="name" maxlength="160" required></label><label data-tooltip="Detailed visual traits, styling, signature clothing, and character details">Visual description<textarea name="description" rows="3" maxlength="6000" placeholder="Describe the actor’s face, hair, build, wardrobe, and style"></textarea></label><label data-tooltip="Primary portrait or full-body reference image for actor identity">Reference image<input type="file" name="reference" accept="image/*" required><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><div id="actor-ref-preview" class="file-receipt actor-ref-preview" data-tooltip="Attached reference portrait" aria-live="polite" hidden></div><button class="primary operation-action" data-tooltip="Save this actor into your studio cast library">Create actor</button></form>
 <div class="card" data-component="OAP Import Card" data-component-id="oap-import-card" data-component-source="webapp/index.html"><div class="card-title"><h2>Bring an actor with OAP</h2></div><p class="oap-card-intro">An <strong>.oap package</strong> is a signed, tamper-evident archive holding actor reference portraits, visual traits, and content riders. Inspect packages before importing to verify digital signatures and rider rules.</p><p class="oap-card-intro"><button type="button" class="quiet" id="oap-recipient-key-button" title="Give this public key to an Agent who wants to seal a package to this studio">Show this studio's recipient key</button> <code id="oap-recipient-key"></code></p><label data-tooltip="Select an Open Actor Protocol (.oap) archive to inspect or import">OAP package<input id="oap-file" type="file" accept=".oap"><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><label class="check" data-tooltip="Check to permit inspecting and importing older OAP 0.3 or earlier packages that lack an Ed25519 signature. OAP 0.4 and newer packages must always be signed"><input id="allow-unsigned" type="checkbox"> Explicitly allow an unsigned package <small>(for local drafts or test packages)</small></label><button id="inspect-oap" class="secondary" data-tooltip="Verify package checksums, signatures, and rider restrictions">Inspect package</button><div id="oap-report-card" class="oap-report-card" hidden></div><div id="oap-raw-toggle-wrap" hidden><button type="button" id="toggle-raw-oap" class="quiet" data-tooltip="Toggle viewing raw manifest JSON">Show raw manifest JSON</button></div><pre id="oap-report" hidden data-tooltip="OAP cryptographic verification and rider manifest report"></pre><form id="oap-import-form" hidden><label data-tooltip="Local actor ID to assign; leave blank to use ID from package">Import under actor ID<input name="actor_id" placeholder="Keep package ID"></label><div class="oap-trust-note"><span class="oap-info-icon">&#x2139;&#xFE0F;</span> <strong>Trust confirmation:</strong> A valid cryptographic signature proves the package was not altered and confirms author provenance, but does not equal endorsement. Confirm you trust this creator before importing.</div><label class="check" data-tooltip="Acknowledgment that signature verification confirms identity but not endorsement"><input name="accept_unknown" type="checkbox" required> I reviewed the signer. A valid signature confirms integrity, but does not establish trust.</label><button class="primary operation-action" data-tooltip="Complete the OAP actor import into your cast">Import actor</button></form></div></div>
 <div class="card" id="agreements-card" data-component="Role Agreements Manager" data-component-id="role-agreements-card" data-component-source="webapp/index.html"><div class="card-title"><h2>Role agreements</h2></div><p class="oap-card-intro">Cast an actor for a role with an OAP 0.5 agreement bound to the actor's exact signed manifest and your casting call. This studio signs as <strong>Director</strong>; the actor's <strong>Agent</strong> countersigns with their own key. Terms are fixed once drafted. Agreements record consent; they do not approve rider exceptions or make payments.</p><div id="agreement-list" class="agreement-grid" data-tooltip="Role agreements drafted in this studio"></div><div class="form-grid"><form id="agreement-form"><h3>Draft an agreement</h3><label data-tooltip="Actor to cast; imported actors use their preserved signed package">Actor<select name="actor_id" required></select></label><label data-tooltip="Unique ID for this agreement (letters, numbers, hyphens)">Agreement ID<input name="agreement_id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required placeholder="neon_rain_lead"></label><label data-tooltip="Name of the production or video project this agreement applies to">Project title<input name="title" maxlength="160" required placeholder="Neon Rain"></label><label data-tooltip="Specific character name played by the actor in this production">Character<input name="character" maxlength="160" placeholder="Defaults to the actor's name"></label><label data-tooltip="Brief outline of character role, performance expectations, and scene requirements">Role description<textarea name="role_description" rows="2" maxlength="2000"></textarea></label><div class="two-col"><label data-tooltip="Agreed payment amount offered for this casting engagement">Offer<input name="offer" required pattern="\d{1,12}(\.\d{1,2})?" placeholder="150.00"></label><label data-tooltip="Currency code for the compensation offer (e.g. USD, EUR, GBP)">Currency<input name="currency" required pattern="[A-Z0-9]{3,8}" value="USD"></label></div><label data-tooltip="Optional payment terms, schedule milestones, or accounting details">Payment notes<input name="notes" maxlength="2000"></label><div class="agreement-ratings two-col" data-tooltip="Project content ratings; drafting is refused if they exceed the actor's rider"></div><button class="primary operation-action" data-tooltip="Create and cryptographically sign the new role agreement draft">Draft agreement</button></form><div><h3>Import a countersigned agreement</h3><p class="oap-card-intro">Download an agreement bundle and send it to the Agent. When they return their signed <code>agreement.json</code>, import it here. Only valid signatures on unchanged terms are accepted.</p><label data-tooltip="Select a countersigned agreement.json returned by the actor's agent">Signed agreement<input id="agreement-file" type="file" accept=".json,application/json"><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><button id="import-agreement" type="button" class="secondary operation-action" data-tooltip="Verify agent signature and import countersigned agreement into this studio">Import signed agreement</button></div></div></div>
@@ -429,9 +837,9 @@
 <label>OPP package<input id="opp-file" type="file" accept=".opp"><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><label class="check"><input id="opp-allow-unsigned" type="checkbox"> Explicitly allow an unsigned local draft</label><button id="inspect-opp" type="button" class="secondary operation-action">Inspect OPP package</button><p id="opp-signer" class="muted" hidden></p><pre id="opp-report" hidden></pre>
 <form id="opp-import-form" hidden><label class="check"><input name="accept_signer" type="checkbox"> I reviewed and accept this verified signer</label><button class="secondary operation-action">Import prop into this studio</button></form></details></section>
 
-<section id="panel-styles" class="panel" data-component="Styles Library Panel" data-component-id="panel-styles" data-component-source="webapp/index.html" hidden><div class="eyebrow">04 / FIND YOUR LOOK</div><h1>Make it <em>feel something.</em></h1><p class="intro">A visual vocabulary for every song. Start with Daylight Cinema, write your own, or harvest a look from references.</p><div id="style-list" class="style-grid"></div><div class="form-grid"><form id="style-form" class="card" data-component="Style Creation Form" data-component-id="style-create-form" data-component-source="webapp/index.html"><h2>Write a style</h2><label data-tooltip="Unique ID for this style card (letters, numbers, hyphens)">Style ID<input name="id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required></label><label data-tooltip="Descriptive name of this visual style">Name<input name="name" maxlength="160" required></label><label data-tooltip="Cinematography directives: lighting, lenses, color palette, grain, and camera motion">Visual language<textarea name="direction" rows="5" maxlength="8000" required></textarea></label><button class="primary operation-action" data-tooltip="Save this visual style card for use in music videos">Save new style</button></form><div class="card" id="style-import-card" data-component="Style Import Card" data-component-id="style-import-card" data-component-source="webapp/index.html"><h2>Import style JSON</h2><p class="oap-card-intro">Import a previously downloaded style JSON card or a style shared by a collaborator. Four-layer validation verifies structure, naming, collision safety, and visual constraints.</p><label data-tooltip="Select a style .json file to import">Style JSON file<input id="style-import-file" type="file" accept=".json,application/json"><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><label class="check" data-tooltip="Overwrite existing style if one exists with the same ID"><input id="style-import-overwrite" type="checkbox"> Overwrite existing style if ID matches</label><button type="button" id="import-style-btn" class="secondary operation-action" data-tooltip="Import selected style JSON into your studio library">Import style</button></div></div></section>
+<section id="panel-styles" class="panel" data-component="Styles Library Panel" data-component-id="panel-styles" data-component-source="webapp/index.html" hidden><div class="eyebrow">06 / FIND YOUR LOOK</div><h1>Make it <em>feel something.</em></h1><p class="intro">A visual vocabulary for every song. Start with Daylight Cinema, write your own, or harvest a look from references.</p><div id="style-list" class="style-grid"></div><div class="form-grid"><form id="style-form" class="card" data-component="Style Creation Form" data-component-id="style-create-form" data-component-source="webapp/index.html"><h2>Write a style</h2><label data-tooltip="Unique ID for this style card (letters, numbers, hyphens)">Style ID<input name="id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required></label><label data-tooltip="Descriptive name of this visual style">Name<input name="name" maxlength="160" required></label><label data-tooltip="Cinematography directives: lighting, lenses, color palette, grain, and camera motion">Visual language<textarea name="direction" rows="5" maxlength="8000" required></textarea></label><button class="primary operation-action" data-tooltip="Save this visual style card for use in music videos">Save new style</button></form><div class="card" id="style-import-card" data-component="Style Import Card" data-component-id="style-import-card" data-component-source="webapp/index.html"><h2>Import style JSON</h2><p class="oap-card-intro">Import a previously downloaded style JSON card or a style shared by a collaborator. Four-layer validation verifies structure, naming, collision safety, and visual constraints.</p><label data-tooltip="Select a style .json file to import">Style JSON file<input id="style-import-file" type="file" accept=".json,application/json"><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><label class="check" data-tooltip="Overwrite existing style if one exists with the same ID"><input id="style-import-overwrite" type="checkbox"> Overwrite existing style if ID matches</label><button type="button" id="import-style-btn" class="secondary operation-action" data-tooltip="Import selected style JSON into your studio library">Import style</button></div></div></section>
 
-<section id="panel-harvest" class="panel" data-component="Style Harvest Panel" data-component-id="panel-harvest" data-component-source="webapp/index.html" hidden><div class="eyebrow">05 / FOLLOW YOUR EYE</div><div class="panel-header-row"><h1>Found a look?<br><em>Make it a language.</em></h1><button type="button" class="secondary vision-help-btn" data-tooltip="Open the architectural guide for Style Harvest Vision vs. Quality Vision (Frame Checker)">&#x2139;&#xFE0F; Vision &amp; Quality Guide</button></div><p class="intro">Turn your reference images into a reusable style using your configured vision model.</p><form id="harvest-form" class="production-form card narrow" data-kind="harvest" data-component="Harvest Production Form" data-component-id="harvest-production-form" data-component-source="webapp/index.html"><label data-tooltip="Unique identifier for the new harvested style">New style ID<input name="style_id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required></label><label data-tooltip="Display title for the harvested visual style">Style name<input name="title" maxlength="160" required></label><label data-tooltip="Upload 1 to 9 images that embody the color, lighting, texture, and mood">Reference images<input type="file" class="refs-input" accept="image/*" multiple required><small class="file-drop-hint">Choose files or drop up to 9 images here</small><small class="file-drop-error" role="alert"></small></label><div class="refs-receipt file-receipt" data-tooltip="Attached reference images for harvest">No reference images</div><button type="button" class="quiet clear-refs" data-tooltip="Clear selected images">Clear reference images</button><p class="muted">Configure your vision service and any expected per-call cost in Settings first.</p><button class="primary operation-action" data-tooltip="Analyze reference images and preview style harvest prompt">Preview harvest</button></form>
+<section id="panel-harvest" class="panel" data-component="Style Harvest Panel" data-component-id="panel-harvest" data-component-source="webapp/index.html" hidden><div class="eyebrow">07 / FOLLOW YOUR EYE</div><div class="panel-header-row"><h1>Found a look?<br><em>Make it a language.</em></h1><button type="button" class="secondary vision-help-btn" data-tooltip="Open the architectural guide for Style Harvest Vision vs. Quality Vision (Frame Checker)">&#x2139;&#xFE0F; Vision &amp; Quality Guide</button></div><p class="intro">Turn your reference images into a reusable style using your configured vision model.</p><form id="harvest-form" class="production-form card narrow" data-kind="harvest" data-component="Harvest Production Form" data-component-id="harvest-production-form" data-component-source="webapp/index.html"><label data-tooltip="Unique identifier for the new harvested style">New style ID<input name="style_id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required></label><label data-tooltip="Display title for the harvested visual style">Style name<input name="title" maxlength="160" required></label><label data-tooltip="Upload 1 to 9 images that embody the color, lighting, texture, and mood">Reference images<input type="file" class="refs-input" accept="image/*" multiple required><small class="file-drop-hint">Choose files or drop up to 9 images here</small><small class="file-drop-error" role="alert"></small></label><div class="refs-receipt file-receipt" data-tooltip="Attached reference images for harvest">No reference images</div><button type="button" class="quiet clear-refs" data-tooltip="Clear selected images">Clear reference images</button><p class="muted">Configure your vision service and any expected per-call cost in Settings first.</p><button class="primary operation-action" data-tooltip="Analyze reference images and preview style harvest prompt">Preview harvest</button></form>
 <div id="harvest-result-card" class="card narrow" hidden data-component="Harvest Result Feedback" data-component-id="harvest-result-card" data-component-source="webapp/index.html">
   <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
     <h2 id="harvest-result-title" style="margin:0;">Harvested style</h2>
@@ -450,14 +858,38 @@
 </div>
 </section>
 
-<section id="panel-idents" class="panel" data-component="Credits &amp; Idents Panel" data-component-id="panel-idents" data-component-source="webapp/index.html" hidden><div class="eyebrow">02 / SIGN YOUR WORK</div><h1>Make an <em>entrance.</em></h1><p class="intro">Generate an animated production ident. Attach it to your next video as opening or closing credits.</p><form id="ident-form" class="production-form card narrow" data-kind="ident" data-component="Ident Production Form" data-component-id="ident-production-form" data-component-source="webapp/index.html"><label data-tooltip="Studio name or brand text to display in the ident animation">Title to display<input name="title" maxlength="160" required placeholder="Your production name"></label><label data-tooltip="Description of how the lettering, materials, and lighting animate">Direction<textarea name="direction" rows="4" maxlength="6000" placeholder="Brushed chrome letters emerge from soft light." required></textarea></label><label data-tooltip="Aesthetic style card applied to the ident animation">Style<select name="style_id" class="style-select"></select></label><div class="two-col"><label data-tooltip="Rendering backend for generating the ident">Renderer<select name="backend" class="backend-select"></select></label><label data-tooltip="Video resolution for the ident clip">Resolution<select name="resolution" class="resolution-select"></select></label></div><div class="two-col"><label data-tooltip="Clip length in seconds (4 to 12 seconds)">Duration, seconds<input name="ident_seconds" type="number" min="4" max="12" value="5"></label><label data-tooltip="Aspect ratio framing for the ident">Shape<select name="aspect"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>5:4</option><option>4:5</option><option>2:1</option><option>1:2</option><option>21:9</option><option>9:21</option><option>3:1</option><option>1:3</option></select></label></div><label data-tooltip="Optional visual references for lettering or logo style">Reference images<input type="file" class="refs-input" accept="image/*" multiple><small class="file-drop-hint">Choose files or drop up to 9 images here</small><small class="file-drop-error" role="alert"></small></label><div class="refs-receipt file-receipt" data-tooltip="Attached reference files">No reference images</div><button type="button" class="quiet clear-refs" data-tooltip="Remove reference images">Clear reference images</button><label class="check"><input type="checkbox" name="ident_all_references"> Use all reference images together</label><p class="muted">Off selects one reference. On uses every attached reference, up to the renderer's limit.</p><label class="check" data-tooltip="Use shorter writer instructions and compact job data to save memory and context on small GPUs or CPU-only machines. Off keeps the full prompts. Ident writer sections that do not apply to the chosen mode are left out."><input name="compact_prompts" type="checkbox"> Compact prompts <small>(low VRAM/RAM)</small></label><label class="check" data-tooltip="Stop after writing and validating the ident prompt so you can inspect, edit and approve it before any video rendering begins."><input name="prompts_only" type="checkbox"> Prompts only (review &amp; approve before rendering)</label><p class="muted">Generated lettering may need a few attempts to spell a title correctly.</p><button class="primary" data-tooltip="Generate ident prompt and preview cost estimate">Preview ident</button></form></section>
+<section id="panel-idents" class="panel" data-component="Credits &amp; Idents Panel" data-component-id="panel-idents" data-component-source="webapp/index.html" hidden><div class="eyebrow">04 / SIGN YOUR WORK</div><h1>Make an <em>entrance.</em></h1><p class="intro">Generate an animated production ident. Attach it to your next video as opening or closing credits.</p><form id="ident-form" class="production-form card narrow" data-kind="ident" data-component="Ident Production Form" data-component-id="ident-production-form" data-component-source="webapp/index.html"><label data-tooltip="Studio name or brand text to display in the ident animation">Title to display<input name="title" maxlength="160" required placeholder="Your production name"></label><label data-tooltip="Description of how the lettering, materials, and lighting animate">Direction<textarea name="direction" rows="4" maxlength="6000" placeholder="Brushed chrome letters emerge from soft light." required></textarea></label><label data-tooltip="Aesthetic style card applied to the ident animation">Style<select name="style_id" class="style-select"></select></label><div class="two-col"><label data-tooltip="Rendering backend for generating the ident">Renderer<select name="backend" class="backend-select"></select></label><label data-tooltip="Video resolution for the ident clip">Resolution<select name="resolution" class="resolution-select"></select></label></div><div class="two-col"><label data-tooltip="Clip length in seconds (4 to 12 seconds)">Duration, seconds<input name="ident_seconds" type="number" min="4" max="12" value="5"></label><label data-tooltip="Aspect ratio framing for the ident">Shape<select name="aspect"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>5:4</option><option>4:5</option><option>2:1</option><option>1:2</option><option>21:9</option><option>9:21</option><option>3:1</option><option>1:3</option></select></label></div><label data-tooltip="Optional visual references for lettering or logo style">Reference images<input type="file" class="refs-input" accept="image/*" multiple><small class="file-drop-hint">Choose files or drop up to 9 images here</small><small class="file-drop-error" role="alert"></small></label><div class="refs-receipt file-receipt" data-tooltip="Attached reference files">No reference images</div><button type="button" class="quiet clear-refs" data-tooltip="Remove reference images">Clear reference images</button><label class="check"><input type="checkbox" name="ident_all_references"> Use all reference images together</label><p class="muted">Off selects one reference. On uses every attached reference, up to the renderer's limit.</p><label class="check" data-tooltip="Use shorter writer instructions and compact job data to save memory and context on small GPUs or CPU-only machines. Off keeps the full prompts. Ident writer sections that do not apply to the chosen mode are left out."><input name="compact_prompts" type="checkbox"> Compact prompts <small>(low VRAM/RAM)</small></label><label class="check" data-tooltip="Stop after writing and validating the ident prompt so you can inspect, edit and approve it before any video rendering begins."><input name="prompts_only" type="checkbox"> Prompts only (review &amp; approve before rendering)</label><p class="muted">Generated lettering may need a few attempts to spell a title correctly.</p><button class="primary" data-tooltip="Generate ident prompt and preview cost estimate">Preview ident</button></form></section>
 
-<section id="panel-queue" class="panel" data-component="Queue Panel" data-component-id="panel-queue" data-component-source="webapp/index.html" hidden><div class="eyebrow">08 / NEXT UP</div><h1>One after <em>another.</em></h1><p class="intro">Preview a music video or ident, choose <strong>Add to queue</strong>, and line up as many as you like, even during a render. Productions run one at a time. Local work runs on your settings of the moment; a paid production runs only on the plan and price you approved, and is otherwise held without spending anything.</p>
+<section id="panel-queue" class="panel" data-component="Queue Panel" data-component-id="panel-queue" data-component-source="webapp/index.html" hidden><div class="eyebrow">10 / NEXT UP</div><h1>One after <em>another.</em></h1><p class="intro">Preview a music video or ident, choose <strong>Add to queue</strong>, and line up as many as you like, even during a render. Productions run one at a time. Local work runs on your settings of the moment; a paid production runs only on the plan and price you approved, and is otherwise held without spending anything.</p>
 <div class="queue-controls"><button type="button" id="queue-start" class="primary">Start queue</button><button type="button" id="queue-pause" class="secondary">Pause after this one</button><button type="button" id="queue-clear" class="quiet">Clear finished</button><span id="queue-state" role="status"></span></div>
 <ol id="queue-list" class="queue-list"></ol></section>
-<section id="panel-outputs" class="panel" data-component="Finished Videos Panel" data-component-id="panel-outputs" data-component-source="webapp/index.html" hidden><div class="eyebrow">09 / THAT'S A WRAP</div><h1>Ready for <em>the world.</em></h1><p class="intro">Your finished work, ready to play or download. Optional Topaz exports preserve the original.</p>
+<section id="panel-outputs" class="panel" data-component="Finished Videos Panel" data-component-id="panel-outputs" data-component-source="webapp/index.html" hidden><div class="eyebrow">11 / THAT'S A WRAP</div><h1>Ready for <em>the world.</em></h1><p class="intro">Your finished work, ready to play or download. Optional Topaz exports preserve the original.</p>
 <div id="outputs-main-view">
 <div id="output-list" class="output-grid" data-tooltip="Gallery of completed music videos and idents"></div>
+<div class="card vyrola-export-card" data-component="Vyrola Export Card" data-component-id="vyrola-export-card">
+  <h2>⚡ <span data-i18n="export.title">Export</span> MP4</h2>
+  <p class="muted">Delivery presets: 9:16 · 16:9 · 1:1 · 4:5 — in Full HD or 4K, at the studio's CRF-6 quality.</p>
+  <div class="form-grid">
+    <label><span data-i18n="nav.outputs">Finished Videos</span>
+      <select id="vyrola-export-source"></select>
+    </label>
+    <div class="two-col">
+      <label><span data-i18n="export.aspect">Aspect ratio</span>
+        <select id="vyrola-export-aspect">
+          <option>9:16</option><option selected>16:9</option><option>1:1</option><option>4:5</option>
+        </select>
+      </label>
+      <label><span data-i18n="export.quality">Quality</span>
+        <select id="vyrola-export-quality">
+          <option value="full_hd" data-i18n="export.full_hd">Full HD</option>
+          <option value="4k">4K</option>
+        </select>
+      </label>
+    </div>
+  </div>
+  <button type="button" id="vyrola-export-btn" class="primary" data-i18n="export.run" data-i18n-tooltip="tip.export">Export MP4</button>
+  <div id="vyrola-export-status" class="muted"></div>
+</div>
 </div>
 
 <div id="outputs-breakdown-view" class="outputs-breakdown-view" hidden>
@@ -503,9 +935,9 @@
 </details>
 </section>
 
-<section id="panel-settings" class="panel" data-component="Studio Settings Panel" data-component-id="panel-settings" data-component-source="webapp/index.html" hidden><div class="eyebrow">10 / YOUR MACHINE, YOUR STUDIO</div><div class="panel-header-row"><h1>Set the <em>stage.</em></h1><div style="display:flex;gap:10px;align-items:center;"><button type="button" id="toggle-component-labels" class="secondary" data-tooltip="Toggle Component Labeling Mode (Ctrl+Shift+L) to inspect component names and stable IDs" aria-pressed="false">🏷️ Labels</button><button type="button" class="secondary llama-help-btn" data-tooltip="Open guide for configuring local llama.cpp writer, vision models, and token buffers">Local writer setup guide</button></div></div><p class="intro">Connect your own services and installed models. Save multiple API profiles and select writing, vision and video accounts independently. Settings save automatically; add a key before capturing a profile. Your keys stay on this machine and are never returned by the settings API.</p><form id="settings-form" class="card" data-component="Studio Settings Form" data-component-id="settings-form" data-component-source="webapp/index.html"><div id="settings-fields" class="form-grid" data-tooltip="Studio engine and model configuration parameters"></div><p id="settings-autosave-status" class="muted" role="status" data-tooltip="Settings are written to settings.json automatically a moment after each change">Changes are saved automatically.</p></form><form id="key-form" class="card" data-component="Provider Keys Form" data-component-id="key-form" data-component-source="webapp/index.html"><h2>Provider keys</h2><p class="muted">Paste a key and press Save key. Keys stay on this machine and are never shown again.</p><div id="key-list" data-tooltip="One row per provider key"></div><p id="key-status" class="muted" data-tooltip="Credential configuration status"></p></form><p class="muted">Keep the server on localhost. See the included installation and platform guides for setup details.</p></section>
+<section id="panel-settings" class="panel" data-component="Studio Settings Panel" data-component-id="panel-settings" data-component-source="webapp/index.html" hidden><div class="eyebrow">12 / YOUR MACHINE, YOUR STUDIO</div><div class="panel-header-row"><h1>Set the <em>stage.</em></h1><div style="display:flex;gap:10px;align-items:center;"><button type="button" id="toggle-component-labels" class="secondary" data-tooltip="Toggle Component Labeling Mode (Ctrl+Shift+L) to inspect component names and stable IDs" aria-pressed="false">🏷️ Labels</button><button type="button" class="secondary llama-help-btn" data-tooltip="Open guide for configuring local llama.cpp writer, vision models, and token buffers">Local writer setup guide</button></div></div><p class="intro">Connect your own services and installed models. Save multiple API profiles and select writing, vision and video accounts independently. Settings save automatically; add a key before capturing a profile. Your keys stay on this machine and are never returned by the settings API.</p><form id="settings-form" class="card" data-component="Studio Settings Form" data-component-id="settings-form" data-component-source="webapp/index.html"><div id="settings-fields" class="form-grid" data-tooltip="Studio engine and model configuration parameters"></div><p id="settings-autosave-status" class="muted" role="status" data-tooltip="Settings are written to settings.json automatically a moment after each change">Changes are saved automatically.</p></form><form id="key-form" class="card" data-component="Provider Keys Form" data-component-id="key-form" data-component-source="webapp/index.html"><h2>Provider keys</h2><p class="muted">Paste a key and press Save key. Keys stay on this machine and are never shown again.</p><div id="key-list" data-tooltip="One row per provider key"></div><p id="key-status" class="muted" data-tooltip="Credential configuration status"></p></form><p class="muted">Keep the server on localhost. See the included installation and platform guides for setup details.</p></section>
 
-<section id="panel-worlds" class="panel" data-component="Worlds Panel" data-component-id="panel-worlds" data-component-source="webapp/index.html" hidden><div class="eyebrow">07 / WORLDS</div><h1>Give your videos <em>somewhere to live.</em></h1><p class="intro">A world is the canon your videos share: its places, rituals, people and rules. Build one from pictures, video, writing or videos you have already made, then draw on it in any new video. It can keep growing as you add more.</p>
+<section id="panel-worlds" class="panel" data-component="Worlds Panel" data-component-id="panel-worlds" data-component-source="webapp/index.html" hidden><div class="eyebrow">09 / WORLDS</div><h1>Give your videos <em>somewhere to live.</em></h1><p class="intro">A world is the canon your videos share: its places, rituals, people and rules. Build one from pictures, video, writing or videos you have already made, then draw on it in any new video. It can keep growing as you add more.</p>
 <div class="card" id="worlds-list-card" data-component="Worlds List" data-component-id="worlds-list" data-component-source="webapp/index.html"><h2>Your worlds</h2><div id="worlds-list" class="worlds-list"></div><div id="world-detail" class="world-detail" hidden></div></div>
 <div class="card" id="world-proposals-card" data-component="World Proposals" data-component-id="world-proposals" data-component-source="webapp/index.html" hidden><h2>Ready for your review</h2><p class="muted">Nothing is saved to a world until you accept it.</p><div id="world-proposals" class="worlds-list"></div></div>
 <form id="world-form" class="card" data-component="World Builder Form" data-component-id="world-builder-form" data-component-source="webapp/index.html"><h2>Build or grow a world</h2>
@@ -520,9 +952,127 @@
 <label data-tooltip="Anything you want the reading to keep in mind">Notes<textarea name="direction" rows="3" maxlength="6000"></textarea></label>
 <div class="buttons"><button type="button" id="world-preview" class="primary" data-tooltip="Review what will be read before anything runs">Preview</button><button type="button" id="world-clear" class="quiet">Clear</button></div>
 <div id="world-quote" class="world-quote" hidden><p id="world-quote-summary"></p><label class="inline"><input type="checkbox" id="world-consent"> I have reviewed this preview</label> <button type="button" id="world-start" class="primary" disabled>Read the world</button></div></form></section>
+<section id="panel-singers" class="panel" data-component="Virtual Singers Panel" data-component-id="panel-singers" data-component-source="webapp/index.html" hidden><div class="eyebrow">02 / YOUR PERMANENT CAST</div>
+  <h1><span data-i18n="singers.title">Your virtual</span> <em data-i18n="singers.title_em">singers.</em></h1>
+  <p class="intro" data-i18n="singers.intro">A permanent cast of virtual singers. Their face, look and voice profile stay identical in every scene — built for consistent, cinematic lip-synced performances.</p>
+  <div class="form-grid">
+    <form id="singer-form" class="card" data-component="Singer Creation Form" data-component-id="singer-create-form">
+      <h2 data-i18n="singers.create">Create a singer</h2>
+      <label data-i18n="singers.name">Stage name<input name="name" maxlength="120" required placeholder="Nova Lane"></label>
+      <label data-i18n="singers.gender">Gender
+        <select name="gender">
+          <option value="feminine" data-i18n="singers.gender.feminine">Feminine</option>
+          <option value="masculine" data-i18n="singers.gender.masculine">Masculine</option>
+          <option value="neutral" data-i18n="singers.gender.neutral">Neutral</option>
+        </select>
+      </label>
+      <label data-i18n="singers.appearance">Visual appearance (kept identical in every scene)<textarea name="appearance" rows="4" maxlength="4000" required placeholder="Woman in her late twenties, silver-blue eyes, long dark hair with a single neon streak, matte black stage jacket…"></textarea></label>
+      <label data-i18n="singers.identity">Identity anchors (face, marks, hair…)<textarea name="identity_notes" rows="2" maxlength="2000" placeholder="Small scar above left eyebrow, oval face, defined cheekbones…"></textarea></label>
+      <div class="vyrola-voice-grid">
+        <label data-i18n="singers.timbre">Timbre<input name="timbre" maxlength="200" placeholder="warm mezzo-soprano"></label>
+        <label data-i18n="singers.range">Range<input name="range" maxlength="80" placeholder="A3–E5"></label>
+        <label data-i18n="singers.language">Singing language<input name="language" maxlength="40" placeholder="French"></label>
+        <label data-i18n="singers.vibrato">Vibrato<input name="vibrato" maxlength="80" placeholder="gentle, controlled"></label>
+      </div>
+      <button class="primary" type="submit" data-i18n="singers.save">Save singer</button>
+    </form>
+    <div class="card">
+      <h2 data-i18n="singers.references">Reference images (face &amp; identity)</h2>
+      <p class="muted" id="singer-ref-hint">Select a singer in the library to manage their reference images. Up to 9 images per singer.</p>
+      <div id="singer-ref-list" class="singer-ref-list"></div>
+    </div>
+  </div>
+  <h2 data-i18n="singers.library">Singer library</h2>
+  <div id="singer-list" class="singer-grid"></div>
+</section>
+
+<section id="panel-scenario" class="panel" data-component="Scenario & Timeline Panel" data-component-id="panel-scenario" data-component-source="webapp/index.html" hidden><div class="eyebrow">03 / THE STORY MAP</div>
+  <h1><span data-i18n="scenario.title">Automatic cinematic</span> <em data-i18n="scenario.title_em">scenario.</em></h1>
+  <p class="intro" data-i18n="scenario.intro">Analyse your song, generate the scenario, then review the storyboard timeline scene by scene before anything renders.</p>
+  <div class="form-grid">
+    <div class="card">
+      <div class="card-title"><span class="step">1</span> <span data-i18n="scenario.analyze">Analyse the song</span></div>
+      <label data-i18n="nav.video">Music Video<input type="file" id="scenario-song" accept="audio/*" data-i18n-tooltip="tip.upload_song" data-tooltip="MP3 or WAV master track — beat, energy and emotion analysis runs locally"></label>
+      <label>Lyrics (optional · LRC timed or plain)<textarea id="scenario-lyrics" rows="3" placeholder="[00:12.50] First line of the song…"></textarea></label>
+      <label data-i18n="singers.use">Cast in next video<select id="scenario-singer"><option value="">—</option></select></label>
+      <label data-i18n="nav.styles">Style<textarea id="scenario-style" rows="3">Cinematic music-video photography, expressive lighting, rich color, rhythmic movement.</textarea></label>
+      <button type="button" id="scenario-analyze-btn" class="primary" data-i18n="scenario.analyze">Analyse the song</button>
+      <div id="scenario-analysis-summary" class="vyrola-analysis-summary" hidden></div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span class="step">2</span> <span data-i18n="scenario.generate">Generate the scenario</span></div>
+      <label>Title<input id="scenario-title" maxlength="160" placeholder="Untitled song"></label>
+      <label data-i18n="scenario.decor">Decor / setting<input id="scenario-decor" maxlength="600" placeholder="neon rooftop at golden hour, city skyline"></label>
+      <label class="check"><input type="checkbox" id="scenario-use-ollama"> Local Ollama enrichment (free, auto-detected)</label>
+      <div id="scenario-ollama-status" class="muted"></div>
+      <button type="button" id="scenario-generate-btn" class="primary" data-i18n="scenario.generate">Generate the scenario</button>
+      <div id="scenario-estimate" class="vyrola-estimate-result" hidden></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-title"><span class="step">3</span> <span data-i18n="scenario.timeline">Storyboard timeline</span></div>
+    <div id="scenario-synopsis" class="vyrola-synopsis" hidden></div>
+    <div class="vyrola-timeline-pro">
+      <div class="tl-controls">
+        <button type="button" id="tl-play" class="quiet" data-i18n-tooltip="tip.play">▶</button>
+        <button type="button" id="tl-pause" class="quiet" data-i18n-tooltip="tip.pause">⏸</button>
+        <button type="button" id="tl-stop" class="quiet" data-i18n-tooltip="tip.stop">⏹</button>
+        <span id="tl-clock" class="tl-clock">0:00 / 0:00</span>
+        <label class="tl-zoom">🔍 <span data-i18n="scenario.zoom">Zoom</span>
+          <input type="range" id="tl-zoom" min="20" max="400" step="10" value="80">
+        </label>
+      </div>
+      <div class="vyrola-waveform-wrap">
+        <div class="vyrola-waveform-label" data-i18n="scenario.waveform">Audio waveform + music track</div>
+        <div id="tl-waveform"></div>
+      </div>
+      <div class="vyrola-waveform-label" data-i18n="scenario.scene_track">🎬 Scene track (click a block to select)</div>
+      <div id="tl-scene-track" class="tl-scene-track"></div>
+      <div id="tl-selection" class="tl-selection" hidden></div>
+    </div>
+    <div id="scenario-timeline" class="vyrola-timeline"></div>
+    <div id="scenario-scenes" class="vyrola-scenes"></div>
+  </div>
+  <div class="form-grid">
+    <div class="card">
+      <h2 data-i18n="diagnostics.title">Automatic diagnostics</h2>
+      <p class="muted">Hardware, FFmpeg, Ollama and ComfyUI detection — measured on this machine.</p>
+      <button type="button" id="diagnostics-btn" class="secondary" data-i18n="diagnostics.run">Run diagnostics</button>
+      <pre id="diagnostics-out" class="vyrola-diagnostics-out" hidden></pre>
+    </div>
+    <div class="card">
+      <h2>🎛 <span data-i18n="engines.smart">Smart engine selection</span></h2>
+      <p class="muted" data-i18n="engines.smart_intro">What really runs on this machine — detected live, never assumed.</p>
+      <button type="button" id="engine-select-btn" class="secondary" data-i18n="engines.detect">Detect engines</button>
+      <div id="engine-select-out" class="vyrola-matrix"></div>
+    </div>
+    <div class="card">
+      <h2 data-i18n="engine_matrix.title">Engine compatibility</h2>
+      <p class="muted" data-i18n="engine_matrix.intro">Verified engines and honest limits for Mac M2 16 GB and Windows 11.</p>
+      <div id="engine-matrix-out" class="vyrola-matrix"></div>
+    </div>
+    <div class="card" id="concert-card">
+      <h2>🎻 <span data-i18n="concert.title">Magic Concert — concert preparation</span></h2>
+      <p class="muted" data-i18n="concert.intro">Prepare a cinematic concert scenario (singer, orchestra, stage, lights). Usable without any video engine.</p>
+      <div class="vyrola-voice-grid">
+        <label><span data-i18n="concert.venue">Venue</span><input id="concert-venue" value="a magnificent theatre"></label>
+        <label><span data-i18n="concert.lighting">Lighting</span><input id="concert-lighting" value="warm golden light with soft emerald accents"></label>
+        <label><span data-i18n="concert.violins">Violinists</span><input id="concert-violins" type="number" min="0" max="40" value="12"></label>
+        <label><span data-i18n="concert.cellos">Cellists</span><input id="concert-cellos" type="number" min="0" max="24" value="6"></label>
+        <label><span data-i18n="concert.pianists">Pianists</span><input id="concert-pianists" type="number" min="0" max="4" value="1"></label>
+        <label><span data-i18n="concert.choir">Choir singers</span><input id="concert-choir" type="number" min="0" max="60" value="8"></label>
+      </div>
+      <label><span data-i18n="concert.decor">Decor</span><textarea id="concert-decor" rows="2">red velvet and emerald green curtains, golden arches, illuminated fir trees, candle-style chandeliers</textarea></label>
+      <label class="check"><input type="checkbox" id="concert-audience" checked> <span data-i18n="concert.audience">Audience</span></label>
+      <button type="button" id="concert-generate-btn" class="primary" data-i18n="concert.generate">Generate the concert scenario</button>
+    </div>
+  </div>
+</section>
+
 <section id="panel-teaser" class="panel" data-component="Teaser Preview Panel" data-component-id="panel-teaser" data-component-source="webapp/index.html" hidden><div class="eyebrow">A BIGGER STUDIO AWAITS</div><h1 id="teaser-title"></h1><p class="intro" id="teaser-description"></p><div class="card narrow"><h2>Part of the full Mondo studio</h2><p>This feature is not included in Mondo Music Video. This community edition is dedicated to music videos, actors, styles, and idents.</p><button id="back-to-video" class="primary" data-tooltip="Return to the music video creation studio">Back to making music videos</button></div></section>
 <footer>MAXIMUM GOOSE LABORATORY <span data-tooltip="Mondo Music Video motto">MAKE SOMETHING THAT MOVES.</span></footer>
 </main></div>
+</div><!-- /nx-studio -->
 <dialog id="start-fresh-dialog" data-component="Start Fresh Dialog" data-component-id="start-fresh-dialog" data-component-source="webapp/index.html"><div class="eyebrow">START FRESH</div><h2>Clear the Music Video panel?</h2><p>This removes your song, title, direction, cast, reference images, storyboard, lyrics, vocabulary choices and every other option on this panel, and puts them back to their defaults. Your renderer and resolution, your library of actors, styles and worlds, and finished videos are not touched. This cannot be undone.</p><div class="dialog-actions"><button type="button" id="start-fresh-cancel" class="secondary">Keep my panel</button><button type="button" id="start-fresh-confirm" class="primary">Clear the panel</button></div></dialog>
 <dialog id="purge-restart-dialog" data-component="Purge and Start Fresh Dialog" data-component-id="purge-restart-dialog" data-component-source="webapp/index.html"><div class="eyebrow">RECOVER &amp; START FRESH</div><h2>Purge incomplete draft?</h2><p>This removes the unfinished draft files for this production and resets the studio status back to ready.</p><label class="check" style="margin: 16px 0; display: flex; align-items: center; gap: 8px; cursor: pointer;"><input id="purge-clear-log-check" type="checkbox" checked> Also clear the diagnostic operation log</label><div class="dialog-actions"><button type="button" id="purge-restart-cancel" class="secondary">Cancel</button><button type="button" id="purge-restart-confirm" class="primary">Purge &amp; Start Fresh</button></div></dialog>
 <dialog id="quick-start-dialog" data-component="Quick Start Dialog" data-component-id="quick-start-dialog" data-component-source="webapp/index.html"><form method="dialog"><button class="dialog-close" aria-label="Close quick start" title="Close">×</button></form><div class="eyebrow">QUICK START</div><h2>Select a song to begin</h2><label class="quick-start-drop" data-tooltip="Choose WAV, MP3, FLAC, OGG, M4A, AAC, or AIFF (up to 256MB), or drop it here"><span>Browse for a song</span><input type="file" id="quick-start-song" accept="audio/*"><small class="file-drop-hint">Choose a file or drop it here</small><small class="file-drop-error" role="alert"></small></label><p class="muted" id="quick-start-note">WAV, MP3, FLAC, OGG, M4A, AAC or AIFF · up to 256 MB</p></dialog>

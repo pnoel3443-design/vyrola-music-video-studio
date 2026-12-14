@@ -429,7 +429,7 @@ class PublicAppTests(unittest.TestCase):
         import re
         html = (Path(__file__).resolve().parents[1] / "webapp" / "index.html").read_text()
         tabs = re.findall(r'<button class="nav[^"]*" data-panel="(\w+)".*?<span>(\d\d)</span>', html)
-        self.assertEqual([k for k, _ in tabs], ["video", "idents", "actors", "styles", "harvest", "vocab", "worlds", "queue", "outputs", "settings"])
+        self.assertEqual([k for k, _ in tabs], ["video", "singers", "scenario", "idents", "actors", "styles", "harvest", "vocab", "worlds", "queue", "outputs", "settings"])
         self.assertEqual([n for _, n in tabs], ["%02d" % i for i in range(1, len(tabs) + 1)])
         eyebrows = dict(re.findall(r'<section id="panel-(\w+)"[^>]*><div[^>]*class="eyebrow"[^>]*>(\d\d) /', html))
         self.assertEqual(eyebrows, dict(tabs))

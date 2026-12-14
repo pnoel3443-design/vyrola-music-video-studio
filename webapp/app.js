@@ -27,6 +27,11 @@ import { initOapCollection } from "./js/oap_collection.js";
 import { initPanelProgress } from "./js/panel_progress.js";
 import { setupVocabularyCustomizer, loadVocabularyCatalog } from "./js/vocabulary.js";
 import { initVocabWorlds } from "./js/vocab-worlds.js";
+import { initI18n } from "./js/i18n.js";
+import { initSingers } from "./js/singers.js";
+import { initScenario } from "./js/scenario.js";
+import { initVyrola } from "./js/vyrola.js";
+import { initMagic } from "./js/magic.js";
 
 function populateCatalogControls() {
   const { catalog } = state;
@@ -62,6 +67,7 @@ function populateCatalogControls() {
 }
 
 async function initialize() {
+  await initI18n();
   initThemeToggle();
   initTooltips();
   initComponentLabeling();
@@ -122,6 +128,27 @@ async function initialize() {
   await refreshServices();
   setupVocabularyCustomizer();
   initVocabWorlds();
+
+  // Phase 3 — deferred loading: the advanced Vyrola panels initialise on first
+  // use instead of at startup (keeps the studio light while preparing a project).
+  const lazyInits = { singers: initSingers, scenario: initScenario, vyrola: initVyrola };
+  const lazyDone = new Set();
+  async function ensureLazy(name) {
+    if (lazyDone.has(name) || !lazyInits[name]) return;
+    lazyDone.add(name);
+    try { await lazyInits[name](); } catch (error) { notice(error.message); }
+  }
+  window.vyrolaEnsureLazy = ensureLazy;
+  document.querySelector(".shell > aside nav")?.addEventListener("click", event => {
+    const nav = event.target.closest(".nav");
+    if (!nav) return;
+    const panel = nav.dataset.panel;
+    if (panel === "singers") ensureLazy("singers");
+    if (panel === "scenario") { ensureLazy("singers"); ensureLazy("scenario"); }
+    if (panel === "outputs" || panel === "queue") ensureLazy("vyrola");
+  });
+
+  await initMagic();
   setInterval(() => { refreshServices(); }, 8000);
 }
 

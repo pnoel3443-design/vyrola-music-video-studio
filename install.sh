@@ -23,7 +23,8 @@ if [ ! -x "$MMV_PROJECT_DIR/.venv/bin/python" ]; then
 fi
 "$MMV_PROJECT_DIR/.venv/bin/python" -m pip install "$MMV_PROJECT_DIR"
 if [ "$MMV_INSTALL_STARTERS" = true ]; then
-  "$MMV_PROJECT_DIR/.venv/bin/python" -m mmv.setup install-starter-assets "${MMV_STARTER_ARGS[@]}"
+  # ${arr[@]+"${arr[@]}"} keeps `set -u` happy on macOS Bash 3.2 when the array is empty.
+  "$MMV_PROJECT_DIR/.venv/bin/python" -m mmv.setup install-starter-assets ${MMV_STARTER_ARGS[@]+"${MMV_STARTER_ARGS[@]}"}
 fi
 if [ "$MMV_NON_INTERACTIVE" = true ]; then
   "$MMV_PROJECT_DIR/.venv/bin/python" -m mmv.setup doctor

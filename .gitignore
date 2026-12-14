@@ -76,3 +76,6 @@ overview.md
 # Per-session collaboration state and helper reports (the shared protocol is published)
 /docs/TEAM_STATUS.md
 /.collaboration/
+
+# Vyrola generated artifacts (test outputs, renders)
+artifacts/
