@@ -37,7 +37,9 @@ def test_ui_shell_contracts(tmp_path, monkeypatch):
         assert marker in page, marker
     css = client.get("/nexora.css").text
     assert "#ff0033" in css.lower()                    # official red palette
-    assert "hero-studio.webp" in css                    # real illustration, not a flat mock
+    # Phase 7 removed the invasive woman-with-headphones illustration from the active layout;
+    # keep the legacy file served on disk below for backwards-compatible asset links.
+    assert "nx-hero-art" not in page
     assert "prefers-reduced-motion" in css              # performance: effects reduction
     for asset in ("hero-studio.webp", "nexora-chip.webp", "cat-cuisine.webp",
                   "cat-music.webp", "cat-pub.webp", "cat-humour.webp",
