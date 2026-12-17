@@ -47,11 +47,17 @@ export function logSession(message, type = "INFO") {
   if ($("#operation-log") && !$("#operation-log").hidden) updateLogDisplay();
 }
 
+let _noticeTimer = null;
 export function notice(message, log = true) {
   const noticeElem = $("#notice");
   if (noticeElem) {
     noticeElem.textContent = message;
     noticeElem.hidden = !message;
+    noticeElem.onclick = () => { noticeElem.hidden = true; };
+    if (_noticeTimer) clearTimeout(_noticeTimer);
+    if (message) {
+      _noticeTimer = setTimeout(() => { noticeElem.hidden = true; }, 9000);
+    }
   }
   $$(".dialog-error").forEach(node => {
     node.textContent = message;

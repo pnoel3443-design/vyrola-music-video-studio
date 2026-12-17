@@ -14,6 +14,10 @@ import time
 from pathlib import Path
 
 
+def _emit(obj: dict) -> None:
+    print("VYROLA_JSON:" + json.dumps(obj), flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", required=True)
@@ -25,15 +29,13 @@ def main() -> int:
     try:
         from shared import api as wangp                       # WanGP's documented API
     except Exception as exc:                                  # noqa: BLE001
-        print(json.dumps({"ok": False, "error": f"cannot import WanGP shared.api: {exc}"}))
+        _emit({"ok": False, "error": f"cannot import WanGP shared.api: {exc}"})
         return 0
 
     try:
         session = wangp.init(root=root)
         if payload.get("action") == "stop":
-            # cancellation is handled through the job object in a live session;
-            # a standalone bridge reports honestly when it cannot.
-            print(json.dumps({"ok": False, "error": "stop requires the live session that started the job"}))
+            _emit({"ok": False, "error": "stop requires the live session that started the job"})
             return 0
 
         settings = dict(payload.get("settings") or {})
@@ -49,14 +51,14 @@ def main() -> int:
         elapsed = round(time.time() - started, 2)
         if not getattr(result, "success", False):
             errors = [getattr(error, "message", str(error)) for error in getattr(result, "errors", [])]
-            print(json.dumps({"ok": False, "error": "; ".join(errors) or "generation failed"}))
+            _emit({"ok": False, "error": "; ".join(errors) or "generation failed"})
             return 0
         outputs = [str(path) for path in getattr(result, "generated_files", [])]
-        print(json.dumps({"ok": True, "outputs": outputs,
-                          "measured": {"generate_seconds": elapsed},
-                          "resolution": settings.get("resolution", "")}))
+        _emit({"ok": True, "outputs": outputs,
+               "measured": {"generate_seconds": elapsed},
+               "resolution": settings.get("resolution", "")})
     except Exception as exc:                                  # noqa: BLE001
-        print(json.dumps({"ok": False, "error": str(exc)[:400]}))
+        _emit({"ok": False, "error": str(exc)[:400]})
     return 0
 
 

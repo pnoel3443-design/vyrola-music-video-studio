@@ -76,10 +76,12 @@ CONTINUITY_RULES = (
 
 
 def _pick(pairs, energy):
+    """Return options for the highest threshold <= energy (so 0.85+ is reachable)."""
+    chosen = pairs[0][1]
     for threshold, options in pairs:
-        if energy <= threshold + 0.35:
-            return options
-    return pairs[-1][1]
+        if energy >= threshold:
+            chosen = options
+    return chosen
 
 
 def _arc_roles(sections: list[dict]) -> list[tuple[str, str]]:
@@ -248,11 +250,29 @@ def build_scenario(
         "synopsis_language": "en",
         "continuity": CONTINUITY_RULES,
         "identity_block": identity_block,
+        "style_direction": style_direction,
+        "music_required": True,
+        "project_type": "music",
         "scenes": scenes,
         "scene_count": len(scenes),
         "generator": generator,
         "seed": seed or 42,
     }
+
+
+def _non_music_prompt(scene: dict, style_direction: str, title: str, project_type: str) -> str:
+    return (
+        f"VIDEO SCENE ({project_type}) for \"{title}\".\n"
+        f"Style: {style_direction.strip()}\n"
+        f"SCENE {scene['index'] + 1} — {scene['role_en'].upper()} "
+        f"({scene['start_second']}s to {scene['end_second']}s, mood: {scene['mood_en']}).\n"
+        f"Subjects: {scene.get('characters', 'subject matching the brief')}. "
+        f"Decor: {scene.get('decor', 'matching location')}.\n"
+        f"Shot: {scene['shot_scale']}. Camera: {scene['camera']}. Action: {scene['action']}.\n"
+        f"{CONTINUITY_RULES}\n"
+        f"All people shown are fictional adults, fully clothed. No nudity, sexual imagery, "
+        f"blood, gore or real-person likenesses."
+    )
 
 
 def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
@@ -266,12 +286,17 @@ def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
     rng = random.Random((seed if seed is not None else scenario.get("seed", 42)) + index * 7 + 1)
     scales = _pick(SHOT_SCALES_BY_ENERGY, scene["energy"])
     cameras = _pick(CAMERA_BY_ENERGY, scene["energy"])
-    actions = ENERGY_ACTIONS[scene["energy_label"]]
     scene["shot_scale"] = rng.choice(scales)
     scene["camera"] = rng.choice(cameras)
-    scene["action"] = rng.choice(actions)
-    identity_block = (SingerLibrary.identity_prompt_block(singer) if singer else scenario.get("identity_block", ""))
-    scene["prompt"] = _scene_prompt(scene, identity_block, style_direction or "Cinematic photography.", scenario.get("title", "Untitled song"))
+    resolved_style = style_direction or scenario.get("style_direction") or "Cinematic photography."
+    if scenario.get("music_required", True):
+        actions = ENERGY_ACTIONS[scene["energy_label"]]
+        scene["action"] = rng.choice(actions)
+        identity_block = (SingerLibrary.identity_prompt_block(singer) if singer else scenario.get("identity_block", ""))
+        scene["prompt"] = _scene_prompt(scene, identity_block, resolved_style, scenario.get("title", "Untitled song"))
+    else:
+        ptype = scenario.get("project_type", "short_film")
+        scene["prompt"] = _non_music_prompt(scene, resolved_style, scenario.get("title", "Untitled video"), ptype)
     scene["regenerated"] = True
     scene["state"] = "regenerated"
     return scenario
@@ -280,13 +305,14 @@ def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
 def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
                action: str | None = None, camera: str | None = None,
                shot_scale: str | None = None, decor: str | None = None,
-               characters: str | None = None,
+               characters: str | None = None, narration: str | None = None,
                singer: dict | None = None, style_direction: str | None = None,
                image_id: str | None = None, motion: str | None = None) -> dict:
     """Manual scene editing: override staging fields and/or the prompt text.
 
-    A free-text prompt edit is kept verbatim (the creator's words win); a field
-    edit rebuilds the prompt deterministically so continuity rules stay inside.
+    A free-text prompt edit is kept verbatim (the creator's words win). Editing
+    only image_id, motion or narration preserves the existing prompt untouched;
+    editing staging fields rebuilds the prompt using the stored style_direction.
     """
     if not 0 <= index < len(scenario.get("scenes", [])):
         raise ValueError("Unknown scene index")
@@ -299,34 +325,36 @@ def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
             raise ValueError("Scene prompt cannot be empty")
         scene["prompt"] = text
         scene["prompt_edited"] = True
+    staging_changed = False
     for key, value in (("action", action), ("camera", camera), ("shot_scale", shot_scale),
                        ("decor", decor), ("characters", characters)):
         if value is not None and str(value).strip():
             scene[key] = str(value).strip()
-    # Phase 4 — Magic Image Direct + Magic Motion: the assigned personal image
-    # and its motion description travel with the scene, never force regeneration.
+            staging_changed = True
+    if narration is not None:
+        scene["narration"] = str(narration).strip()
     if image_id is not None:
         scene["image_id"] = str(image_id).strip()
         scene["image_source"] = "personal" if str(image_id).strip() else ""
     if motion is not None:
         scene["motion"] = str(motion).strip()
-    if prompt is None:
-        identity_block = (SingerLibrary.identity_prompt_block(singer) if singer
-                          else scenario.get("identity_block", ""))
-        scene["prompt"] = _scene_prompt(scene, identity_block,
-                                        style_direction or "Cinematic photography.",
-                                        scenario.get("title", "Untitled song"))
+    if prompt is None and (staging_changed or singer is not None or style_direction is not None):
+        resolved_style = style_direction or scenario.get("style_direction") or "Cinematic photography."
+        if scenario.get("music_required", True):
+            identity_block = (SingerLibrary.identity_prompt_block(singer) if singer
+                              else scenario.get("identity_block", ""))
+            scene["prompt"] = _scene_prompt(scene, identity_block, resolved_style,
+                                            scenario.get("title", "Untitled song"))
+        else:
+            scene["prompt"] = _non_music_prompt(scene, resolved_style,
+                                                scenario.get("title", "Untitled video"),
+                                                scenario.get("project_type", "short_film"))
     scene["state"] = "edited"
     return scenario
 
 
 def swap_scene_staging(scenario: dict, index: int, offset: int) -> dict:
-    """Move a scene's staging to another time slot (montage edit before rendering).
-
-    Time slots stay anchored to the music (start/end, energy and emotion belong
-    to the slot); only the staging (shot, camera, action, decor, characters,
-    prompt) travels. This keeps every cut beat-locked whatever the order chosen.
-    """
+    """Move a scene's staging (including image, motion & narration) to another time slot."""
     scenes = scenario.get("scenes", [])
     target = index + offset
     if not (0 <= index < len(scenes) and 0 <= target < len(scenes)):
@@ -334,7 +362,8 @@ def swap_scene_staging(scenario: dict, index: int, offset: int) -> dict:
     if scenes[index].get("locked") or scenes[target].get("locked"):
         raise ValueError("A locked scene cannot move — unlock it first")
     staging_keys = ("shot_scale", "camera", "action", "decor", "characters", "prompt",
-                    "prompt_edited", "lyrics_excerpt")
+                    "prompt_edited", "lyrics_excerpt", "image_id", "image_source",
+                    "motion", "generation_state", "narration", "dialogue")
     for key in staging_keys:
         left = scenes[index].pop(key, None)
         right = scenes[target].pop(key, None)
@@ -445,3 +474,213 @@ def delete_scene(scenario: dict, index: int) -> dict:
     neighbor["state"] = "edited"
     _reindex(scenario)
     return scenario
+
+
+# ---------------------------------------------------------------------------
+# Non-musical scenario builder (replaces music-video fallback for simple/general videos)
+# ---------------------------------------------------------------------------
+_SIMPLE_BEATS = {
+    "cuisine": [
+        ("hook", "accroche", "Appetizing hero reveal of the finished dish in warm natural light", "close-up", "slow slider push-in"),
+        ("ingredients", "ingrédients", "Overhead view of fresh ingredients neatly arranged on the counter", "medium wide shot", "gentle top-down drift"),
+        ("preparation", "préparation", "Hands preparing and mixing the key ingredients step by step", "medium close-up", "steady handheld glide"),
+        ("cooking", "cuisson", "Cooking action with rising steam and golden textures", "close-up", "slow dolly-in"),
+        ("plating", "dressage", "Plating and garnishing the dish cleanly for serving", "medium close-up", "gentle pan right"),
+        ("outro", "final", "Final tasting presentation with crisp table framing and title space", "medium shot", "locked-off frame"),
+    ],
+    "pub": [
+        ("hook", "accroche", "Bold opening frame establishing the visual hook and mood", "close-up", "fast dolly-in"),
+        ("problem", "situation", "Everyday moment highlighting the need or desire", "medium shot", "steady handheld glide"),
+        ("reveal", "révélation", "Hero reveal of the product or offer with crisp rim lighting", "medium close-up", "slow orbiting move"),
+        ("benefit", "bénéfice", "Dynamic lifestyle showcase of the product in action", "wide shot", "tracking shot"),
+        ("outro", "appel à l'action", "Clean packshot on a dark high-contrast backdrop with room for tagline", "medium close-up", "gentle zoom out"),
+    ],
+    "doc": [
+        ("opening", "ouverture", "Sweeping establishing shot immersing the viewer in the location", "extreme wide shot", "slow aerial drift"),
+        ("context", "contexte", "Observational scene introducing the subject and environment", "wide shot", "gentle slider push-in"),
+        ("detail", "détail", "Intimate telephoto detail capturing texture and atmosphere", "close-up", "locked-off frame"),
+        ("development", "développement", "Quiet progression showing movement and interaction in context", "medium wide shot", "slow pan right"),
+        ("insight", "révélation", "Striking golden-hour moment underlining the central theme", "medium close-up", "slow dolly-in"),
+        ("outro", "conclusion", "Reflective closing panorama lingering on the landscape", "extreme wide shot", "slow zoom out"),
+    ],
+    "humour": [
+        ("setup", "mise en place", "Ordinary, deadpan everyday situation set up clearly", "medium wide shot", "locked-off frame"),
+        ("build", "montée", "A subtle detail hints something is about to go wrong", "medium shot", "slow dolly-in"),
+        ("twist", "rebondissement", "Comedic surprise with exaggerated reaction timing", "close-up", "energetic whip-pan"),
+        ("punchline", "chute", "Visual punchline held on a deadpan beat for comedic effect", "medium close-up", "locked-off frame"),
+    ],
+    "travel": [
+        ("opening", "départ", "Scenic sunrise establishing shot of the destination", "extreme wide shot", "slow aerial drift"),
+        ("explore", "exploration", "Walking perspective through local streets, trails or markets", "wide shot", "steady handheld glide"),
+        ("detail", "saveurs", "Close-up of local architecture, craft or cuisine", "close-up", "gentle pan right"),
+        ("highlight", "temps fort", "Golden-hour panorama of the iconic landmark", "wide shot", "crane rise"),
+        ("outro", "final", "Twilight closing vista inviting the viewer to explore", "medium wide shot", "slow zoom out"),
+    ],
+    "default": [
+        ("opening", "ouverture", "Establishing frame introducing the subject, tone and setting", "wide shot", "slow slider push-in"),
+        ("setup", "contexte", "Key visual element of the story presented clearly", "medium shot", "steady handheld glide"),
+        ("development", "développement", "Main action unfolds with focused framing and clear motion", "medium close-up", "slow dolly-in"),
+        ("climax", "point fort", "Most striking visual moment carrying the core message", "close-up", "slow orbiting move"),
+        ("outro", "final", "Clean closing frame leaving room for title and credits", "medium wide shot", "gentle zoom out"),
+    ],
+}
+
+_SIMPLE_TYPE_ALIASES = {
+    "ad": "pub",
+    "advertisement": "pub",
+    "humoristic": "humour",
+    "comedy": "humour",
+    "documentary": "doc",
+    "short_film": "default",
+    "cinema": "default",
+    "voyage": "travel",
+    "cooking": "cuisine",
+}
+
+_SIMPLE_CAM_FR = {
+    "slow slider push-in": "travelling avant lent",
+    "gentle top-down drift": "léger mouvement zénithal",
+    "steady handheld glide": "mouvement fluide",
+    "slow dolly-in": "zoom avant doux",
+    "gentle pan right": "panoramique vers la droite",
+    "locked-off frame": "plan fixe",
+    "fast dolly-in": "zoom avant dynamique",
+    "slow orbiting move": "mouvement orbital lent",
+    "tracking shot": "travelling latéral",
+    "gentle zoom out": "zoom arrière lent",
+    "slow aerial drift": "dérive aérienne lente",
+    "slow pan right": "panoramique lent à droite",
+    "slow zoom out": "zoom arrière lent",
+    "energetic whip-pan": "panoramique vif",
+    "crane rise": "mouvement ascendant",
+}
+
+
+def build_simple_scenario(
+    *,
+    title: str = "Magic Create",
+    description: str = "",
+    project_type: str = "short_film",
+    style_direction: str = "cinematic photography, rich contrast, clean lighting",
+    duration_seconds: float = 30.0,
+    scene_seconds: float = 6.0,
+    decor: str = "",
+    characters: str = "",
+    language: str = "fr",
+    seed: int = 42,
+    ollama_client=None,
+    ollama_model: str | None = None,
+) -> dict:
+    """Build a non-musical video scenario with NO music-video or singer phrasing."""
+    if not 3 <= duration_seconds <= 3600:
+        raise ValueError("Duration must be between 3 and 3600 seconds")
+    norm = _SIMPLE_TYPE_ALIASES.get((project_type or "").lower(), (project_type or "default").lower())
+    template = _SIMPLE_BEATS.get(norm, _SIMPLE_BEATS["default"])
+    count = max(1, round(duration_seconds / max(2.5, scene_seconds)))
+    rng = random.Random(seed or 42)
+    desc = (description or "").strip()
+    decor_text = (decor or "").strip() or desc or f"{project_type} location"
+    char_text = (characters or "").strip() or (
+        "presenters / hands on subject" if norm == "cuisine"
+        else "wildlife / landscape" if norm == "doc"
+        else "subject matching the brief"
+    )
+    resolved_style = f"{style_direction.strip()}" + (f"; brief: {desc}" if desc and desc not in style_direction else "")
+
+    # Try optional Ollama scene breakdown (strict JSON or numbered lines); never fabricate on failure.
+    ollama_actions: list[str] = []
+    generator = "deterministic"
+    if ollama_client is not None and ollama_model and desc:
+        try:
+            lang_name = "French" if language == "fr" else "English"
+            raw = ollama_client.generate(
+                ollama_model,
+                f"Write exactly {count} concise visual scene descriptions (1 sentence each, numbered 1..{count}) "
+                f"in {lang_name} for a {project_type} video ({int(duration_seconds)}s total) about: {desc}. "
+                f"Do NOT mention a singer, stage or music video unless requested. Plain text only.",
+                system="You are a concise film director writing a visual shot list.",
+            )
+            lines = [re.sub(r"^\s*\d+[).:\-]\s*", "", ln).strip() for ln in (raw or "").splitlines() if ln.strip()]
+            if len(lines) >= count:
+                ollama_actions = lines[:count]
+                generator = f"ollama:{ollama_model}"
+        except Exception:
+            generator = "deterministic"
+
+    # Distribute beats evenly across requested scene count.
+    scenes = []
+    for i in range(count):
+        beat_idx = min(len(template) - 1, int(i * len(template) / count))
+        role_en, role_fr, base_action, shot_scale, camera = template[beat_idx]
+        start = round(duration_seconds * i / count, 3)
+        end = round(duration_seconds * (i + 1) / count, 3)
+        energy = round(min(0.95, 0.30 + 0.55 * (i / max(1, count - 1))), 3) if count > 1 else 0.5
+        if i == count - 1 and count > 2:
+            energy = 0.40
+        energy_label = "low" if energy < 0.4 else ("mid" if energy < 0.65 else ("high" if energy < 0.85 else "peak"))
+        if i < len(ollama_actions):
+            action = ollama_actions[i]
+        elif desc and language == "fr":
+            action = f"{role_fr.capitalize()} — {desc}" if i == 0 else f"{role_fr.capitalize()} : {base_action}."
+        elif desc and i == 0:
+            action = f"{base_action} — {desc}."
+        else:
+            action = f"{base_action}."
+        narration = (
+            f"{action.rstrip('.')}" if i < len(ollama_actions)
+            else (f"{desc}" if i == 0 and desc else f"{role_fr.capitalize() if language == 'fr' else role_en.capitalize()}: {base_action}.")
+        )
+        scene = {
+            "index": i,
+            "number": i + 1,
+            "start_second": start,
+            "end_second": end,
+            "start_frame": round(start * 24),
+            "end_frame": round(end * 24),
+            "duration": round(end - start, 3),
+            "energy": energy,
+            "energy_label": energy_label,
+            "valence": 0.6,
+            "arousal": energy,
+            "mood_en": "neutral",
+            "mood_fr": "neutre",
+            "emotion": {"en": "neutral", "fr": "neutre", "valence": 0.6, "arousal": energy},
+            "role_en": role_en,
+            "role_fr": role_fr,
+            "characters": char_text,
+            "decor": decor_text,
+            "shot_scale": shot_scale,
+            "camera": camera,
+            "camera_fr": _SIMPLE_CAM_FR.get(camera, camera),
+            "action": action,
+            "narration": narration,
+            "lyrics_excerpt": "",
+            "state": "planned",
+            "generation_state": "not_generated",
+        }
+        scene["prompt"] = _non_music_prompt(scene, resolved_style, title, project_type)
+        scenes.append(scene)
+
+    arc = " → ".join(s["role_fr" if language == "fr" else "role_en"] for s in scenes)
+    synopsis = (
+        f"« {title} » — vidéo {project_type} de {int(round(duration_seconds))} s en {count} scènes. "
+        f"{(desc + ' ') if desc else ''}Progression : {arc}."
+        if language == "fr"
+        else f"\"{title}\" — a {int(round(duration_seconds))}s {project_type} video in {count} scenes. "
+        f"{(desc + ' ') if desc else ''}Arc: {arc}."
+    )
+    return {
+        "title": title,
+        "synopsis": synopsis,
+        "synopsis_language": language,
+        "continuity": CONTINUITY_RULES,
+        "identity_block": f"SUBJECTS: {char_text}",
+        "style_direction": resolved_style,
+        "music_required": False,
+        "project_type": project_type,
+        "description": desc,
+        "scenes": scenes,
+        "scene_count": len(scenes),
+        "generator": generator,
+        "seed": seed or rng.randint(1, 9999),
+    }

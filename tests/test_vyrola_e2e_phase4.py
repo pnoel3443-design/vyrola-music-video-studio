@@ -178,7 +178,7 @@ def checkC_short_30s_multi(ctx):
         "source": "outputs/short.mp4", "aspect": "9:16", "quality": "full_hd",
         "attested": True}).json()
     assert "label_en" in exported and "label_fr" in exported
-    final = home / "exports" / exported["output"]
+    final = home / "vyrola" / "exports" / exported["output"]
     assert final.is_file()
     return f"30 s multi-image Magic Short: 5 scenes queued + montage + export ({exported['label_en']})"
 
@@ -292,7 +292,7 @@ def checkI_no_regression(ctx):
     repo = Path(__file__).resolve().parent.parent
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "tests/", "-o", "addopts=", "-q", "--no-header",
-         "-k", "(vyrola or e2e) and not test_phase4 and not test_phase3_24_checks"],
+         "-k", "(vyrola or e2e) and not test_phase4 and not test_phase3_24_checks and not test_phase5_no_regression"],
         capture_output=True, text=True, cwd=str(repo))
     output = result.stdout + result.stderr
     last = [line for line in output.splitlines() if "passed" in line or "failed" in line]

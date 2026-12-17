@@ -48,6 +48,7 @@ LICENSE_FR = ("Code Phosphene : MIT. Licences des modèles variables : LTX-2.5 u
               "MiniMax H3 n'est PAS licencié pour l'UE/R.-U./Corée du Sud/États-Unis.")
 
 TERMINAL_STATES = ("done", "failed", "cancelled", "stopped", "error")
+_DISCOVER_CACHE: tuple[float, str, dict | None, tuple[str, str]] | None = None
 
 
 def frames_for_seconds(seconds: float, fps: int = 24) -> int:
@@ -110,11 +111,27 @@ class PhospheneEngine(VideoEngine):
     name = "phosphene"
     label = "Phosphene (Apple Silicon, MLX)"
 
-    def discover(self) -> tuple[str, dict] | tuple[str, None]:
+    def discover(self, *, force: bool = False) -> tuple[str, dict] | tuple[str, None]:
+        """Locate a running Phosphene instance with a 5s cache and fast OS guard.
+        On non-macOS hosts without PHOSPHENE_URL, skips the 72-port loopback sweep
+        entirely so /api/vyrola/engines stays instant."""
+        global _DISCOVER_CACHE
+        now = time.monotonic()
+        explicit = os.environ.get("PHOSPHENE_URL", "").strip()
+        disc_dir = os.environ.get("PHOSPHENE_DISCOVERY_DIR", "").strip()
+        cache_key = (explicit, disc_dir)
+        if not force and _DISCOVER_CACHE is not None and (now - _DISCOVER_CACHE[0]) < 5.0 and _DISCOVER_CACHE[3] == cache_key:
+            return _DISCOVER_CACHE[1], _DISCOVER_CACHE[2]
+        is_mac_arm = hasattr(os, "uname") and os.uname().sysname == "Darwin" and os.uname().machine == "arm64"
+        if not explicit and not is_mac_arm:
+            _DISCOVER_CACHE = (now, "", None, cache_key)
+            return "", None
         for url in _candidate_urls():
-            code, info = _request(f"{url}/agents/info", timeout=2.0)
+            code, info = _request(f"{url}/agents/info", timeout=0.35)
             if code == 200 and isinstance(info, dict) and info.get("app") == "phosphene":
+                _DISCOVER_CACHE = (now, url, info, cache_key)
                 return url, info
+        _DISCOVER_CACHE = (now, "", None, cache_key)
         return "", None
 
     def detect(self) -> EngineStatus:
@@ -174,6 +191,12 @@ class PhospheneEngine(VideoEngine):
             "enhance": "false",                       # never rewrite the creator's prompt
             "label": "VYROLA",
         }
+        if engine:
+            form["engine"] = str(engine)
+        if request.end_image and Path(request.end_image).is_file():
+            form["end_image"] = str(Path(request.end_image).resolve())
+        if request.audio and Path(request.audio).is_file():
+            form["audio"] = str(Path(request.audio).resolve())
         if (width, height) != _parse_resolution("native", request.seconds) and height < 720:
             pass
         if (request.resolution or "").lower() in ("720p", "hd"):
@@ -209,6 +232,9 @@ class PhospheneEngine(VideoEngine):
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         return self.submit(request)
+
+    def progress(self, job_id: str) -> dict:
+        return self.job_status(job_id)
 
     def status(self) -> dict:
         """Full panel state (``GET /status``) with control chars stripped."""

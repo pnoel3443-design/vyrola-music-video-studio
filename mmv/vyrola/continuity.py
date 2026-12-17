@@ -62,21 +62,25 @@ def _aspect_check(name: str, per_scene_tokens: list[set[str]], prompts: list[str
     divergent = [i for i, tokens in enumerate(per_scene_tokens)
                  if tokens and non_empty and tokens != non_empty[0]]
     status = "ok"
-    details = []
+    details_en = []
+    details_fr = []
     if missing:
         status = "warning"
-        details.append(f"not mentioned in scene(s) {[i + 1 for i in missing]}")
+        nums = [i + 1 for i in missing]
+        details_en.append(f"not mentioned in scene(s) {nums}")
+        details_fr.append(f"non mentionné dans la/les scène(s) {nums}")
     if len(divergent) > max(1, len(prompts) // 2):
         status = "warning"
-        details.append("large variation between scenes — check before rendering")
+        details_en.append("large variation between scenes — check before rendering")
+        details_fr.append("forte variation entre les scènes — à vérifier avant le rendu")
     return {
         "aspect": name,
         "label_en": ASPECTS[name]["en"],
         "label_fr": ASPECTS[name]["fr"],
         "status": status,
         "shared_tokens": sorted(shared)[:8],
-        "detail_en": "; ".join(details) or "consistent across scenes",
-        "detail_fr": "; ".join(details) or "cohérent entre les scènes",
+        "detail_en": "; ".join(details_en) or "consistent across scenes",
+        "detail_fr": "; ".join(details_fr) or "cohérent entre les scènes",
     }
 
 
@@ -127,6 +131,8 @@ def check_continuity(scenario: dict) -> dict:
     score = round(1.0 - warnings / max(1, len(checks)), 2)
     return {
         "kind": "textual",
+        "check_type": "textual_only",
+        "visual_checked": False,
         "disclaimer_en": DISCLAIMER["en"],
         "disclaimer_fr": DISCLAIMER["fr"],
         "checks": checks,

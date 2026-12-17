@@ -144,7 +144,13 @@ async function castSinger(singer, button) {
   }
 }
 
-function uncastSinger(singer) {
+async function uncastSinger(singer) {
+  try {
+    await api(`/api/vyrola/singers/${encodeURIComponent(singer.id)}/cast`, { method: "DELETE" });
+    await loadActors();
+  } catch {
+    // Already absent from Mondo actors; still clear the local UI selection.
+  }
   const checkbox = castCheckbox(singer.id);
   if (checkbox?.checked) {
     checkbox.checked = false;

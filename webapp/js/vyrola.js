@@ -59,16 +59,22 @@ function initExport() {
           source,
           aspect: $("#vyrola-export-aspect")?.value || "16:9",
           quality: $("#vyrola-export-quality")?.value || "full_hd",
+          fit: $("#vyrola-export-fit")?.value || "pad",
           ai_generated: true,
           attested: true
         })
       });
       const result = await response.json();
       if (status) {
-        const qualityLabel = result.label_en ? ` — ${result.label_en}` : "";
-        status.textContent = result.ran
-          ? `✓ ${result.output} (${(result.bytes / 1024 / 1024).toFixed(1)} MB)${qualityLabel}`
-          : result.command.join(" ");
+        const qualityLabel = result.label_fr || result.label_en ? ` — ${result.label_fr || result.label_en}` : "";
+        if (result.ran) {
+          const url = `/api/vyrola/exports/${encodeURIComponent(result.output)}`;
+          status.innerHTML = `<div>✓ ${result.output} (${(result.bytes / 1024 / 1024).toFixed(1)} MB)${qualityLabel}</div>` +
+            `<p style="margin-top:8px"><a class="nx-download-btn" href="${url}?download=true" download="${result.output}">⬇ Télécharger MP4 / Download MP4</a></p>` +
+            `<video controls playsinline style="width:100%;max-height:260px;margin-top:8px;border-radius:8px" src="${url}"></video>`;
+        } else {
+          status.textContent = result.command.join(" ");
+        }
       }
       notice("Export complete");
       await loadExportSources();

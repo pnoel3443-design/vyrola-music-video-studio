@@ -25,7 +25,9 @@ def test_estimate_local_backend_costs_nothing():
 def test_estimate_uses_catalog_rates_and_settings():
     result = estimate(60.0, backend="seedance_2_5", resolution="1080p", writer_calls=2, vision_calls=1,
                       settings={"writer_call_estimate": 0.01, "vision_call_estimate": 0.02})
-    assert result["cost_estimate"]["render"] == pytest.approx(0.90 * result["render_jobs"], abs=0.01)
+    # CATALOG rates are per output second (seedance_2_5 1080p = 0.90/s * 60s = 54.00)
+    assert result["cost_estimate"]["rate_unit"] == "per_second"
+    assert result["cost_estimate"]["render"] == pytest.approx(0.90 * 60.0, abs=0.01)
     assert result["cost_estimate"]["writer"] == pytest.approx(0.02, abs=0.001)
     assert result["cost_estimate"]["vision"] == pytest.approx(0.02, abs=0.001)
     assert result["cost_estimate"]["total"] > result["cost_estimate"]["render"]

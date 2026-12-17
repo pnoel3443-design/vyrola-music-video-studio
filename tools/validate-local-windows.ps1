@@ -1,0 +1,54 @@
+# VYROLA Ultimate — Script de validation locale Windows 10/11 (PowerShell)
+# À exécuter sur un vrai PC Windows (NVIDIA/AMD/Intel) pour valider ce qui est impossible dans Arena.
+$ErrorActionPreference = "Stop"
+
+$Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+Set-Location $Root
+$env:PYTHONPATH = $Root
+
+$Python = Join-Path $Root ".venv\Scripts\python.exe"
+if (-not (Test-Path $Python)) { $Python = "python" }
+
+Write-Host "=== 1. Diagnostic matériel Windows ===" -ForegroundColor Cyan
+& $Python -m mmv.vyrola.diagnostics
+
+Write-Host "`n=== 2. Vérification Protected Scheme Mondo ===" -ForegroundColor Cyan
+& $Python -c "from mmv import protected_scheme; bad = protected_scheme.check(); assert not bad, bad; print('OK - 23/23 fichiers proteges intacts')"
+
+Write-Host "`n=== 3. Suite de tests VYROLA Ultimate ===" -ForegroundColor Cyan
+& $Python -m pytest -o addopts="" tests/test_vyrola_ultimate.py tests/test_vyrola_estimates.py tests/test_vyrola_i18n.py tests/test_vyrola_export.py tests/test_vyrola_scenario.py tests/test_vyrola_ollama.py -q
+
+Write-Host "`n=== 4. Test voix locale Windows SAPI ===" -ForegroundColor Cyan
+$TmpWav = Join-Path $env:TEMP ("vyrola-voice-" + [guid]::NewGuid().ToString("N") + ".wav")
+& $Python -c "
+from mmv.vyrola import voice
+d = voice.detect()
+print('Moteurs TTS:', [e['id'] for e in d.get('engines', [])])
+if d.get('available'):
+    r = voice.synthesize('Test de narration locale VYROLA sur Windows.', r'$TmpWav', lang='fr')
+    print('Synthese OK:', r)
+"
+if (Test-Path $TmpWav) { Remove-Item $TmpWav -Force }
+
+Write-Host "`n=== 5. Détection moteurs vidéo (WanGP / FastWan note WSL2) ===" -ForegroundColor Cyan
+& $Python -c "
+from mmv.vyrola.video_engines import detect_all
+for e in detect_all(force=True):
+    print(f\"{e['name']:15} | status={e['status']:20} | installed={e['installed']} | {e['detail_fr']}\")
+"
+
+Write-Host "`n=== 6. Benchmark réel FFmpeg (5s 720p + montage + export) ===" -ForegroundColor Cyan
+& $Python -c "
+import tempfile, json
+from pathlib import Path
+from PIL import Image
+from mmv.vyrola.benchmark import run_benchmark
+with tempfile.TemporaryDirectory() as td:
+    img = Path(td) / 'ref.png'
+    Image.new('RGB', (1280, 720), (180, 20, 50)).save(img)
+    res = run_benchmark(td, img, seconds=5.0, engine_name='ffmpeg_motion', include_montage_export=True)
+    print(json.dumps(res['measured'], indent=2))
+"
+
+Write-Host "`nNOTE FastWan CUDA: FastVideo requiert Linux ou Windows WSL2 (CUDA 12.6/13.0)." -ForegroundColor Yellow
+Write-Host "=== Validation locale Windows terminée ===" -ForegroundColor Green

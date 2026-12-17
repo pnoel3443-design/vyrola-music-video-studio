@@ -104,18 +104,46 @@ class WanGPEngine(VideoEngine):
                 "max_seconds": 60, "batch": True, "pause": False,
                 "quantized": ["int8", "fp8", "gguf", "nvfp4", "nunchaku"]}
 
+    def _interpreter(self, root: Path) -> str:
+        """Prefer WanGP's own virtualenv/conda interpreter over system Python."""
+        explicit = os.environ.get("MMV_WANGP_PYTHON", "").strip()
+        if explicit and Path(explicit).is_file():
+            return explicit
+        candidates = [
+            root / "venv" / "Scripts" / "python.exe",
+            root / ".venv" / "Scripts" / "python.exe",
+            root / "env" / "Scripts" / "python.exe",
+            root / "python_embeded" / "python.exe",
+            root / "venv" / "bin" / "python",
+            root / ".venv" / "bin" / "python",
+            root / "env" / "bin" / "python",
+        ]
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
+        return shutil.which("python") or shutil.which("python3") or sys.executable
+
     def _run_bridge(self, payload: dict, timeout: float) -> dict:
         root = self.find_root()
         if not root:
             raise ValueError("WanGP is not installed")
-        interpreter = shutil.which("python") or shutil.which("python3") or sys.executable
+        interpreter = self._interpreter(root)
         completed = subprocess.run(
             [interpreter, str(BRIDGE), "--root", str(root), "--payload", json.dumps(payload)],
             capture_output=True, text=True, timeout=timeout)
+        stdout = completed.stdout or ""
+        # Parse the last VYROLA_JSON: sentinel line (WanGP libraries print banners to stdout).
+        for line in reversed(stdout.splitlines()):
+            line = line.strip()
+            if line.startswith("VYROLA_JSON:"):
+                try:
+                    return json.loads(line[len("VYROLA_JSON:"):])
+                except ValueError:
+                    break
         try:
-            return json.loads(completed.stdout or "{}")
+            return json.loads(stdout.strip().splitlines()[-1] if stdout.strip() else "{}")
         except ValueError:
-            return {"ok": False, "error": (completed.stderr or completed.stdout)[:400]}
+            return {"ok": False, "error": (completed.stderr or stdout)[:400]}
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         if not self.find_root():

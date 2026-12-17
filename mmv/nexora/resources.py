@@ -1,58 +1,288 @@
-"""NEXORA resource guards — memory budget and one-heavy-engine-at-a-time."""
+"""NEXORA Magic Smart RAM — cross-platform memory/disk guards & single-heavy-engine slot.
+
+- Uses ``shutil.disk_usage`` (works on Windows, macOS, and Linux — never ``os.statvfs``).
+- Detects total AND free RAM (Linux ``/proc/meminfo``, macOS ``vm_stat``, Windows ``GlobalMemoryStatusEx``).
+- Ensures only ONE heavy multi-GB AI engine runs at a time, automatically invoking
+  the previous engine's unload callback when switching engines.
+- Computes honest resolution / scene-length / auto-unload recommendations so
+  low-RAM machines stay responsive instead of crashing with OOM.
+"""
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import gc
 import os
+import re
+import shutil
+import subprocess
+import sys
 import threading
 from pathlib import Path
+from typing import Callable, Iterator
 
 _LOCK = threading.Lock()
 _HEAVY_HOLDER = ""
+_UNLOAD_CALLBACKS: dict[str, Callable[[], object]] = {}
 
 
 def total_ram_gb() -> float:
     try:
         from mmv.vyrola.estimates import total_ram_gb as ram
-        return float(ram() or 0.0)
+        val = ram()
+        if val:
+            return round(float(val), 2)
     except Exception:                                         # noqa: BLE001
-        return 0.0
+        pass
+    if sys.platform.startswith("linux"):
+        try:
+            text = Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"MemTotal:\s+(\d+)\s+kB", text)
+            if m:
+                return round(int(m.group(1)) / (1024 * 1024), 2)
+        except OSError:
+            pass
+    elif sys.platform == "darwin":
+        try:
+            out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=5).strip()
+            return round(int(out) / (1024 ** 3), 2)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    elif os.name == "nt":
+        try:
+            class _MEM(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            st = _MEM(dwLength=ctypes.sizeof(_MEM))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                return round(st.ullTotalPhys / (1024 ** 3), 2)
+        except Exception:                                     # noqa: BLE001
+            pass
+    return 0.0
+
+
+def free_ram_gb() -> float:
+    """Return available RAM in GiB (0.0 when unavailable)."""
+    if sys.platform.startswith("linux"):
+        try:
+            text = Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"MemAvailable:\s+(\d+)\s+kB", text) or re.search(r"MemFree:\s+(\d+)\s+kB", text)
+            if m:
+                return round(int(m.group(1)) / (1024 * 1024), 2)
+        except OSError:
+            pass
+    elif sys.platform == "darwin":
+        try:
+            out = subprocess.check_output(["vm_stat"], text=True, timeout=5)
+            ps = re.search(r"page size of (\d+) bytes", out)
+            page_size = int(ps.group(1)) if ps else 16384
+            free_pages = 0
+            for label in ("Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"):
+                m = re.search(rf"{label}:\s+(\d+)\.", out)
+                if m:
+                    free_pages += int(m.group(1))
+            if free_pages:
+                return round(free_pages * page_size / (1024 ** 3), 2)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    elif os.name == "nt":
+        try:
+            class _MEM(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            st = _MEM(dwLength=ctypes.sizeof(_MEM))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                return round(st.ullAvailPhys / (1024 ** 3), 2)
+        except Exception:                                     # noqa: BLE001
+            pass
+    return 0.0
 
 
 def free_disk_gb(path: str | Path = ".") -> float:
+    """Return free disk space in GiB (cross-platform via ``shutil.disk_usage``)."""
     try:
-        stats = os.statvfs(str(path))
-        return round(stats.f_bavail * stats.f_frsize / 1_073_741_824, 1)
+        target = Path(path).expanduser()
+        while not target.exists() and target.parent != target:
+            target = target.parent
+        return round(shutil.disk_usage(target).free / (1024 ** 3), 1)
     except OSError:                                           # pragma: no cover
         return 0.0
 
 
-def check_memory_budget(needed_gb: float, *, disk_path: str | Path = ".") -> dict:
-    """Refuse work that cannot fit — never crash, never fake it."""
+def total_disk_gb(path: str | Path = ".") -> float:
+    try:
+        target = Path(path).expanduser()
+        while not target.exists() and target.parent != target:
+            target = target.parent
+        return round(shutil.disk_usage(target).total / (1024 ** 3), 1)
+    except OSError:                                           # pragma: no cover
+        return 0.0
+
+
+def process_rss_mb() -> float:
+    """Current/peak RSS of this Python process in MiB (POSIX; 0.0 if unavailable)."""
+    try:
+        import resource
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        if sys.platform == "darwin":
+            return round(rss / (1024 * 1024), 1)
+        return round(rss / 1024, 1)
+    except Exception:                                         # noqa: BLE001
+        return 0.0
+
+
+def check_memory_budget(needed_gb: float, *, disk_path: str | Path = ".",
+                        disk_margin_gb: float = 2.0,
+                        allow_unknown_ram: bool = False) -> dict:
+    """Refuse work that cannot fit — never crash with OOM, never fake it."""
     ram = total_ram_gb()
+    avail = free_ram_gb()
     disk = free_disk_gb(disk_path)
-    ok_ram = ram <= 0 or needed_gb <= ram * 0.8
-    ok_disk = needed_gb + 5 <= disk
-    return {"ok": ok_ram and ok_disk, "ram_gb": ram, "disk_gb": disk,
-            "needed_gb": needed_gb,
-            "message_en": "" if ok_ram and ok_disk else
-            f"Not enough resources: needs ~{needed_gb:.1f} GB (RAM {ram:.1f} GB, disk {disk:.1f} GB).",
-            "message_fr": "" if ok_ram and ok_disk else
-            f"Ressources insuffisantes : ~{needed_gb:.1f} Go requis (RAM {ram:.1f} Go, disque {disk:.1f} Go)."}
+    ram_unknown = ram <= 0
+    if ram_unknown:
+        ok_ram = allow_unknown_ram or needed_gb <= 4.0
+    else:
+        ok_ram = needed_gb <= ram * 0.85
+    ok_disk = (needed_gb + disk_margin_gb) <= disk if disk > 0 else False
+    ok = ok_ram and ok_disk
+    msg_en = "" if ok else (
+        f"Not enough resources: needs ~{needed_gb:.1f} GB "
+        f"(RAM total {ram:.1f} GB, free {avail:.1f} GB, free disk {disk:.1f} GB)."
+    )
+    msg_fr = "" if ok else (
+        f"Ressources insuffisantes : ~{needed_gb:.1f} Go requis "
+        f"(RAM totale {ram:.1f} Go, libre {avail:.1f} Go, disque libre {disk:.1f} Go)."
+    )
+    return {
+        "ok": ok, "ok_ram": ok_ram, "ok_disk": ok_disk,
+        "ram_gb": ram, "free_ram_gb": avail, "ram_unknown": ram_unknown,
+        "disk_gb": disk, "needed_gb": needed_gb,
+        "message_en": msg_en, "message_fr": msg_fr,
+    }
 
 
-def one_heavy_engine_at_a_time(engine_id: str) -> dict:
-    """Serialize multi-GB model engines (Phosphene, WanGP, ComfyUI)."""
+def smart_ram_recommendation(ram_gb: float | None = None, vram_gb: float = 0.0,
+                             *, is_apple_silicon: bool = False) -> dict:
+    """Auto-adapt resolution, scene duration and auto-unload policy to real memory."""
+    ram = float(ram_gb) if ram_gb is not None else total_ram_gb()
+    effective = ram if is_apple_silicon else (vram_gb if vram_gb > 0 else ram)
+    if effective >= 32:
+        tier, max_res, max_sec, unload, engines = "high", "1080p", 8, False, ["fastwan", "fastmetal", "phosphene", "wangp"]
+        note_fr = f"Mémoire confortable ({effective:.0f} Go) : modèles 5B/14B et 720p/1080p envisageables."
+        note_en = f"Generous memory ({effective:.0f} GB): 5B/14B models and 720p/1080p feasible."
+    elif effective >= 15:
+        tier, max_res, max_sec, unload, engines = "medium", "720p", 5, True, ["fastmetal", "fastwan", "phosphene", "wangp"]
+        note_fr = f"Mémoire standard ({effective:.0f} Go) : un seul moteur lourd à la fois, déchargement auto actif, privilégier 480p–720p."
+        note_en = f"Standard memory ({effective:.0f} GB): one heavy engine at a time, auto-unload enabled, prefer 480p–720p."
+    elif effective >= 8:
+        tier, max_res, max_sec, unload, engines = "low", "480p", 4, True, ["fastwan", "ffmpeg_motion"]
+        note_fr = f"Mémoire limitée ({effective:.0f} Go) : 480p max, mode EXPRESS/FFmpeg ou modèle quantifié très léger."
+        note_en = f"Limited memory ({effective:.0f} GB): 480p max, EXPRESS/FFmpeg or heavily quantized small model."
+    else:
+        tier, max_res, max_sec, unload, engines = "minimal", "480p", 4, True, ["ffmpeg_motion"]
+        note_fr = f"Mémoire insuffisante pour l'IA vidéo locale ({effective:.1f} Go) : animatique FFmpeg uniquement."
+        note_en = f"Insufficient memory for local AI video ({effective:.1f} GB): FFmpeg animatic only."
+    return {
+        "tier": tier,
+        "ram_gb": ram,
+        "free_ram_gb": free_ram_gb(),
+        "vram_gb": vram_gb,
+        "effective_gb": round(effective, 1),
+        "recommended_resolution": max_res,
+        "max_scene_seconds": max_sec,
+        "auto_unload": unload,
+        "one_heavy_at_a_time": True,
+        "candidate_engines": engines,
+        "note_fr": note_fr,
+        "note_en": note_en,
+    }
+
+
+def current_heavy_holder() -> str:
+    with _LOCK:
+        return _HEAVY_HOLDER
+
+
+def one_heavy_engine_at_a_time(engine_id: str, *,
+                               unload_cb: Callable[[], object] | None = None,
+                               auto_unload_previous: bool = False) -> dict:
+    """Serialize multi-GB model engines (FastWan, FastMetal, Phosphene, WanGP, ComfyUI)."""
     global _HEAVY_HOLDER
     with _LOCK:
         if _HEAVY_HOLDER and _HEAVY_HOLDER != engine_id:
-            return {"ok": False, "holder": _HEAVY_HOLDER,
+            if auto_unload_previous:
+                prev = _HEAVY_HOLDER
+                cb = _UNLOAD_CALLBACKS.pop(prev, None)
+                if cb is not None:
+                    try:
+                        cb()
+                    except Exception:                         # noqa: BLE001
+                        pass
+                gc.collect()
+                _HEAVY_HOLDER = ""
+            else:
+                return {
+                    "ok": False, "holder": _HEAVY_HOLDER,
                     "message_en": f"Heavy engine '{_HEAVY_HOLDER}' is already active — wait or stop it.",
-                    "message_fr": f"Le moteur lourd '{_HEAVY_HOLDER}' est déjà actif — attendez ou arrêtez-le."}
+                    "message_fr": f"Le moteur lourd '{_HEAVY_HOLDER}' est déjà actif — attendez ou arrêtez-le.",
+                }
         _HEAVY_HOLDER = engine_id
+        if unload_cb is not None:
+            _UNLOAD_CALLBACKS[engine_id] = unload_cb
         return {"ok": True, "holder": engine_id, "message_en": "", "message_fr": ""}
 
 
-def release_heavy_engine(engine_id: str) -> None:
+def release_heavy_engine(engine_id: str, *, run_gc: bool = True) -> None:
     global _HEAVY_HOLDER
     with _LOCK:
         if _HEAVY_HOLDER == engine_id:
+            cb = _UNLOAD_CALLBACKS.pop(engine_id, None)
+            if cb is not None:
+                try:
+                    cb()
+                except Exception:                             # noqa: BLE001
+                    pass
             _HEAVY_HOLDER = ""
+    if run_gc:
+        gc.collect()
+
+
+@contextlib.contextmanager
+def heavy_engine_guard(engine_id: str, *, needed_gb: float = 0.0,
+                       disk_path: str | Path = ".",
+                       unload_cb: Callable[[], object] | None = None,
+                       auto_unload_previous: bool = False) -> Iterator[dict]:
+    """Context manager guaranteeing memory check, exclusive slot and clean unload."""
+    if needed_gb > 0:
+        budget = check_memory_budget(needed_gb, disk_path=disk_path)
+        if not budget["ok"]:
+            raise ValueError(budget["message_fr"] or budget["message_en"])
+    lock = one_heavy_engine_at_a_time(engine_id, unload_cb=unload_cb,
+                                      auto_unload_previous=auto_unload_previous)
+    if not lock["ok"]:
+        raise ValueError(lock["message_fr"] or lock["message_en"])
+    before_mb = process_rss_mb()
+    info = {"engine": engine_id, "rss_before_mb": before_mb, "rss_after_mb": before_mb}
+    try:
+        yield info
+    finally:
+        release_heavy_engine(engine_id)
+        info["rss_after_mb"] = process_rss_mb()

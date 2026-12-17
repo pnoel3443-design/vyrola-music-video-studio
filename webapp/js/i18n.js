@@ -49,8 +49,12 @@ export function applyI18n() {
     el.dataset.tooltip = value;
   });
   document.documentElement.lang = state.lang;
+  const label = t("lang.toggle", state.lang === "fr" ? "EN" : "FR");
   const toggle = $("#lang-toggle");
-  if (toggle) toggle.textContent = t("lang.toggle", state.lang === "fr" ? "EN" : "FR");
+  if (toggle) toggle.textContent = label;
+  const nxToggle = $("#nx-lang-toggle");
+  if (nxToggle) nxToggle.textContent = label;
+  document.dispatchEvent(new CustomEvent("vyrola:lang", { detail: { lang: state.lang } }));
 }
 
 export async function loadLanguage(lang) {

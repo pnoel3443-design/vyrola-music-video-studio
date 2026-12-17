@@ -11,10 +11,13 @@ import json
 import time
 from pathlib import Path
 
+from mmv.storage import identifier, write_json
+
 HISTORY_LIMIT = 30
 
 # Fields a project record may carry (all optional except identity).
 PROJECT_STEPS = ("configuration", "storyboard", "video")
+STEP_ALIASES = {"config": "configuration"}
 
 
 def _project_dir(home: Path) -> Path:
@@ -23,8 +26,12 @@ def _project_dir(home: Path) -> Path:
     return directory
 
 
+def _safe_id(project_id: str) -> str:
+    return identifier(str(project_id or "").strip())
+
+
 def _history_dir(home: Path, project_id: str) -> Path:
-    directory = _project_dir(home) / f"{project_id}.history"
+    directory = _project_dir(home) / f"{_safe_id(project_id)}.history"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -38,7 +45,7 @@ def _load(path: Path) -> dict:
 
 def _save(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(path, data)
 
 
 class ProjectStore:
@@ -60,42 +67,52 @@ class ProjectStore:
         return items
 
     def get(self, project_id: str) -> dict:
-        record = _load(_project_dir(self.home) / f"{project_id}.json")
+        pid = _safe_id(project_id)
+        record = _load(_project_dir(self.home) / f"{pid}.json")
         if not record:
             raise ValueError("Project not found")
-        record["history"] = self.history_position(project_id)
+        record["history"] = self.history_position(pid)
         return record
 
     def upsert(self, data: dict) -> dict:
-        project_id = str(data.get("id") or "").strip()
-        if not project_id:
+        raw_id = str(data.get("id") or "").strip()
+        if not raw_id:
             raise ValueError("A project needs an id")
-        if data.get("step") and data["step"] not in PROJECT_STEPS:
-            raise ValueError(f"Unknown step {data['step']!r}")
+        project_id = _safe_id(raw_id)
+        payload = dict(data)
+        push_history = bool(payload.pop("push_history", True))
+        raw_step = payload.get("step")
+        if raw_step:
+            normalized = STEP_ALIASES.get(str(raw_step), str(raw_step))
+            if normalized not in PROJECT_STEPS:
+                raise ValueError(f"Unknown step {raw_step!r}")
+            payload["step"] = normalized
         path = _project_dir(self.home) / f"{project_id}.json"
         record = _load(path)
         now = time.time()
         record.setdefault("created_at", now)
-        record.update({k: v for k, v in data.items() if v is not None})
+        record.update({k: v for k, v in payload.items() if v is not None})
         record["id"] = project_id
         record["updated_at"] = now
         _save(path, record)
-        # auto-history snapshot of the storyboard state
-        if data.get("scenario"):
-            self.push_history(project_id, data["scenario"])
+        # auto-history snapshot of the storyboard state (skip duplicates / undo-redo saves)
+        if push_history and payload.get("scenario"):
+            self.push_history(project_id, payload["scenario"])
         record["history"] = self.history_position(project_id)
         return record
 
     def delete(self, project_id: str) -> dict:
-        path = _project_dir(self.home) / f"{project_id}.json"
+        pid = _safe_id(project_id)
+        path = _project_dir(self.home) / f"{pid}.json"
         if not path.is_file():
             raise ValueError("Project not found")
         path.unlink()
-        history = _history_dir(self.home, project_id)
+        history = _history_dir(self.home, pid)
         for snapshot in history.glob("*.json"):
             snapshot.unlink()
-        history.rmdir()
-        return {"deleted": project_id}
+        if history.is_dir():
+            history.rmdir()
+        return {"deleted": pid}
 
     # -- history (undo / redo) -------------------------------------------
     def _cursor(self, directory: Path, numbers: list[int]) -> int:
@@ -105,10 +122,14 @@ class ProjectStore:
         return max(numbers) if numbers else 0
 
     def push_history(self, project_id: str, scenario: dict) -> dict:
-        directory = _history_dir(self.home, project_id)
+        pid = _safe_id(project_id)
+        directory = _history_dir(self.home, pid)
         snapshots = {int(s.stem.split("-")[0]): s for s in directory.glob("*.json") if s.stem[0].isdigit()}
         numbers = sorted(snapshots)
         cursor = self._cursor(directory, numbers)
+        # Skip duplicate consecutive snapshot so metadata saves never burn history.
+        if cursor in snapshots and _load(snapshots[cursor]).get("scenario") == scenario:
+            return self.history_position(pid)
         # a new change invalidates the redo tail
         for number, snapshot in snapshots.items():
             if number > cursor:
@@ -122,7 +143,7 @@ class ProjectStore:
         while len(snapshots) > HISTORY_LIMIT:
             snapshots[0].unlink()
             snapshots = snapshots[1:]
-        return self.history_position(project_id)
+        return self.history_position(pid)
 
     def history_position(self, project_id: str) -> dict:
         directory = _history_dir(self.home, project_id)
@@ -141,7 +162,8 @@ class ProjectStore:
         return self._step_history(project_id, +1)
 
     def _step_history(self, project_id: str, direction: int) -> dict:
-        directory = _history_dir(self.home, project_id)
+        pid = _safe_id(project_id)
+        directory = _history_dir(self.home, pid)
         snapshots = {int(s.stem.split("-")[0]): s for s in directory.glob("[0-9]*.json")}
         if not snapshots:
             raise ValueError("No history for this project")
@@ -151,12 +173,12 @@ class ProjectStore:
         if target not in snapshots:
             raise ValueError("Nothing to undo" if direction < 0 else "Nothing to redo")
         snapshot = _load(snapshots[target])
-        record = _load(_project_dir(self.home) / f"{project_id}.json")
+        record = _load(_project_dir(self.home) / f"{pid}.json")
         record["scenario"] = snapshot.get("scenario", {})
         record["updated_at"] = time.time()
-        _save(_project_dir(self.home) / f"{project_id}.json", record)
+        _save(_project_dir(self.home) / f"{pid}.json", record)
         _save(directory / "_cursor.json", {"cursor": target})
-        return {"scenario": record["scenario"], "history": self.history_position(project_id)}
+        return {"scenario": record["scenario"], "history": self.history_position(pid)}
 
     # -- resume ----------------------------------------------------------
     def resume(self, project_id: str) -> dict:

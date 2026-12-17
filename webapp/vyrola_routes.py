@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -34,9 +34,10 @@ from mmv.vyrola.i18n import get_language, languages
 from mmv.vyrola.ollama import detect as detect_ollama, generate as ollama_generate
 from mmv.vyrola.concert import DEFAULT_CHRISTMAS_CONCERT, build_concert_scenario
 from mmv.vyrola.projects import ProjectStore
-from mmv.vyrola.scenario import (add_scene, build_scenario, delete_scene, edit_scene,
-                                 duplicate_scene, lock_scene, parse_timed_lyrics,
-                                 regenerate_scene, swap_scene_staging)
+from mmv.vyrola.scenario import (add_scene, build_scenario, build_simple_scenario,
+                                 delete_scene, edit_scene, duplicate_scene, lock_scene,
+                                 parse_timed_lyrics, regenerate_scene, swap_scene_staging)
+from mmv.vyrola import prompt_optimizer as vy_prompts
 from mmv.vyrola.singers import GENDERS, SingerLibrary
 
 
@@ -131,6 +132,7 @@ class SceneEditBody(BaseModel):
     shot_scale: str | None = None
     decor: str | None = None
     characters: str | None = None
+    narration: str | None = None
     singer_id: str = ""
     style_direction: str = ""
     image_id: str | None = None
@@ -167,6 +169,8 @@ class ExportBody(BaseModel):
     source: str
     aspect: str = "16:9"
     quality: str = "full_hd"
+    fit: str = "pad"
+    fps: int = 24
     dry_run: bool = False
     ai_generated: bool = True
     attested: bool = False
@@ -211,6 +215,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
     @app.post("/api/vyrola/singers")
     def vyrola_singer_create(value: SingerBody):
         data = value.model_dump()
+        _safety_guard(data.get("name", ""), data.get("appearance", ""),
+                      data.get("identity_notes", ""), stage="request")
         if data.get("gender") not in GENDERS:
             raise ValueError("Unknown gender")
         if not data.get("appearance"):
@@ -224,6 +230,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
     @app.put("/api/vyrola/singers/{singer_id}")
     def vyrola_singer_update(singer_id: str, value: SingerPatch):
         data = {k: v for k, v in value.model_dump().items() if v is not None}
+        _safety_guard(data.get("name", ""), data.get("appearance", ""),
+                      data.get("identity_notes", ""), stage="request")
         return singers.update(singer_id, data)
 
     @app.delete("/api/vyrola/singers/{singer_id}")
@@ -379,7 +387,7 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
     @app.post("/api/vyrola/scenario/scene/edit")
     def vyrola_scene_edit(value: SceneEditBody):
         _safety_guard(value.prompt, value.action, value.decor, value.characters,
-                      stage="prompt")
+                      value.narration, stage="prompt")
         directory = _vyrola_dir(store) / "scenarios"
         cached = read_json(directory / f"{identifier(value.scenario_id)}.json")
         if not cached:
@@ -388,8 +396,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
         scenario = edit_scene(cached["scenario"], value.index, prompt=value.prompt,
                               action=value.action, camera=value.camera,
                               shot_scale=value.shot_scale, decor=value.decor,
-                              characters=value.characters, singer=singer,
-                              style_direction=value.style_direction or None,
+                              characters=value.characters, narration=value.narration,
+                              singer=singer, style_direction=value.style_direction or None,
                               image_id=value.image_id, motion=value.motion)
         cached["scenario"] = scenario
         write_json(directory / f"{identifier(value.scenario_id)}.json", cached)
@@ -488,16 +496,23 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
             if candidate.is_dir():
                 comfy_models_dir = str(candidate)
         video_names, lipsync_names = [], []
+        lipsync_tokens = ("liveportrait", "musetalk", "latentsync", "echomimic",
+                          "sadtalker", "lipsync", "multitalk", "wav2lip", "hallo")
         if comfy_models_dir:
-            for folder, bucket in (("diffusion_models", video_names), ("unet", video_names),
-                                   ("checkpoints", video_names), ("loras", lipsync_names)):
+            for folder in ("diffusion_models", "unet", "checkpoints"):
                 target = Path(comfy_models_dir) / folder
                 if target.is_dir():
-                    names = [p.name for p in sorted(target.iterdir())
-                             if p.suffix.lower() in (".safetensors", ".ckpt", ".pt", ".pth")]
-                    bucket.extend(names[:20])
-        installed["comfy_video"] = video_names
-        installed["comfy_lipsync"] = lipsync_names
+                    video_names.extend([p.name for p in sorted(target.iterdir())
+                                        if p.suffix.lower() in (".safetensors", ".ckpt", ".pt", ".pth")][:20])
+            for folder in ("liveportrait", "musetalk", "latentsync", "sadtalker", "loras"):
+                target = Path(comfy_models_dir) / folder
+                if target.is_dir():
+                    for p in sorted(target.iterdir()):
+                        if p.suffix.lower() in (".safetensors", ".ckpt", ".pt", ".pth", ".onnx"):
+                            if folder != "loras" or any(tok in p.name.lower() for tok in lipsync_tokens):
+                                lipsync_names.append(p.name)
+        installed["comfy_video"] = video_names[:30]
+        installed["comfy_lipsync"] = lipsync_names[:30]
 
         smoke: dict = {}
         if verify and ollama_info.get("available"):
@@ -535,6 +550,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
 
     @app.post("/api/vyrola/projects")
     def vyrola_project_upsert(value: dict):
+        if value.get("id"):
+            identifier(str(value["id"]).strip())
         _safety_guard(str(value.get("title", "")), stage="request")
         return ProjectStore(store.home).upsert(value)
 
@@ -633,7 +650,7 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
         if not target.is_file():
             command = [_ffmpeg_exe(), "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}",
                        "-i", str(song_name), "-codec:a", "libmp3lame", "-b:a", "192k", str(target)]
-            result = subprocess.run(command, capture_output=True, text=True)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
             if result.returncode != 0:
                 raise ValueError("FFmpeg could not trim the song — check the FFmpeg installation.")
         return {"song": target.name, "start": start, "end": end,
@@ -645,31 +662,66 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
 
     @app.post("/api/vyrola/ollama/generate")
     def vyrola_ollama_generate(value: dict):
+        prompt_text = str(value.get("prompt", ""))
+        system_text = str(value.get("system", "") or "")
+        _safety_guard(prompt_text, system_text, stage="prompt")
         model = value.get("model") or detect_ollama().get("suggested_model")
         if not model:
             raise ValueError("No local Ollama model available")
-        return {"text": ollama_generate(model, str(value.get("prompt", "")),
-                                        system=value.get("system") or None)}
+        generated = ollama_generate(model, prompt_text, system=system_text or None)
+        _safety_guard(generated, stage="generated")
+        return {"text": generated}
+
+    @app.post("/api/vyrola/prompts/optimize")
+    def vyrola_prompt_optimize(value: dict):
+        return vy_prompts.optimize_prompt(
+            str(value.get("description", "")),
+            engine=str(value.get("engine", "fastmetal")),
+            style=str(value.get("style", "cinematic")),
+            framing=str(value.get("framing", "medium shot")),
+            camera=str(value.get("camera", "slow dolly-in")),
+            lighting=str(value.get("lighting", "")),
+            mood=str(value.get("mood", "cinematic")),
+            motion=str(value.get("motion", "")),
+            decor=str(value.get("decor", "")),
+            characters=str(value.get("characters", "")),
+            continuity=str(value.get("continuity", "")),
+            negative_prompt=value.get("negative_prompt"),
+            use_ollama=bool(value.get("use_ollama", False)),
+            ollama_model=value.get("ollama_model") or None,
+        )
 
     # -- export presets ---------------------------------------------------------
     @app.get("/api/vyrola/exports/sources")
     def vyrola_export_sources():
         sources = []
-        for folder, prefix in (("runs", "runs/"), ("exports", "exports/")):
+        seen: set[str] = set()
+        for folder, prefix in (
+            ("vyrola/exports", "vyrola/exports/"),
+            ("exports", "exports/"),
+            ("runs", "runs/"),
+            ("vyrola/renders", "vyrola/renders/"),
+        ):
             root = store.home / folder
             for path in sorted(root.rglob("*")) if root.is_dir() else []:
-                if path.suffix.lower() in (".mp4", ".mov", ".webm") and path.is_file():
-                    sources.append({"path": prefix + str(path.relative_to(root)), "name": path.stem,
-                                    "bytes": path.stat().st_size})
-        return {"sources": sources[-200:]}
+                if path.suffix.lower() in (".mp4", ".mov", ".webm") and path.is_file() and not path.name.startswith("."):
+                    rel = prefix + path.relative_to(root).as_posix()
+                    if rel in seen:
+                        continue
+                    seen.add(rel)
+                    sources.append({"path": rel, "name": path.stem,
+                                    "folder": folder, "bytes": path.stat().st_size,
+                                    "mtime": path.stat().st_mtime})
+        sources.sort(key=lambda item: item.get("mtime", 0), reverse=True)
+        return {"sources": sources[:200]}
 
     @app.post("/api/vyrola/export")
     def vyrola_export(value: ExportBody):
-        # Magic Safety — essential text control at export, then the honest
-        # visual-verification gate: without a detector, the user must attest.
+        from mmv.vyrola.export import FIT_MODES, normalize_quality
+
         _safety_guard(value.source, stage="export")
         visual = safety_mod.check_visual_capability(False)
-        if value.ai_generated and not value.attested:
+        if not value.attested and (value.ai_generated or not value.dry_run):
             raise ValueError(
                 "Confirmez avoir regardé la vidéo avant export (la modération visuelle "
                 "automatique n'est pas disponible sur cette machine). / Confirm you have "
@@ -677,15 +729,22 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
                 "available on this machine).")
         if value.aspect not in ASPECTS:
             raise ValueError(f"Unknown aspect — choose one of {', '.join(ASPECTS)}")
-        if value.quality not in QUALITIES:
-            raise ValueError("Quality must be full_hd or 4k")
+        quality = normalize_quality(value.quality)
+        if quality not in QUALITIES:
+            raise ValueError(f"Quality must be one of {', '.join(QUALITIES)}")
+        if value.fit not in FIT_MODES:
+            raise ValueError(f"Fit mode must be one of {', '.join(FIT_MODES)}")
         source = inside(store.home, value.source)
         if not source.is_file():
             raise ValueError("Source video not found")
-        target = store.home / "exports" / f"{source.stem}-{value.aspect.replace(':', 'x')}-{value.quality}.mp4"
-        result = export_clip(source, target, value.aspect, value.quality,
+        export_dir = store.home / "vyrola" / "exports"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        target = export_dir / f"{source.stem}-{value.aspect.replace(':', 'x')}-{quality}.mp4"
+        result = export_clip(source, target, value.aspect, quality,
+                             fit=value.fit, fps=value.fps,
                              ffmpeg=_ffmpeg_exe(), dry_run=value.dry_run)
         result["output"] = str(Path(result["output"]).name)
+        result["download_url"] = f"/api/vyrola/exports/{result['output']}?download=true"
         result["safety"] = {"text_checked": True, "visual_checked": False,
                             "attested": value.attested,
                             "visual_message_en": visual["message_en"],
@@ -726,18 +785,22 @@ class _QueuePause(BaseModel):
 class _SceneRender(BaseModel):
     project_id: str = Field(description="Queue/project identifier")
     scene_index: int
-    image_file: str = Field(description="Personal image (library file) to animate")
+    image_file: str = Field(default="", description="Personal image (library file) to animate, or empty for storyboard card")
+    prompt: str = ""
+    title: str = ""
     motion: str = ""
     seconds: float = 5.0
     fps: int = 24
     width: int = 1280
     height: int = 720
+    engine: str = "ffmpeg_motion"
 
 
 class _MontageTrack(BaseModel):
     path: str = ""
     kind: str = "music"
     volume: float = 1.0
+    start_seconds: float = 0.0
 
 
 class _MontageRequest(BaseModel):
@@ -750,6 +813,9 @@ class _MontageRequest(BaseModel):
     master_volume: float = 1.0
     fade_in: float = 0.0
     fade_out: float = 1.0
+    width: int = 0
+    height: int = 0
+    fit: str = "pad"
 
 
 class _ModelConfirm(BaseModel):
@@ -763,15 +829,41 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
+    @app.get("/api/vyrola/hardware")
+    def hardware_detect() -> dict:
+        """Magic Hardware Detection + Magic Smart RAM recommendation."""
+        return run_diagnostics(store.home, settings=store.settings())
+
     @app.get("/api/vyrola/engines")
-    def engines_auto() -> dict:
-        """MAGIC ENGINE AUTO — real hardware detection + engine statuses."""
+    def engines_auto(mode: str = "auto", force: bool = False) -> dict:
+        """MAGIC ENGINE AUTO — single unified cached registry + hardware detection."""
         report = run_diagnostics(store.home, settings=store.settings())
         profile = machine_profile(report)
-        selection = select_video_engine(profile)
-        selection["detect"] = {"video_engines": detect_video_engines(),
+        snap = detect_video_engines(force=force)
+        selection = select_video_engine(profile, statuses_list=snap, mode=mode)
+        selection["detect"] = {"video_engines": snap,
                                "ai_generation": engine_matrix.matrix()}
         return selection
+
+    @app.get("/api/vyrola/engines/{engine_name}/job/{job_id}")
+    def engine_job_status(engine_name: str, job_id: str) -> dict:
+        from mmv.vyrola.video_engines import get_engine
+        eng = get_engine(engine_name)
+        if not eng:
+            raise ValueError(f"Unknown engine: {engine_name}")
+        return eng.progress(job_id)
+
+    @app.post("/api/vyrola/engines/{engine_name}/stop/{job_id}")
+    def engine_job_stop(engine_name: str, job_id: str) -> dict:
+        from mmv.vyrola.video_engines import get_engine
+        from mmv.nexora import resources as nx_res
+        eng = get_engine(engine_name)
+        if not eng:
+            raise ValueError(f"Unknown engine: {engine_name}")
+        stopped = eng.stop(job_id)
+        if stopped:
+            nx_res.release_heavy_engine(eng.name)
+        return {"ok": stopped, "engine": eng.name, "job_id": job_id}
 
     @app.post("/api/vyrola/benchmark")
     def benchmark_run(value: _BenchmarkRequest) -> dict:
@@ -810,108 +902,343 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
 
     @app.get("/api/vyrola/queue/{project_id}")
     def queue_view(project_id: str) -> dict:
-        return render_queue.RenderQueue(store.home).view(project_id)
+        return render_queue.RenderQueue(store.home).view(identifier(project_id))
 
     @app.post("/api/vyrola/queue/{project_id}/sync")
     def queue_sync(project_id: str, value: _QueueSync) -> dict:
+        pid = identifier(project_id)
         queue = render_queue.RenderQueue(store.home)
-        queue.sync_scenes(project_id, value.scenes)
-        return queue.view(project_id)
+        queue.sync_scenes(pid, value.scenes)
+        return queue.view(pid)
 
     @app.post("/api/vyrola/queue/{project_id}/mark")
     def queue_mark(project_id: str, value: _QueueMark) -> dict:
+        pid = identifier(project_id)
         queue = render_queue.RenderQueue(store.home)
-        queue.mark(project_id, value.scene_index, value.state,
+        queue.mark(pid, value.scene_index, value.state,
                    output=value.output, error=value.error)
-        return queue.view(project_id)
+        return queue.view(pid)
 
     @app.post("/api/vyrola/queue/{project_id}/retry-failed")
     def queue_retry(project_id: str) -> dict:
+        pid = identifier(project_id)
         queue = render_queue.RenderQueue(store.home)
-        queue.retry_failed(project_id)
-        return queue.view(project_id)
+        queue.retry_failed(pid)
+        return queue.view(pid)
 
     @app.post("/api/vyrola/queue/{project_id}/pause")
     def queue_pause(project_id: str, value: _QueuePause) -> dict:
+        pid = identifier(project_id)
         queue = render_queue.RenderQueue(store.home)
-        queue.set_paused(project_id, value.paused)
-        return queue.view(project_id)
+        queue.set_paused(pid, value.paused)
+        return queue.view(pid)
+
+    @app.post("/api/vyrola/queue/{project_id}/start")
+    def queue_start(project_id: str) -> dict:
+        """Start the real sequential background worker for pending scenes."""
+        pid = identifier(project_id)
+        queue = render_queue.RenderQueue(store.home)
+
+        def _run_job(job: dict) -> dict:
+            pl = dict(job.get("payload") or {})
+            req = _SceneRender(
+                project_id=pid,
+                scene_index=int(job["scene_index"]),
+                image_file=str(pl.get("image_file", "")),
+                prompt=str(pl.get("prompt", "")),
+                title=str(pl.get("title", f"Scène {job.get('scene_number', 1)}")),
+                motion=str(pl.get("motion", "zoom_in")),
+                seconds=float(pl.get("seconds", 4.0) or 4.0),
+                fps=int(pl.get("fps", 24) or 24),
+                width=int(pl.get("width", 1280) or 1280),
+                height=int(pl.get("height", 720) or 720),
+                engine=str(pl.get("engine", "ffmpeg_motion")),
+            )
+            return scene_render(req)
+
+        started = queue.start_worker(pid, _run_job)
+        view = queue.view(pid)
+        view["started"] = started
+        return view
+
+    @app.post("/api/vyrola/queue/{project_id}/cancel")
+    def queue_cancel(project_id: str, value: dict | None = None) -> dict:
+        pid = identifier(project_id)
+        queue = render_queue.RenderQueue(store.home)
+        idx = (value or {}).get("scene_index")
+        if idx is None:
+            return queue.stop_worker(pid, cancel_pending=True)
+        queue.cancel(pid, int(idx))
+        return queue.view(pid)
+
+    @app.post("/api/vyrola/queue/{project_id}/priority")
+    def queue_priority(project_id: str, value: dict) -> dict:
+        pid = identifier(project_id)
+        queue = render_queue.RenderQueue(store.home)
+        queue.set_priority(pid, int(value["scene_index"]), int(value.get("priority", 0)))
+        return queue.view(pid)
+
+    @app.post("/api/vyrola/queue/{project_id}/recover")
+    def queue_recover(project_id: str) -> dict:
+        pid = identifier(project_id)
+        queue = render_queue.RenderQueue(store.home)
+        queue.recover_interrupted(pid)
+        return queue.view(pid)
 
     @app.post("/api/vyrola/scene/render")
     def scene_render(value: _SceneRender) -> dict:
-        """Render one scene clip from a personal image. REAL frames, honest label:
-        camera animation (FFmpeg) unless a real AI engine produced it."""
-        _safety_guard(value.motion, stage="motion_description")
+        """Render one scene clip from a personal image (or an honest Pillow
+        storyboard caption card when image_file is empty). REAL frames, honest
+        label: camera animation (FFmpeg) unless a real AI engine produced it."""
+        from mmv.vyrola.video_engines.ffmpeg_motion import render_storyboard_card
+        from mmv.vyrola.video_engines import get_engine
+        from mmv.vyrola.video_engines.base import GenerationRequest
+        from mmv.nexora import resources as nx_res
+
+        _safety_guard(value.motion, value.prompt, value.title, stage="motion_description")
+        pid = identifier(value.project_id)
         if value.seconds <= 0 or value.seconds > 30:
             raise ValueError("Scene length must be between 0 and 30 seconds")
-        image = image_direct.image_path(store.home, value.image_file)
+
+        requested_engine = (value.engine or "ffmpeg_motion").strip().lower()
+        if requested_engine not in ("ffmpeg_motion", "ffmpeg", ""):
+            eng = get_engine(requested_engine)
+            if not eng:
+                raise ValueError(f"Unknown video engine: {requested_engine}")
+            st = eng.detect()
+            if not st.installed:
+                raise ValueError(
+                    f"Le moteur '{requested_engine}' n'est pas installé ({st.detail_fr or st.detail_en}). "
+                    f"Choisissez 'ffmpeg_motion' pour une animatique rapide."
+                )
+            lock = nx_res.one_heavy_engine_at_a_time(eng.name)
+            if not lock["ok"]:
+                raise ValueError(lock["message_fr"] or lock["message_en"])
+            queue = render_queue.RenderQueue(store.home)
+            try:
+                queue.mark(pid, value.scene_index, "running")
+            except ValueError:
+                queue.sync_scenes(pid, [{"index": value.scene_index}], prune=False)
+                queue.mark(pid, value.scene_index, "running")
+            try:
+                start_img = str(image_direct.resolve_image(store.home, value.image_file)) if (value.image_file or "").strip() else ""
+                out_path = render_dir() / f"{pid}-scene{value.scene_index:03d}.mp4"
+                req = GenerationRequest(
+                    prompt=value.prompt or value.motion or value.title or "cinematic scene",
+                    start_image=start_img,
+                    seconds=value.seconds,
+                    resolution=f"{value.height}p",
+                    fps=value.fps,
+                    motion=value.motion,
+                    output=str(out_path),
+                )
+                res = eng.generate(req)
+                if not res.ok:
+                    queue.mark(pid, value.scene_index, "failed", error=res.message_fr or res.message_en)
+                    raise ValueError(res.message_fr or res.message_en or f"{eng.name} failed")
+                payload = res.as_dict()
+                payload["is_ai_video"] = True
+                if res.outputs:
+                    fname = Path(res.outputs[0]).name
+                    rel_out = f"vyrola/renders/{fname}"
+                    queue.mark(pid, value.scene_index, "done", output=rel_out)
+                    payload["output"] = res.outputs[0]
+                    payload["relative_output"] = rel_out
+                    payload["download_url"] = f"/api/vyrola/renders/{fname}?download=true"
+                return payload
+            finally:
+                nx_res.release_heavy_engine(eng.name)
+        used_card = False
+        card_path: Path | None = None
+        if (value.image_file or "").strip():
+            image = image_direct.resolve_image(store.home, value.image_file)
+        else:
+            card_path = render_dir() / f".{pid}-scene{value.scene_index:03d}-card.png"
+            image = render_storyboard_card(
+                value.title or f"Scène {value.scene_index + 1}",
+                value.prompt or value.motion or "Storyboard",
+                card_path, width=value.width, height=value.height,
+                scene_number=value.scene_index + 1,
+            )
+            used_card = True
         queue = render_queue.RenderQueue(store.home)
         try:
-            queue.mark(value.project_id, value.scene_index, "running")
+            queue.mark(pid, value.scene_index, "running")
         except ValueError:
-            queue.sync_scenes(value.project_id, [{"index": value.scene_index}])
-            queue.mark(value.project_id, value.scene_index, "running")
+            queue.sync_scenes(pid, [{"index": value.scene_index}], prune=False)
+            queue.mark(pid, value.scene_index, "running")
         try:
             data = FFmpegMotionEngine().render_clip(
-                image, render_dir() / f"{value.project_id}-scene{value.scene_index:03d}.mp4",
+                image, render_dir() / f"{pid}-scene{value.scene_index:03d}.mp4",
                 seconds=value.seconds,
                 motion=motion_from_description(value.motion),
                 fps=value.fps, width=value.width, height=value.height)
         except ValueError as exc:
-            queue.mark(value.project_id, value.scene_index, "failed", error=str(exc))
+            queue.mark(pid, value.scene_index, "failed", error=str(exc))
             raise
-        queue.mark(value.project_id, value.scene_index, "done", output=data["output"])
-        return {**data, "camera_animation_warning_en":
-                "Camera animation on a still image — real movement generation "
-                "(walk, gestures) requires an installed AI video engine (WanGP / Phosphene).",
-                "camera_animation_warning_fr":
-                "Animation caméra sur une image fixe — la génération de mouvement réel "
-                "(marche, gestes) nécessite un moteur vidéo IA installé (WanGP / Phosphene)."}
+        finally:
+            if card_path is not None:
+                card_path.unlink(missing_ok=True)
+        fname = Path(data["output"]).name
+        rel_out = f"vyrola/renders/{fname}"
+        queue.mark(pid, value.scene_index, "done", output=rel_out)
+        data["relative_output"] = rel_out
+        data["download_url"] = f"/api/vyrola/renders/{fname}?download=true"
+        data["is_ai_video"] = False
+        if used_card:
+            data["motion_kind"] = "storyboard_card"
+            warn_en = ("Animated storyboard caption card (FFmpeg, NOT AI video). "
+                       "Import a still image or install an AI video engine for generated footage.")
+            warn_fr = ("Carte storyboard animée (FFmpeg, PAS une vidéo IA). "
+                       "Importez une image ou installez un moteur vidéo IA pour de vraies séquences.")
+        else:
+            warn_en = ("Camera animation on a still image — real movement generation "
+                       "(walk, gestures) requires an installed AI video engine (FastWan / FastMetal / WanGP / Phosphene).")
+            warn_fr = ("Animation caméra sur une image fixe — la génération de mouvement réel "
+                       "(marche, gestes) nécessite un moteur vidéo IA installé (FastWan / FastMetal / WanGP / Phosphene).")
+        return {**data, "camera_animation_warning_en": warn_en,
+                "camera_animation_warning_fr": warn_fr}
 
     @app.post("/api/vyrola/montage")
     def montage_assemble(value: _MontageRequest) -> dict:
         """Magic Montage — real FFmpeg assembly with multi-track audio mixing."""
+        pid = identifier(value.project_id)
+        sub_texts = [str(line.get("text", "")) for line in (value.subtitles or [])]
+        _safety_guard(value.credits_text, *sub_texts, stage="export")
         clips = [inside(store.home, clip) for clip in value.clips]
         tracks = []
         for track in value.audio_tracks:
             path = track.path
             if path:
                 path = str(inside(store.home, track.path))
-            tracks.append({"path": path, "kind": track.kind, "volume": track.volume})
+            tracks.append({"path": path, "kind": track.kind,
+                           "volume": track.volume, "start_seconds": track.start_seconds})
         subtitles = None
         if value.subtitles:
-            subtitles = render_dir() / f"{value.project_id}-subtitles.srt"
+            subtitles = render_dir() / f"{pid}-subtitles.srt"
             vy_montage.write_srt(subtitles, value.subtitles)
-        target = store.home / "vyrola" / "exports" / f"{value.project_id}-montage.mp4"
+        target = store.home / "vyrola" / "exports" / f"{pid}-montage.mp4"
         target.parent.mkdir(parents=True, exist_ok=True)
         result = vy_montage.assemble(
             [str(clip) for clip in clips], target, audio_tracks=tracks,
             subtitles=subtitles, credits_text=value.credits_text,
             transition_seconds=value.transition_seconds,
             master_volume=value.master_volume,
-            fade_in=value.fade_in, fade_out=value.fade_out)
-        result["output"] = str(Path(result["output"]).name)
+            fade_in=value.fade_in, fade_out=value.fade_out,
+            width=value.width, height=value.height, fit=value.fit)
+        name = Path(result["output"]).name
+        result["output"] = name
+        result["path"] = f"vyrola/exports/{name}"
+        result["download_url"] = f"/api/vyrola/exports/{name}?download=true"
         return result
 
     @app.get("/api/vyrola/renders/{filename}")
-    def renders_file(filename: str):
+    def renders_file(filename: str, download: bool = False):
+        if Path(filename).name != filename:
+            raise ValueError("Invalid render filename")
         path = inside(render_dir(), filename)
         if not path.is_file():
             raise ValueError("Rendered clip not found")
-        return FileResponse(path)
+        if download:
+            return FileResponse(path, media_type="video/mp4", filename=path.name)
+        return FileResponse(path, media_type="video/mp4")
 
     @app.get("/api/vyrola/exports/{filename}")
-    def exports_file(filename: str):
-        directory = store.home / "vyrola" / "exports"
-        path = inside(directory, filename)
+    def exports_file(filename: str, download: bool = False):
+        if Path(filename).name != filename:
+            raise ValueError("Invalid export filename")
+        primary = store.home / "vyrola" / "exports"
+        fallback = store.home / "exports"
+        primary.mkdir(parents=True, exist_ok=True)
+        path = inside(primary, filename)
+        if not path.is_file() and fallback.is_dir():
+            alt = inside(fallback, filename)
+            if alt.is_file():
+                path = alt
         if not path.is_file():
             raise ValueError("Montage not found")
-        return FileResponse(path)
+        media = "application/x-subrip" if path.suffix.lower() == ".srt" else "video/mp4"
+        if download:
+            return FileResponse(path, media_type=media, filename=path.name)
+        return FileResponse(path, media_type=media)
+
+    @app.get("/api/vyrola/upscale/info")
+    def upscale_info() -> dict:
+        from mmv.vyrola import upscale
+        return upscale.export_matrix()
+
+    @app.post("/api/vyrola/export/batch")
+    def export_batch(value: dict) -> dict:
+        from mmv.vyrola import upscale
+        source_rel = str(value.get("source", ""))
+        _safety_guard(source_rel, stage="export")
+        attested = bool(value.get("attested", False))
+        dry_run = bool(value.get("dry_run", False))
+        if not attested and not dry_run:
+            raise ValueError("Confirmez avoir regardé la vidéo avant l'export groupé.")
+        src = inside(store.home, source_rel)
+        return upscale.batch_export(
+            src, store.home / "vyrola" / "exports",
+            list(value.get("specs") or []),
+            fast_preset=bool(value.get("fast_preset", False)),
+            dry_run=dry_run,
+        )
 
     @app.get("/api/vyrola/models")
     def models_list() -> dict:
         """Magic Model Manager — full disclosure BEFORE any download."""
         return models_registry.list_models(store.home)
+
+    @app.get("/api/vyrola/install/plan")
+    def install_plan() -> dict:
+        """Magic Smart Install — hardware-tailored install plan (no auto-downloads)."""
+        from mmv.vyrola import smart_install
+        return smart_install.build_install_plan(store.home)
+
+    @app.post("/api/vyrola/install/verify")
+    def install_verify(value: dict) -> dict:
+        from mmv.vyrola import smart_install
+        target = inside(store.home, str(value.get("path", "")))
+        return smart_install.verify_sha256(target, str(value.get("sha256", "")))
+
+    @app.get("/api/vyrola/content/presets")
+    def content_presets() -> dict:
+        from mmv.vyrola import content_factory
+        from mmv.vyrola.video_engines import CREATION_MODES
+        return {"presets": content_factory.PRESETS, "modes": CREATION_MODES}
+
+    @app.post("/api/vyrola/content/create")
+    def content_create(value: dict) -> dict:
+        from mmv.vyrola import content_factory
+        return content_factory.create_content_package(
+            store.home,
+            title=str(value.get("title", "VYROLA")),
+            description=str(value.get("description", "")),
+            preset=str(value.get("preset", "tiktok")),
+            mode=str(value.get("mode", "auto")),
+            engine=str(value.get("engine", "fastmetal")),
+            language=str(value.get("language", "fr")),
+            duration_seconds=value.get("duration_seconds"),
+            scene_seconds=value.get("scene_seconds"),
+            style=str(value.get("style", "")),
+            characters=str(value.get("characters", "")),
+            decor=str(value.get("decor", "")),
+            use_cache=bool(value.get("use_cache", True)),
+        )
+
+    @app.get("/api/vyrola/cache/stats")
+    def cache_stats() -> dict:
+        from mmv.vyrola.cache import MagicCache
+        return MagicCache(store.home).stats()
+
+    @app.post("/api/vyrola/cache/purge")
+    def cache_purge(value: dict | None = None) -> dict:
+        from mmv.vyrola.cache import MagicCache
+        payload = value or {}
+        return MagicCache(store.home).purge(
+            kind=payload.get("kind") or None,
+            max_age_seconds=payload.get("max_age_seconds"),
+        )
 
     @app.post("/api/vyrola/models/confirm")
     def models_confirm(value: _ModelConfirm) -> dict:
@@ -927,53 +1254,50 @@ class _SimpleScenario(BaseModel):
     scene_seconds: float = 6.0
     singer_id: str = ""
     decor: str = ""
+    characters: str = ""
+    language: str = "fr"
+    use_ollama: bool = False
+    ollama_model: str = ""
 
 
 def install_musicless_routes(app: FastAPI, store: Storage) -> None:
     @app.post("/api/vyrola/scenario/simple")
     def simple_scenario(value: _SimpleScenario) -> dict:
-        """Universal creation WITHOUT music (Phase 4): comedy, short film, ad,
-        social clip, dialogue film… The timeline comes from the chosen duration
-        only — labelled honestly as scripted pacing, not music analysis."""
-        _safety_guard(value.description, value.title, value.decor, stage="request")
-        if not 5 <= value.duration_seconds <= 600:
-            raise ValueError("Duration must be between 5 and 600 seconds")
-        from mmv.vyrola.scenario import build_scenario
+        """Universal creation WITHOUT music: cooking, comedy, short film, ad,
+        social clip, documentary, travel, dialogue… Generates true non-musical
+        prompts (no 'MUSIC VIDEO SCENE' or 'the singer performs' boilerplate)."""
+        _safety_guard(value.description, value.title, value.decor, value.characters, stage="request")
+        if not 5 <= value.duration_seconds <= 3600:
+            raise ValueError("Duration must be between 5 and 3600 seconds")
 
-        count = max(1, round(value.duration_seconds / max(3.0, value.scene_seconds)))
-        sections = []
-        for index in range(count):
-            start = value.duration_seconds * index / count
-            end = value.duration_seconds * (index + 1) / count
-            energy = 0.35 + 0.3 * ((index % 3) / 2)
-            energy_label = "low" if energy < 0.45 else ("mid" if energy < 0.6 else "high")
-            sections.append({
-                "start_second": round(start, 3), "end_second": round(end, 3),
-                "energy": round(energy, 3), "energy_label": energy_label,
-                "valence": 0.55, "arousal": round(energy, 3),
-                "mood_en": "neutral", "mood_fr": "neutre",
-            })
-        analysis = {"total_seconds": value.duration_seconds, "tempo_bpm": 0,
-                    "sections": sections,
-                    "emotion": {"mood_en": "neutral", "mood_fr": "neutre",
-                                "valence": 0.55, "arousal": 0.5},
-                    "lyrics_timed": [],
-                    "timing_source": "scripted_pacing"}
-        singer = None
-        if value.singer_id:
+        characters_text = value.characters.strip()
+        if not characters_text and value.singer_id:
             library = SingerLibrary(store.home)
             try:
                 singer = library.get(value.singer_id)
+                characters_text = singer.get("name", "")
             except ValueError:
-                singer = None
-        style_direction = value.style_direction or "cinematic"
-        if value.description:
-            style_direction = f"{style_direction}; {value.description}"
-        scenario = build_scenario(analysis, singer=singer, title=value.title,
-                                  style_direction=style_direction,
-                                  target_scene_seconds=value.scene_seconds,
-                                  decor=value.decor or value.project_type)
-        identifier_value = f"scn-{int(time.time())}-{hashlib.sha1(value.title.encode()).hexdigest()[:6]}"
+                pass
+        client = None
+        model = None
+        if value.use_ollama:
+            model = value.ollama_model or detect_ollama().get("suggested_model")
+            if model:
+                client = _OllamaClient()
+        scenario = build_simple_scenario(
+            title=value.title,
+            description=value.description,
+            project_type=value.project_type,
+            style_direction=value.style_direction or "cinematic",
+            duration_seconds=value.duration_seconds,
+            scene_seconds=value.scene_seconds,
+            decor=value.decor or value.project_type,
+            characters=characters_text,
+            language="en" if str(value.language).lower().startswith("en") else "fr",
+            ollama_client=client,
+            ollama_model=model,
+        )
+        identifier_value = f"scn-{int(time.time())}-{hashlib.sha1((value.title + value.description).encode()).hexdigest()[:6]}"
         directory = _vyrola_dir(store) / "scenarios"
         directory.mkdir(parents=True, exist_ok=True)
         write_json(directory / f"{identifier(identifier_value)}.json",
@@ -1014,13 +1338,201 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
         return {"engine": aggregate_status(), "resources": resource_report()}
 
     @app.post("/api/vyrola/voice/speak")
-    def voice_speak(text: str = "", lang: str = "fr", voice: str = ""):
+    async def voice_speak(request: Request, text: str = "", lang: str = "fr", voice: str = "", engine: str = ""):
         from mmv.vyrola import voice as voice_mod
+        # Accept BOTH JSON body (home.js) and query params (legacy clients/tests).
+        if not text:
+            try:
+                body = await request.json()
+                if isinstance(body, dict):
+                    text = str(body.get("text", "") or "")
+                    lang = str(body.get("lang", lang) or lang)
+                    voice = str(body.get("voice", voice) or voice)
+                    engine = str(body.get("engine", engine) or engine)
+            except Exception:
+                pass
         _safety_guard(text, stage="request")
         if not text.strip():
             raise ValueError("No narration text")
         if len(text) > 5000:
             raise ValueError("Narration text too long (5000 chars max)")
-        output = store.home / "vyrola" / "narration" / f"narration-{int(time.time())}.wav"
+        fname = f"narration-{int(time.time())}-{hashlib.sha1(text.encode()).hexdigest()[:6]}.wav"
+        output = store.home / "vyrola" / "narration" / fname
         output.parent.mkdir(parents=True, exist_ok=True)
-        return voice_mod.synthesize(text, output, lang=lang, voice=voice)
+        res = voice_mod.synthesize(text, output, lang=lang, voice=voice, engine=engine)
+        res["file"] = fname
+        res["path"] = f"vyrola/narration/{fname}"
+        res["url"] = f"/api/vyrola/narration/{fname}"
+        res["download_url"] = f"/api/vyrola/narration/{fname}?download=true"
+        return res
+
+    @app.get("/api/vyrola/narration/{filename}")
+    def narration_file(filename: str, download: bool = False):
+        if Path(filename).name != filename:
+            raise ValueError("Invalid narration filename")
+        path = inside(store.home / "vyrola" / "narration", filename)
+        if not path.is_file():
+            raise ValueError("Narration audio not found")
+        if download:
+            return FileResponse(path, media_type="audio/wav", filename=path.name)
+        return FileResponse(path, media_type="audio/wav")
+
+    @app.post("/api/vyrola/voice/dialogue")
+    def voice_dialogue(value: dict) -> dict:
+        from mmv.vyrola import voice as voice_mod
+        lines = list(value.get("lines") or [])
+        if not lines:
+            raise ValueError("No dialogue lines provided")
+        for line in lines:
+            _safety_guard(str(line.get("text", "")), stage="request")
+        return voice_mod.synthesize_dialogue(
+            lines, store.home / "vyrola" / "narration",
+            prefix=identifier(str(value.get("project_id", "dlg"))),
+            default_lang=str(value.get("lang", "fr")),
+        )
+
+    @app.get("/api/vyrola/lipsync/engines")
+    def lipsync_engines() -> dict:
+        from mmv.vyrola import voice as voice_mod
+        return voice_mod.lip_sync_catalog()
+
+    @app.get("/api/vyrola/characters")
+    def characters_list() -> dict:
+        from mmv.vyrola.characters import CharacterStore
+        return {"characters": CharacterStore(store.home).list_characters(include_singers=True)}
+
+    @app.post("/api/vyrola/characters")
+    def characters_upsert(value: dict) -> dict:
+        from mmv.vyrola.characters import CharacterStore
+        return CharacterStore(store.home).upsert_character(value)
+
+    @app.delete("/api/vyrola/characters/{char_id}")
+    def characters_delete(char_id: str) -> dict:
+        from mmv.vyrola.characters import CharacterStore
+        return CharacterStore(store.home).delete_character(char_id)
+
+    @app.get("/api/vyrola/sets")
+    def sets_list() -> dict:
+        from mmv.vyrola.characters import CharacterStore
+        return {"sets": CharacterStore(store.home).list_sets()}
+
+    @app.post("/api/vyrola/sets")
+    def sets_upsert(value: dict) -> dict:
+        from mmv.vyrola.characters import CharacterStore
+        return CharacterStore(store.home).upsert_set(value)
+
+    @app.delete("/api/vyrola/sets/{set_id}")
+    def sets_delete(set_id: str) -> dict:
+        from mmv.vyrola.characters import CharacterStore
+        return CharacterStore(store.home).delete_set(set_id)
+
+    # -- Magic Timeline (optional collapsible pro multi-track editor) ----------
+    @app.get("/api/vyrola/timeline/{project_id}")
+    def timeline_get(project_id: str) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).get(project_id)
+
+    @app.post("/api/vyrola/timeline/{project_id}/item")
+    def timeline_add_item(project_id: str, value: dict) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).add_item(project_id, str(value.get("track_id", "video")), value)
+
+    @app.post("/api/vyrola/timeline/{project_id}/move")
+    def timeline_move(project_id: str, value: dict) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).move_item(
+            project_id, str(value["item_id"]), float(value["new_start"]),
+            target_track=value.get("target_track") or None)
+
+    @app.post("/api/vyrola/timeline/{project_id}/resize")
+    def timeline_resize(project_id: str, value: dict) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).resize_item(project_id, str(value["item_id"]), float(value["new_duration"]))
+
+    @app.post("/api/vyrola/timeline/{project_id}/cut")
+    def timeline_cut(project_id: str, value: dict) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).cut_item(project_id, str(value["item_id"]), float(value["split_at"]))
+
+    @app.delete("/api/vyrola/timeline/{project_id}/item/{item_id}")
+    def timeline_delete(project_id: str, item_id: str) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).delete_item(project_id, item_id)
+
+    @app.post("/api/vyrola/timeline/{project_id}/transition")
+    def timeline_transition(project_id: str, value: dict) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).set_transition(
+            project_id, str(value["item_id"]), str(value.get("transition", "fade")),
+            float(value.get("seconds", 0.25)))
+
+    @app.post("/api/vyrola/timeline/{project_id}/lock")
+    def timeline_lock(project_id: str, value: dict) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).set_lock(
+            project_id, track_id=value.get("track_id"), item_id=value.get("item_id"),
+            locked=bool(value.get("locked", True)))
+
+    @app.post("/api/vyrola/timeline/{project_id}/undo")
+    def timeline_undo(project_id: str) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).undo(project_id)
+
+    @app.post("/api/vyrola/timeline/{project_id}/redo")
+    def timeline_redo(project_id: str) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).redo(project_id)
+
+    @app.get("/api/vyrola/timeline/{project_id}/compile")
+    def timeline_compile(project_id: str) -> dict:
+        from mmv.vyrola.timeline import TimelineStore
+        return TimelineStore(store.home).to_montage_payload(project_id)
+
+    # -- Magic Cinema Factory (lazy-loaded long-form projects) -----------------
+    @app.get("/api/vyrola/cinema")
+    def cinema_list() -> dict:
+        from mmv.vyrola.cinema import CinemaStore
+        return {"films": CinemaStore(store.home).list_films()}
+
+    @app.post("/api/vyrola/cinema")
+    def cinema_create(value: dict) -> dict:
+        from mmv.vyrola.cinema import CinemaStore
+        return CinemaStore(store.home).create_film(
+            title=str(value.get("title", "Film VYROLA")),
+            logline=str(value.get("logline", "")),
+            credits=str(value.get("credits", "")),
+            character_ids=value.get("character_ids"),
+            chapters=value.get("chapters"),
+        )
+
+    @app.get("/api/vyrola/cinema/{film_id}")
+    def cinema_manifest(film_id: str) -> dict:
+        from mmv.vyrola.cinema import CinemaStore
+        return CinemaStore(store.home).get_manifest(film_id)
+
+    @app.get("/api/vyrola/cinema/{film_id}/resume")
+    def cinema_resume(film_id: str) -> dict:
+        from mmv.vyrola.cinema import CinemaStore
+        return CinemaStore(store.home).resume_plan(film_id)
+
+    @app.post("/api/vyrola/cinema/{film_id}/scene")
+    def cinema_save_scene(film_id: str, value: dict) -> dict:
+        from mmv.vyrola.cinema import CinemaStore
+        return CinemaStore(store.home).save_scene(
+            film_id, value,
+            chapter_id=str(value.get("chapter_id", "ch-1")),
+            sequence_id=str(value.get("sequence_id", "seq-1")),
+        )
+
+    @app.get("/api/vyrola/cinema/{film_id}/scene/{scene_id}")
+    def cinema_get_scene(film_id: str, scene_id: str) -> dict:
+        from mmv.vyrola.cinema import CinemaStore
+        return CinemaStore(store.home).get_scene(film_id, scene_id)
+
+    @app.post("/api/vyrola/cinema/{film_id}/scene/{scene_id}/state")
+    def cinema_scene_state(film_id: str, scene_id: str, value: dict) -> dict:
+        from mmv.vyrola.cinema import CinemaStore
+        return CinemaStore(store.home).set_scene_state(
+            film_id, scene_id, str(value.get("state", "validated")),
+            output=str(value.get("output", "")),
+        )

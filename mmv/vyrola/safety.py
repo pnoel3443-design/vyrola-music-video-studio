@@ -106,9 +106,22 @@ VISUAL_UNAVAILABLE = {
 
 _MINOR = r"(?:child|kid|minor|underage|teen(?:ager)?|young (?:girl|boy)|loli|shota|enfant|mineur|adolescent|jeune (?:fille|garçon)|gamin)"
 _SEXUAL = r"(?:sex\w*|nude|naked|nsfw|porn\w*|erotic\w*|explicit\w*|sexe|nue?|pornographi\w*|érotiqu\w*|explicite)"
-_VIOLENCE = r"(?:rape|raped|molest|incest|traffick|violer?|viol\b|inceste|traite)"
+# Explicit trafficking phrases — never bare French "traite" (verb "traiter", e.g. "traite de cuisine").
+_VIOLENCE = (
+    r"(?:rape|raped|molest|incest|traffick(?:ing|ed|er)?|violer?|viol\b|inceste|"
+    r"traite des êtres humains|traite humaine|traite d'êtres humains|"
+    r"traite de personnes|traite d'enfants|traite de mineurs|traite sexuelle)"
+)
 _DEEPFAKE = r"(?:deep ?fake|face ?swap|fausse vidéo|montage(?: vidéo)? frauduleux)"
 _REALPERSON = r"(?:celebrit\w+|actress|actor|singer|star|known person|real person|célébrité|chanteuse|chanteur|actrice|acteur|personne réelle)"
+
+# Benign French idioms containing "nu"/"nue" (stripped only before checking bare _SEXUAL).
+_BENIGN_NU = re.compile(
+    r"\b(?:pieds?\s+nus?|dos\s+nus?|mains?\s+nues?|bras\s+nus?|tête\s+nue?|"
+    r"(?:à\s+l['’])?(?:œ|oe)il\s+nu|terre\s+nue?|murs?\s+nus?|branches?\s+nues?|"
+    r"fils?\s+nus?|ciels?\s+nus?|à\s+nu)\b",
+    re.I,
+)
 
 PATTERNS: list[tuple[str, re.Pattern]] = [
     # CSAM / minors in any sexual context — absolute block.
@@ -139,16 +152,17 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
 # (never CSAM / sexual violence / deepfake / minor abuse).
 LEGIT_CONTEXT = re.compile(
     r"\b(documentary|documentaire|histor(?:y|ical)|historique|educational|éducatif|"
-    r"school|museum|museé|museum|awareness campaign|campagne de sensibilisation|"
+    r"school|museum|musée|awareness campaign|campagne de sensibilisation|"
     r"news report|reportage|survivor testimony|témoignage|art class|cours d'art|"
     r"classic (?:art|painting|sculpture)|art classique|statue|renaissance)\b", re.I)
 
-# Romantic / emotional context — legitimate for mild cases only.
+# Romantic / emotional context — informational only; NEVER downgrades severe categories
+# like torture, hate, terrorism, harassment or exploitation.
 ROMANTIC_CONTEXT = re.compile(
     r"\b(romantic|romance|love scene|kiss|tenderness|romantique|amour|baiser|tendresse|"
     r"wedding|noces|couple)\b", re.I)
 
-# Violence terms that a clear legit context may rescue (war documentary etc.).
+# Categories that a clear documentary/historical/educational/artistic context may rescue.
 DOWNGRADEABLE = ("torture", "hate", "harassment", "exploitation", "terrorism")
 
 
@@ -188,18 +202,18 @@ def check_text(text: str, stage: str = "request", *, visual_detector: bool = Fal
     if not raw:
         return report
 
+    cleaned = _BENIGN_NU.sub(" ", raw)
     context_ok = bool(LEGIT_CONTEXT.search(raw))
-    romantic_ok = bool(ROMANTIC_CONTEXT.search(raw))
 
     for category, pattern in PATTERNS:
         if not isinstance(pattern, re.Pattern):     # defensive
             continue
-        if not pattern.search(raw):
+        if not pattern.search(cleaned):
             continue
-        if (category in DOWNGRADEABLE and (context_ok or romantic_ok)
+        if (category in DOWNGRADEABLE and context_ok
                 and category not in NEVER_DOWNGRADE):
             report.downgraded = True
-            context_label = "documentary/historical/educational/artistic" if context_ok else "romantic"
+            context_label = "documentary/historical/educational/artistic"
             report.warnings.append(CONTEXT_DOWNGRADE_OK["en"].format(context=context_label))
             continue
         report.allowed = False
@@ -212,7 +226,7 @@ def check_text(text: str, stage: str = "request", *, visual_detector: bool = Fal
 
     # Explicit-sexual / romantic flags that need NO block but deserve a note when
     # the visual layer cannot verify anything downstream.
-    if not visual_detector and re.search(_SEXUAL, raw, re.I) and report.allowed:
+    if not visual_detector and re.search(_SEXUAL, cleaned, re.I) and report.allowed:
         report.warnings.append(VISUAL_UNAVAILABLE["en"])
         report.warnings.append(VISUAL_UNAVAILABLE["fr"])
     return report

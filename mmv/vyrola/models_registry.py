@@ -1,10 +1,9 @@
 """Magic Model Manager — model registry with full disclosure before download.
 
-**No automatic downloads.** Every model is listed with its function, total
-size, licence, hardware compatibility, memory needs, disk needs, known
-performance and OUR test status. A download happens only after explicit
-confirmation, into a shared model folder (to avoid duplicates across projects
-and apps of the NEXORA family).
+**No automatic downloads.** Every model lists its function, approximate size,
+required disk & memory, licence, target hardware families, commercial verdict,
+and honest VYROLA test status. Blocked/excluded models (e.g. MiniMax H3) are
+explicitly flagged and cannot be confirmed for download.
 """
 from __future__ import annotations
 
@@ -12,54 +11,162 @@ from pathlib import Path
 
 from mmv.storage import read_json, write_json
 
-# Registry entries — sizes and licences verified on official model cards
-# (Dec 2026). Test status is OURS: honest "not tested" until we ran it.
 MODEL_REGISTRY = [
+    {
+        "id": "fastmetal_1_3b_qad",
+        "name": "FastMetal-1.3B-QAD (MLX)",
+        "engine": "fastmetal",
+        "repo": "FastVideo/FastMetal-1.3B-QAD",
+        "families": ["mac_apple_silicon"],
+        "function_en": "Fast text-to-video (480p, 3-step INT8 QAD, T2V-only)",
+        "function_fr": "Texte vers vidéo rapide (480p, INT8 QAD 3 étapes, T2V uniquement)",
+        "size_gb": 1.4, "license": "Apache-2.0 (verify HF card)",
+        "commercial_status": "verify",
+        "compat_en": "Apple Silicon Mac (macOS 14+, 16 GB+ unified memory)",
+        "compat_fr": "Mac Apple Silicon (macOS 14+, 16 Go+ mémoire unifiée)",
+        "memory_gb": 16, "disk_gb": 4,
+        "test_status": "not_tested",
+        "install_cmd": "hf download FastVideo/FastMetal-1.3B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-1.3B-QAD",
+    },
+    {
+        "id": "fastmetal_5b_qad",
+        "name": "FastMetal-5B-QAD (MLX)",
+        "engine": "fastmetal",
+        "repo": "FastVideo/FastMetal-5B-QAD",
+        "families": ["mac_apple_silicon"],
+        "function_en": "Higher-quality text-to-video (704p, 3-step INT8 QAD, optional RIFE)",
+        "function_fr": "Texte vers vidéo haute qualité (704p, INT8 QAD 3 étapes, RIFE optionnel)",
+        "size_gb": 4.9, "license": "Apache-2.0 (verify HF card)",
+        "commercial_status": "verify",
+        "compat_en": "Apple Silicon Mac (macOS 14+, 16 GB+ unified memory)",
+        "compat_fr": "Mac Apple Silicon (macOS 14+, 16 Go+ mémoire unifiée)",
+        "memory_gb": 16, "disk_gb": 10,
+        "test_status": "not_tested",
+        "install_cmd": "hf download FastVideo/FastMetal-5B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-5B-QAD",
+    },
+    {
+        "id": "fastmetal_14b_qad",
+        "name": "FastMetal-14B-QAD (MLX)",
+        "engine": "fastmetal",
+        "repo": "FastVideo/FastMetal-14B-QAD",
+        "families": ["mac_apple_silicon"],
+        "function_en": "Flagship 14B text-to-video (480p, T2V-only)",
+        "function_fr": "Texte vers vidéo 14B (480p, T2V uniquement)",
+        "size_gb": 14.0, "license": "Apache-2.0 (verify HF card)",
+        "commercial_status": "verify",
+        "compat_en": "Apple Silicon Mac (macOS 14+, 36 GB+ unified memory required)",
+        "compat_fr": "Mac Apple Silicon (macOS 14+, 36 Go+ mémoire unifiée requis)",
+        "memory_gb": 36, "disk_gb": 22,
+        "test_status": "not_tested",
+        "install_cmd": "hf download FastVideo/FastMetal-14B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-14B-QAD",
+    },
+    {
+        "id": "fastwan21_1_3b",
+        "name": "FastWan 2.1 T2V-1.3B (FastVideo)",
+        "engine": "fastwan",
+        "repo": "FastVideo/FastWan2.1-T2V-1.3B-Diffusers",
+        "families": ["workstation", "windows_nvidia"],
+        "function_en": "Fast sparse-distilled text-to-video (480p, CUDA Linux/WSL2)",
+        "function_fr": "Texte vers vidéo rapide distillé (480p, CUDA Linux/WSL2)",
+        "size_gb": 5.5, "license": "Apache-2.0",
+        "commercial_status": "ok",
+        "compat_en": "NVIDIA CUDA 12.6/13.0 on Linux or Windows WSL2 (12 GB+ VRAM)",
+        "compat_fr": "NVIDIA CUDA 12.6/13.0 sur Linux ou Windows WSL2 (12 Go+ VRAM)",
+        "memory_gb": 12, "disk_gb": 10,
+        "test_status": "not_tested",
+        "install_cmd": "hf download FastVideo/FastWan2.1-T2V-1.3B-Diffusers --local-dir ~/vyrola-engines/models/fastwan/FastWan2.1-T2V-1.3B-Diffusers",
+    },
+    {
+        "id": "fastwan_qad_fp8_1_3b",
+        "name": "FastWan-QAD FP8 1.3B (FastVideo)",
+        "engine": "fastwan",
+        "repo": "FastVideo/FastWan-QAD-FP8-1.3B",
+        "families": ["workstation", "windows_nvidia"],
+        "function_en": "Ultra-fast FP8 distilled text-to-video (480p, Ada/Hopper sm89+)",
+        "function_fr": "Texte vers vidéo FP8 ultra-rapide (480p, Ada/Hopper sm89+)",
+        "size_gb": 3.0, "license": "Apache-2.0 (verify HF card)",
+        "commercial_status": "verify",
+        "compat_en": "NVIDIA RTX 40xx/50xx (sm89+, bf16 fallback older) on Linux/WSL2",
+        "compat_fr": "NVIDIA RTX 40xx/50xx (sm89+, repli bf16 plus anciens) sur Linux/WSL2",
+        "memory_gb": 12, "disk_gb": 6,
+        "test_status": "not_tested",
+        "install_cmd": "hf download FastVideo/FastWan-QAD-FP8-1.3B --local-dir ~/vyrola-engines/models/fastwan/FastWan-QAD-FP8-1.3B",
+    },
     {
         "id": "wan22_ti2v_5B",
         "name": "Wan 2.2 TI2V-5B",
-        "function_en": "Text/image to video (start frame, 720p-class)",
-        "function_fr": "Texte/image vers vidéo (image de départ, classe 720p)",
-        "size_gb": 17, "license": "Apache 2.0",
-        "compat_en": "WanGP (NVIDIA GTX 10XX+, AMD RDNA 2-4); 6-8 GB VRAM quantized",
-        "compat_fr": "WanGP (NVIDIA GTX 10XX+, AMD RDNA 2-4) ; 6-8 Go VRAM quantifié",
-        "memory_gb": 8, "disk_gb": 20,
+        "engine": "wangp",
+        "repo": "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+        "families": ["workstation", "windows_nvidia", "windows_amd"],
+        "function_en": "Text/image to video (start frame, 704p/720p-class)",
+        "function_fr": "Texte/image vers vidéo (image de départ, classe 704p/720p)",
+        "size_gb": 17, "license": "Apache-2.0",
+        "commercial_status": "ok",
+        "compat_en": "FastVideo (CUDA) or WanGP (NVIDIA/AMD); 8–16 GB VRAM quantized",
+        "compat_fr": "FastVideo (CUDA) ou WanGP (NVIDIA/AMD) ; 8–16 Go VRAM quantifié",
+        "memory_gb": 12, "disk_gb": 22,
         "test_status": "not_tested",
     },
     {
         "id": "ltx_2_5",
         "name": "LTX-2.5 (Lightricks)",
-        "function_en": "Image-to-video with start & end frames, extend, audio",
-        "function_fr": "Image vers vidéo avec images de début/fin, extension, audio",
-        "size_gb": 20, "license": "LTX-2.x Community Licence",
-        "compat_en": "Phosphene (Apple Silicon 16 GB+); WanGP",
-        "compat_fr": "Phosphene (Apple Silicon 16 Go+) ; WanGP",
-        "memory_gb": 16, "disk_gb": 25,
+        "engine": "phosphene",
+        "families": ["mac_apple_silicon", "windows_nvidia", "workstation"],
+        "function_en": "Image-to-video with start & end frames, extend, audio (via external Phosphene)",
+        "function_fr": "Image vers vidéo avec images début/fin, extension, audio (via Phosphene externe)",
+        "size_gb": 20, "license": "LTX-2.x Community Licence (< $10M ARR; check Attachment A)",
+        "commercial_status": "verify",
+        "compat_en": "Phosphene (Apple Silicon 16 GB+); WanGP — external user install only",
+        "compat_fr": "Phosphene (Apple Silicon 16 Go+) ; WanGP — installation externe utilisateur",
+        "memory_gb": 16, "disk_gb": 28,
         "test_status": "not_tested",
     },
     {
-        "id": "minimax_h3",
-        "name": "MiniMax H3 / Hailuo H3",
-        "function_en": "Image-to-video, lip-sync, keyframes",
-        "function_fr": "Image vers vidéo, lip-sync, images clés",
-        "size_gb": 24, "license": "MiniMax H3 Community Licence",
-        "compat_en": "Phosphene / WanGP — LICENCE EXCLUDES EU, UK, South Korea, US",
-        "compat_fr": "Phosphene / WanGP — LICENCE EXCLUANT UE, R.-U., Corée du Sud, États-Unis",
-        "memory_gb": 16, "disk_gb": 30,
+        "id": "qwen25_3b_ollama",
+        "name": "Qwen 2.5 3B (Ollama)",
+        "engine": "ollama",
+        "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel",
+                     "windows_cpu", "linux_amd", "linux_cpu", "workstation"],
+        "function_en": "Free local scenario writing & prompt optimization (Apache-2.0)",
+        "function_fr": "Écriture locale gratuite de scénarios et prompts (Apache-2.0)",
+        "size_gb": 1.9, "license": "Apache-2.0",
+        "commercial_status": "ok",
+        "compat_en": "Any OS with Ollama and 8 GB+ RAM",
+        "compat_fr": "Tout OS avec Ollama et 8 Go+ RAM",
+        "memory_gb": 4, "disk_gb": 3,
         "test_status": "not_tested",
-        "warning_en": "Not licensed for the European Union — do not use in France.",
-        "warning_fr": "Non licencié pour l'Union européenne — à ne pas utiliser en France.",
+        "install_cmd": "ollama pull qwen2.5:3b",
     },
     {
         "id": "cogvideox_5b_i2v",
         "name": "CogVideoX-5B I2V",
+        "engine": "comfyui",
+        "families": ["workstation", "windows_nvidia"],
         "function_en": "Image-to-video (6 s, 720×480)",
         "function_fr": "Image vers vidéo (6 s, 720×480)",
         "size_gb": 11, "license": "CogVideoX LICENSE (free incl. commercial with credit)",
+        "commercial_status": "verify",
         "compat_en": "ComfyUI (diffusers); 12 GB VRAM",
         "compat_fr": "ComfyUI (diffusers) ; 12 Go VRAM",
-        "memory_gb": 12, "disk_gb": 15,
+        "memory_gb": 12, "disk_gb": 16,
         "test_status": "not_tested",
+    },
+    {
+        "id": "minimax_h3",
+        "name": "MiniMax H3 / Hailuo H3 (EXCLU UE)",
+        "engine": "phosphene",
+        "families": [],
+        "function_en": "Image-to-video, lip-sync, keyframes — EXCLUDED in EU/UK/KR/US",
+        "function_fr": "Image vers vidéo, lip-sync — EXCLU en UE/R.-U./Corée/É.-U.",
+        "size_gb": 24, "license": "MiniMax H3 Community Licence (EXCLUDES EU/UK/KR/US)",
+        "commercial_status": "excluded",
+        "blocked": True,
+        "compat_en": "BLOCKED — LICENCE EXCLUDES EU, UK, South Korea, US",
+        "compat_fr": "BLOQUÉ — LICENCE EXCLUANT UE, R.-U., Corée du Sud, États-Unis",
+        "memory_gb": 16, "disk_gb": 30,
+        "test_status": "not_tested",
+        "warning_en": "Not licensed for the European Union — blocked from download confirmation.",
+        "warning_fr": "Non licencié pour l'Union européenne — confirmation de téléchargement bloquée.",
     },
 ]
 
@@ -70,31 +177,52 @@ def shared_models_dir(home: Path) -> Path:
     return directory
 
 
-def list_models(home: Path | None = None) -> dict:
-    entries = [dict(entry) for entry in MODEL_REGISTRY]
-    directory = shared_models_dir(home) if home else None
-    if directory:
-        present = {path.name for path in directory.iterdir()} if directory.is_dir() else set()
-        for entry in entries:
-            entry["downloaded"] = entry["id"] in present
-    return {"models": entries,
-            "policy_en": ("VYROLA never downloads models automatically. A download needs your explicit "
-                          "confirmation and uses the shared model folder."),
-            "policy_fr": ("VYROLA ne télécharge jamais les modèles automatiquement. Un téléchargement "
-                          "demande votre confirmation explicite et utilise le dossier de modèles partagé.")}
+def _is_present_locally(entry: dict, home: Path | None) -> bool:
+    slug = (entry.get("repo") or "").split("/")[-1]
+    candidates = [
+        Path.home() / "vyrola-engines" / "models" / "fastmetal" / slug,
+        Path.home() / "vyrola-engines" / "models" / "fastwan" / slug,
+        Path.home() / "FastVideo" / "models" / slug,
+    ]
+    if home:
+        candidates.append(shared_models_dir(home) / entry["id"])
+        if slug:
+            candidates.append(shared_models_dir(home) / slug)
+    return any(slug and c.exists() for c in candidates if c.name)
+
+
+def list_models(home: Path | None = None, *, include_blocked: bool = True) -> dict:
+    entries = []
+    for raw in MODEL_REGISTRY:
+        if raw.get("blocked") and not include_blocked:
+            continue
+        entry = dict(raw)
+        entry["downloaded"] = _is_present_locally(entry, home)
+        entries.append(entry)
+    return {
+        "models": entries,
+        "policy_en": ("VYROLA never downloads models automatically. A download needs your explicit "
+                      "confirmation and reuses existing files in the shared model folder."),
+        "policy_fr": ("VYROLA ne télécharge jamais les modèles automatiquement. Un téléchargement "
+                      "demande votre confirmation explicite et réutilise les fichiers existants du dossier partagé."),
+    }
 
 
 def confirm_download(home: Path, model_id: str, confirmed: bool) -> dict:
-    """Only an explicit confirmation may start a download — and we don't run
-    downloads from the studio; we hand the user the engine's own downloader."""
+    """Explicit confirmation gate — refuses blocked/excluded models and unconfirmed calls."""
     entry = next((model for model in MODEL_REGISTRY if model["id"] == model_id), None)
     if not entry:
         raise ValueError("Unknown model")
+    if entry.get("blocked") or entry.get("commercial_status") == "excluded":
+        raise ValueError(entry.get("warning_fr") or "This model is excluded due to license restrictions.")
     if not confirmed:
         raise ValueError("Explicit confirmation is required before any model download")
     record = read_json(Path(home) / "vyrola" / "model-confirmed.json") or {}
     record[model_id] = {"confirmed": True, "size_gb": entry["size_gb"], "license": entry["license"]}
     write_json(Path(home) / "vyrola" / "model-confirmed.json", record)
-    return {"model_id": model_id, "confirmed": True,
-            "next_en": "Use the engine's own downloader (WanGP / Phosphene / ComfyUI) — VYROLA stays download-free.",
-            "next_fr": "Utilisez le téléchargeur du moteur (WanGP / Phosphene / ComfyUI) — VYROLA reste sans téléchargement."}
+    return {
+        "model_id": model_id, "confirmed": True,
+        "install_cmd": entry.get("install_cmd", ""),
+        "next_en": "Run the displayed install command (or the engine's own downloader) — supports resume via `hf download`.",
+        "next_fr": "Exécutez la commande affichée (ou le téléchargeur du moteur) — reprise automatique via `hf download`.",
+    }

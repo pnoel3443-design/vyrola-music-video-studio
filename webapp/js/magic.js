@@ -6,7 +6,7 @@ import { t } from "./i18n.js";
 
 const state = {
   mode: "magic",
-  step: "config",
+  step: "configuration",
   projectId: "",
   song: "",
   songDuration: 0,
@@ -19,6 +19,7 @@ const state = {
   selectedScene: -1,
   busy: false,
   pollTimer: null,
+  previewHandler: null,
   quote: null
 };
 
@@ -105,7 +106,11 @@ function setBusy(button, busy, labelKey, defaultLabel) {
   else if (defaultLabel) button.textContent = defaultLabel;
 }
 
-function saveState(message) {
+function normalizeStep(step) {
+  return step === "config" ? "configuration" : (step || "configuration");
+}
+
+function saveState(message, pushHistory = true) {
   const stamp = new Date().toLocaleTimeString();
   const box = $("#magic-save-state");
   if (box) box.textContent = `${t("magic.saved_at", "Enregistré à")} ${stamp}`;
@@ -116,13 +121,14 @@ function saveState(message) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       id: state.projectId,
-      title: $("#scenario-title")?.value || "Magic Create",
+      title: state.scenario?.title || $("#scenario-title")?.value || "Magic Create",
       mode: state.mode,
-      step: state.step,
+      step: normalizeStep(state.step),
       song: state.song,
       singer_id: state.singerId,
       scenario_id: state.scenarioId,
       scenario: state.scenario,
+      push_history: pushHistory,
       settings: {
         type: state.type, style: state.style, format: state.format,
         duration: state.duration, spanStart: state.spanStart, spanEnd: state.spanEnd,
@@ -162,23 +168,26 @@ function applyMode(mode) {
     if (active) active.click();
     else document.querySelector(".nav")?.click();
   }
-  saveState();
+  saveState(undefined, false);
 }
 
 // ---------------------------------------------------------------- steps
 function showStep(step) {
-  state.step = step;
-  const map = { config: "#magic-step-config", storyboard: "#magic-step-storyboard", video: "#magic-step-video" };
+  const normalized = normalizeStep(step);
+  const chipKey = normalized === "configuration" ? "config" : normalized;
+  state.step = normalized;
+  const map = { configuration: "#magic-step-config", storyboard: "#magic-step-storyboard", video: "#magic-step-video" };
   for (const [key, selector] of Object.entries(map)) {
     const node = $(selector);
-    if (node) node.hidden = key !== step;
+    if (node) node.hidden = key !== normalized;
   }
   document.querySelectorAll(".magic-step-chip").forEach(chip => {
-    chip.classList.toggle("active", chip.dataset.step === step);
+    chip.classList.toggle("active", chip.dataset.step === chipKey || chip.dataset.step === normalized);
   });
-  if (step === "storyboard") renderScenes();
-  if (step === "video") refreshVideoStep();
-  saveState();
+  if (normalized === "configuration") renderHighlight();
+  if (normalized === "storyboard") renderScenes();
+  if (normalized === "video") refreshVideoStep();
+  saveState(undefined, false);
 }
 
 // ---------------------------------------------------------------- config
@@ -243,11 +252,37 @@ async function drawWaveform(filename) {
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--v-electric") || "#2f6bff";
     const peaks = data.peaks || [];
+    state.waveformPeaks = peaks;
     for (let x = 0; x < width; x += 2) {
       const peak = peaks[Math.floor((x / width) * peaks.length)] || 0;
       ctx.fillRect(x, height / 2 - peak * height / 2, 1.5, Math.max(1, peak * height));
     }
+    drawMiniTimelineWave(peaks);
   } catch {}
+}
+
+function drawMiniTimelineWave(peaks) {
+  const host = $("#magic-tl-wave");
+  if (!host) return;
+  let canvas = host.querySelector("canvas");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.height = 44;
+    canvas.style.width = "100%";
+    canvas.style.display = "block";
+    host.innerHTML = "";
+    host.append(canvas);
+  }
+  const width = canvas.width = host.clientWidth || 600;
+  const height = canvas.height;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, width, height);
+  if (!peaks || !peaks.length) return;
+  ctx.fillStyle = "#ff2d55";
+  for (let x = 0; x < width; x += 2) {
+    const peak = peaks[Math.floor((x / width) * peaks.length)] || 0;
+    ctx.fillRect(x, height / 2 - peak * height / 2, 1.5, Math.max(1, peak * height));
+  }
 }
 
 function renderSingerCards() {
@@ -370,6 +405,7 @@ function renderConfig() {
   renderImageLibrary();
   renderEngineStrip();
   renderModels();
+  renderHighlight();
 }
 
 // ---------------------------------------------------------------- create
@@ -483,9 +519,13 @@ function sceneCard(scene, index) {
 
   const imageBox = document.createElement("div");
   imageBox.className = "magic-scene-image";
-  if (scene.thumbnail) {
+  const assigned = scene.image_id
+    ? (state.imageLibrary || []).find(item => item.id === scene.image_id || item.file === scene.image_id || item.file.replace(/\.[^.]+$/, "") === scene.image_id)
+    : null;
+  const imgSrc = scene.thumbnail || (assigned ? `/api/vyrola/images/file/${encodeURIComponent(assigned.thumbnail || assigned.file)}` : "");
+  if (imgSrc) {
     const img = document.createElement("img");
-    img.src = scene.thumbnail;
+    img.src = imgSrc;
     img.alt = "";
     imageBox.append(img);
   } else {
@@ -625,7 +665,10 @@ async function undoRedo(kind) {
       renderScenes();
     }
     notice(t(kind === "undo" ? "magic.undone" : "magic.redone", "OK"));
-    saveState();
+    // Do NOT call saveState with pushHistory: the server already saved the undo/redo cursor,
+    // and pushing a new snapshot would wipe the redo stack.
+    const box = $("#magic-save-state");
+    if (box) box.textContent = `${t("magic.saved_at", "Enregistré à")} ${new Date().toLocaleTimeString()}`;
   } catch (error) {
     notice(String(error?.message || error));
   }
@@ -669,21 +712,29 @@ function renderThumbs() {
 async function refreshVideoStep() {
   renderThumbs();
   const audio = $("#magic-video-audio");
-  if (audio && state.song && !audio.src) {
-    audio.src = `/api/uploads/song/${encodeURIComponent(state.song)}`;
+  if (audio && state.song) {
+    const wanted = `/api/uploads/song/${encodeURIComponent(state.song)}`;
+    if (audio.getAttribute("src") !== wanted) audio.setAttribute("src", wanted);
   }
-  // Engine honesty banner
+  if (state.waveformPeaks?.length) drawMiniTimelineWave(state.waveformPeaks);
+  else if (state.song) drawWaveform(state.song);
+  // Engine honesty banner (unified registry)
   const banner = $("#magic-engine-banner");
   try {
-    const response = await api("/api/vyrola/engine-select");
+    const response = await api("/api/vyrola/engines");
     const result = await response.json();
-    const videoReady = (result.engines || []).some(engine =>
-      engine.purpose === "video" && ["installed_tested", "installed_untested"].includes(engine.status));
+    const engines = result.engines || [];
+    const aiReady = engines.filter(e =>
+      e.name !== "ffmpeg_motion" && ["installed_tested", "installed_untested"].includes(e.status));
+    const videoReady = engines.some(e =>
+      ["installed_tested", "installed_untested"].includes(e.status));
     if (banner) {
-      banner.className = "magic-engine-banner " + (videoReady ? "ready" : "missing");
-      banner.textContent = videoReady
-        ? `🎛 ${result.mode_note}`
-        : t("magic.engine_missing", "No video engine is available on this machine yet…");
+      banner.className = "magic-engine-banner " + (aiReady.length ? "ready" : "missing");
+      banner.textContent = aiReady.length
+        ? `🎛 ${aiReady.map(e => e.label).join(", ")}`
+        : (lang() === "fr"
+          ? "Aucun moteur vidéo IA local détecté — seule l'animation caméra FFmpeg est prête."
+          : "No local AI video engine detected — only FFmpeg camera animation is ready.");
     }
     state.videoReady = videoReady;
   } catch {
@@ -698,31 +749,50 @@ async function refreshVideoStep() {
   renderHighlight();
 }
 
-function magicRequestFor(sceneIndex, trimmedSong, seconds) {
+async function resolveMondoStyleId(preferred) {
+  try {
+    const data = await (await api("/api/styles")).json();
+    const list = Array.isArray(data) ? data : (data.styles || []);
+    const ids = list.map(s => s.id || s.style_id).filter(Boolean);
+    if (ids.includes(preferred)) return preferred;
+    if (ids.includes("daylight")) return "daylight";
+    if (ids.length) return ids[0];
+  } catch {}
+  return "daylight";
+}
+
+function magicRequestFor(sceneIndex, trimmedSong, seconds, styleId = "daylight", backend = "local_h3") {
   const type = TYPES.find(entry => entry.id === state.type) || TYPES[0];
-  const style = STYLES.find(entry => entry.id === state.style) || STYLES[1];
   const scenes = state.scenario?.scenes || [];
   const direction = sceneIndex >= 0 && scenes[sceneIndex]
     ? scenes[sceneIndex].prompt
     : (state.scenario?.synopsis || pick(type));
-  return {
+  const payload = {
     kind: "video",
     title: state.scenario?.title || "Magic Create",
     song: trimmedSong || state.song,
-    backend: "local_h3",
-    resolution: "768p",
+    backend: backend || "local_h3",
+    resolution: backend === "local_h3" || backend === "comfy_sdk_h3" ? "768p" : "720p",
     aspect: state.format || "16:9",
     direction: String(direction).slice(0, 6000),
-    style_id: style.id,
+    style_id: styleId,
     beats_per_bar: 4
   };
+  if (state.singerId) payload.actors = [state.singerId];
+  return payload;
 }
 
 async function startRender(sceneIndex = -1, seconds = 0) {
   const status = $("#magic-video-status");
   try {
+    if (!state.song) {
+      throw new Error(lang() === "fr"
+        ? "Importez d'abord une chanson pour lancer le pipeline Mondo Music Video (ou utilisez 'Animer les scènes' sans musique)."
+        : "Upload a song first to run the Mondo Music Video pipeline (or use 'Render scenes' without music).");
+    }
     if (status) status.textContent = t("status.working", "Action en cours…");
     let song = state.song;
+    const scenes = state.scenario?.scenes || [];
     if (seconds > 0) {
       const trimmed = await (await api("/api/vyrola/magic/trim", {
         method: "POST",
@@ -731,15 +801,28 @@ async function startRender(sceneIndex = -1, seconds = 0) {
       })).json();
       song = trimmed.song;
       notice(`✓ ${t("magic.test_trimmed", "Test extract prepared from your song")} (${trimmed.duration}s)`);
+    } else if (sceneIndex >= 0 && scenes[sceneIndex]) {
+      const sc = scenes[sceneIndex];
+      const trimmed = await (await api("/api/vyrola/magic/trim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ song: state.song, start: sc.start_second || 0, end: sc.end_second || ((sc.start_second || 0) + 5) })
+      })).json();
+      song = trimmed.song;
     }
+    const styleId = await resolveMondoStyleId(state.style);
+    const proBackend = document.querySelector("#video-form select[name='backend']")?.value || "local_h3";
     const quote = await (await api("/api/quote", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(magicRequestFor(sceneIndex, song, seconds))
+      body: JSON.stringify(magicRequestFor(sceneIndex, song, seconds, styleId, proBackend))
     })).json();
     state.quote = quote;
     const estimate = quote.estimate_usd ?? quote.estimate ?? 0;
-    if (!confirm(`${t("magic.quote_ready", "Production estimate ready — confirm to start the real render.")}\n${t("magic.estimate_label", "Estimated time")}: ${quote.time_estimate_minutes ?? "?"} min\n${lang() === "fr" ? "Coût externe estimé" : "Estimated external cost"}: ${estimate}\n\n${t("magic.confirm_render", "Start the render for real?")}`)) {
+    const timeText = quote.time_estimate_minutes != null
+      ? `${quote.time_estimate_minutes} min`
+      : (lang() === "fr" ? "non estimé (dépend du GPU)" : "unestimated (depends on GPU)");
+    if (!confirm(`${t("magic.quote_ready", "Production estimate ready — confirm to start the real render.")}\nBackend: ${proBackend} · Style: ${styleId}\n${t("magic.estimate_label", "Estimated time")}: ${timeText}\n${lang() === "fr" ? "Coût externe estimé" : "Estimated external cost"}: $${estimate}\n\n${t("magic.confirm_render", "Start the render for real?")}`)) {
       if (status) status.textContent = t("magic.quote_ready", "Production estimate ready");
       return;
     }
@@ -762,19 +845,28 @@ function pollProgress() {
     try {
       const status = await (await api("/api/status")).json();
       const box = $("#magic-progress");
-      const running = status.running ?? status.state === "running";
-      const step = status.step || status.phase || "";
+      const st = String(status.state || "").toLowerCase();
+      const running = Boolean(status.running ?? (st === "running" || st === "starting" || st === "queued"));
+      const step = status.message || status.step || status.phase || st;
       const percent = status.percent ?? status.progress;
       if (box) {
-        box.innerHTML = `<div>${running ? "⏳" : "✓"} ${step}</div>` +
+        box.innerHTML = `<div>${running ? "⏳" : st === "failed" ? "❌" : st === "cancelled" ? "⏹" : "✓"} ${step}</div>` +
           (typeof percent === "number" && percent > 0
             ? `<div class="magic-progress-bar"><div style="width:${Math.min(100, percent)}%"></div></div>`
             : "");
       }
-      if (!running && (status.state === "idle" || status.state === "done" || status.finished)) {
+      const terminal = ["idle", "done", "complete", "failed", "cancelled"].includes(st) || Boolean(status.finished);
+      if (!running && terminal) {
         clearInterval(state.pollTimer);
         state.pollTimer = null;
-        $("#magic-video-status").textContent = lang() === "fr" ? "Génération terminée." : "Generation finished.";
+        const out = $("#magic-video-status");
+        if (out) {
+          out.textContent = st === "failed"
+            ? (lang() === "fr" ? `Échec : ${status.error || step}` : `Failed: ${status.error || step}`)
+            : st === "cancelled"
+              ? (lang() === "fr" ? "Génération annulée." : "Generation cancelled.")
+              : (lang() === "fr" ? "Génération terminée." : "Generation finished.");
+        }
       }
     } catch {}
   }, 2000);
@@ -803,6 +895,10 @@ function previewStoryboard() {
       ? "Aperçu du storyboard synchronisé avec la musique — ce n'est pas une vidéo générée."
       : "Storyboard preview synced to the music — this is not a generated video.";
   };
+  if (state.previewHandler && audio) {
+    audio.removeEventListener("timeupdate", state.previewHandler);
+  }
+  state.previewHandler = update;
   audio?.addEventListener("timeupdate", update);
   audio?.play();
   update();
@@ -1027,18 +1123,18 @@ async function refreshQueue() {
   } catch { /* keep last view */ }
 }
 
+function magicDims() {
+  const map = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720], "4:5": [720, 900] };
+  return map[state.format] || [1280, 720];
+}
+
 async function animateScene(scene) {
   if (state.busy) return;
   const imageFile = scene.image_id
-    ? ((state.imageLibrary || []).find(img => img.file.replace(/\.[^.]+$/, "") === scene.image_id) || {}).file
+    ? ((state.imageLibrary || []).find(img => img.id === scene.image_id || img.file === scene.image_id || img.file.replace(/\.[^.]+$/, "") === scene.image_id) || {}).file
     : (state.imageLibrary || [])[0]?.file;
-  if (!imageFile) {
-    notice(lang() === "fr"
-      ? "Assignez d'abord une image personnelle à cette scène (ou importez des images)."
-      : "Assign a personal image to this scene first (or import images).");
-    return;
-  }
-  const seconds = Math.max(3, Math.min(30, scene.duration || 5));
+  const seconds = Math.max(2, Math.min(30, scene.duration || 5));
+  const [width, height] = magicDims();
   try {
     state.busy = true;
     const result = await (await api("/api/vyrola/scene/render", {
@@ -1046,19 +1142,21 @@ async function animateScene(scene) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         project_id: state.projectId, scene_index: scene.index,
-        image_file: imageFile, motion: scene.motion || $("#magic-scene-motion")?.value || "",
-        seconds, fps: 24, width: 1280, height: 720
+        image_file: imageFile || "", prompt: scene.prompt || scene.action || "",
+        motion: scene.motion || $("#magic-scene-motion")?.value || "",
+        seconds, fps: 24, width, height, title: scene.action || ""
       })
     })).json();
-    notice(`✓ ${lang() === "fr" ? result.camera_animation_warning_fr : result.camera_animation_warning_en}`);
+    notice(`✓ ${lang() === "fr" ? (result.camera_animation_warning_fr || result.message_fr || "") : (result.camera_animation_warning_en || result.message_en || "")}`);
     await refreshQueue();
     const player = $("#magic-player");
-    if (player) {
+    if (player && result.output) {
+      const clipName = String(result.output).split(/[/\\]/).pop();
       player.hidden = false;
-      player.src = `/api/vyrola/renders/${encodeURIComponent(result.output.split("/").pop())}`;
+      player.src = `/api/vyrola/renders/${encodeURIComponent(clipName)}`;
     }
     const note = $("#magic-player-note");
-    if (note) note.textContent = lang() === "fr" ? result.message_fr : result.message_en;
+    if (note) note.textContent = lang() === "fr" ? (result.message_fr || "") : (result.message_en || "");
   } catch (error) {
     notice(String(error?.message || error));
   } finally {
@@ -1073,8 +1171,20 @@ async function renderAllScenes() {
     notice(t("scenario.no_scenario", "No scenario yet — analyse a song and press Generate."));
     return;
   }
+  await refreshQueue();
+  if (state.queueData?.paused) {
+    notice(lang() === "fr" ? "La file est en pause — reprenez-la d'abord." : "Queue is paused — resume it first.");
+    return;
+  }
+  const doneSet = new Set((state.queueData?.jobs || []).filter(j => j.state === "done" && j.output).map(j => j.scene_index));
   notice(lang() === "fr" ? "Rendu séquentiel des scènes — les scènes terminées sont conservées même en cas d'échec." : "Sequential scene rendering — finished scenes are kept even if one fails.");
   for (const scene of scenes) {
+    await refreshQueue();
+    if (state.queueData?.paused) {
+      notice(lang() === "fr" ? "Rendu mis en pause." : "Rendering paused.");
+      break;
+    }
+    if (doneSet.has(scene.index)) continue;
     await animateScene(scene);
   }
   refreshQueue();
@@ -1098,7 +1208,11 @@ async function assembleMontage() {
         master_volume: 1.0, fade_in: 0.5, fade_out: 1.5
       })
     })).json();
-    if (out) out.textContent = `🎬 ${result.output} (${result.clips} ${lang() === "fr" ? "clips" : "clips"}, ${result.audio_tracks} ${lang() === "fr" ? "piste(s) audio" : "audio track(s)"})`;
+    if (out) {
+      const url = `/api/vyrola/exports/${encodeURIComponent(result.output)}?download=true`;
+      out.innerHTML = `🎬 ${result.output} (${result.clips} clips, ${result.audio_tracks} ${lang() === "fr" ? "piste(s) audio" : "audio track(s)"}) ` +
+        `<a class="nx-download-btn" href="${url}" download="${result.output}">⬇ ${lang() === "fr" ? "Télécharger MP4" : "Download MP4"}</a>`;
+    }
     const player = $("#magic-player");
     if (player) {
       player.hidden = false;

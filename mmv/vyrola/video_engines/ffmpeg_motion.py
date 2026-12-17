@@ -27,6 +27,63 @@ MOTIONS = {
     "static": "zoompan=z=1.0:d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
 }
 
+def render_storyboard_card(title: str, prompt: str, output_png: str | Path,
+                           *, width: int = 1280, height: int = 720,
+                           scene_number: int = 1) -> Path:
+    """Create a clearly-labelled storyboard caption PNG when no reference image
+    is supplied yet (used with FFmpeg camera motion — NOT AI video generation)."""
+    import textwrap
+    from PIL import Image, ImageDraw, ImageFont
+
+    output_png = Path(output_png)
+    output_png.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGB", (width, height), (14, 5, 9))
+    draw = ImageDraw.Draw(img)
+    for step in range(40):
+        alpha = max(0, 48 - step)
+        step_h = max(1, height // 120)
+        draw.rectangle([(0, step * step_h), (width, (step + 1) * step_h)],
+                       fill=(14 + alpha, 5, 9 + alpha // 4))
+    pad = max(24, min(width, height) // 20)
+    draw.rectangle([(pad, pad), (width - pad, height - pad)], outline=(220, 20, 56), width=3)
+
+    font_lg = font_sm = font_xs = None
+    for candidate in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ):
+        if Path(candidate).is_file():
+            try:
+                font_lg = ImageFont.truetype(candidate, max(22, min(width, height) // 18))
+                font_sm = ImageFont.truetype(candidate, max(16, min(width, height) // 28))
+                font_xs = ImageFont.truetype(candidate, max(13, min(width, height) // 36))
+                break
+            except Exception:
+                pass
+    if font_lg is None:
+        font_lg = font_sm = font_xs = ImageFont.load_default()
+
+    draw.text((pad * 2, pad * 2), f"VYROLA STORYBOARD — SCÈNE {scene_number}",
+              fill=(255, 70, 102), font=font_xs)
+    draw.text((pad * 2, pad * 2 + 40), (title or f"Scène {scene_number}").strip()[:64],
+              fill=(250, 246, 247), font=font_lg)
+
+    body = (prompt or "").strip()[:320]
+    lines = textwrap.wrap(body, width=max(24, width // 22))[:7]
+    y = height // 2 - (len(lines) * 14)
+    for line in lines:
+        draw.text((pad * 2, y), line, fill=(224, 212, 216), font=font_sm)
+        y += max(26, min(width, height) // 22)
+
+    draw.text((pad * 2, height - pad * 2 - 18),
+              "Animatique FFmpeg (pas une vidéo IA) — importez une image ou un moteur IA",
+              fill=(168, 128, 138), font=font_xs)
+    img.save(output_png, "PNG")
+    return output_png
+
+
 CAMERA_LABELS = {
     "zoom_in": {"en": "slow zoom in", "fr": "zoom avant lent"},
     "zoom_out": {"en": "slow zoom out", "fr": "zoom arrière lent"},
@@ -78,11 +135,19 @@ class FFmpegMotionEngine(VideoEngine):
             return EngineStatus(name=self.name, label=self.label, status="not_installed",
                                 detail_en="FFmpeg missing.", detail_fr="FFmpeg manquant.")
         version = ""
+        has_x264 = False
         try:
             probe = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True, timeout=20)
             version = (probe.stdout.splitlines() or [""])[0][:60]
+            enc = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=20)
+            has_x264 = "libx264" in (enc.stdout or "")
         except (OSError, subprocess.SubprocessError):
             pass
+        if not has_x264:
+            return EngineStatus(name=self.name, label=self.label, status="installed_untested",
+                                installed=True, running=False, version=version,
+                                detail_en="FFmpeg found, but libx264 encoder was not detected.",
+                                detail_fr="FFmpeg détecté, mais l'encodeur libx264 est absent.")
         return EngineStatus(name=self.name, label=self.label, status="installed_tested",
                             installed=True, running=True, version=version,
                             license_note_en="FFmpeg (LGPL/GPL) — free, local.",

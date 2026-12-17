@@ -111,9 +111,11 @@ def estimate(
         )
 
     # Possible external costs (never charged here) ------------------------
+    # CATALOG rates (WaveSpeed / Seedance / Wan 2.6) are billed PER OUTPUT SECOND
+    # (see mmv/engine/backends/{seedance,wavespeed}.py::cost_for), NOT per shot.
     rates = CATALOG[backend].get("rates", {})
-    per_job = float(rates.get(resolution, 0.0))
-    render_cost = round(per_job * render_jobs, 2)
+    per_second = float(rates.get(resolution, 0.0))
+    render_cost = round(per_second * seconds, 2)
     writer_rate = float(settings.get("writer_call_estimate") or 0.0)
     vision_rate = float(settings.get("vision_call_estimate") or 0.0)
     writer_cost = round(writer_rate * writer_calls, 2)
@@ -144,7 +146,8 @@ def estimate(
         "memory_detected_gb": ram,
         "memory_warning": memory_warning,
         "cost_estimate": {
-            "render": render_cost, "writer": writer_cost, "vision": vision_cost,
+            "render": render_cost, "rate_per_second": per_second, "rate_unit": "per_second",
+            "writer": writer_cost, "vision": vision_cost,
             "total": total_cost, "note": cost_note or "Local run — estimated external cost 0.",
         },
     }

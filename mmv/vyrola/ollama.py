@@ -51,10 +51,10 @@ def _post(path: str, body: dict, timeout: float) -> dict:
         return json.loads(response.read().decode())
 
 
-def detect(timeout: float = 3.0) -> dict:
+def detect(timeout: float = 0.8) -> dict:
     """Probe the local Ollama server (OpenAI-compatible first). Reports versions and models."""
     version = _get("/api/version", timeout)
-    tags = _get("/api/tags", timeout)
+    tags = _get("/api/tags", timeout) if version is not None else _get("/api/tags", timeout)
     openai_models = _get("/v1/models", timeout)
 
     models: list[str] = []
@@ -63,8 +63,10 @@ def detect(timeout: float = 3.0) -> dict:
     if not models and isinstance(openai_models, dict):
         models = [m.get("id", "") for m in openai_models.get("data", []) if m.get("id")]
 
+    available = bool(version or tags or openai_models)
     return {
-        "available": bool(version or tags or openai_models),
+        "available": available,
+        "installed": available,
         "url": base_url(),
         "openai_url": _openai_url(),
         "openai_compatible": bool(openai_models),
@@ -84,20 +86,21 @@ def best_model(models: list[str]) -> str | None:
     return models[0] if models else None
 
 
-def generate(model: str, prompt: str, *, system: str | None = None, timeout: float = 180.0) -> str:
+def generate(model: str, prompt: str, *, system: str | None = None,
+             temperature: float = 0.7, timeout: float = 180.0) -> str:
     """One generation call to the local Ollama server (free).
 
     Tries the OpenAI-compatible ``/v1/chat/completions`` endpoint first, then the
     native ``/api/generate`` endpoint. Never fabricates a response: any failure
     raises ``ValueError`` so callers can fall back to deterministic behaviour.
     """
-    # 1 — OpenAI-compatible (what llama3.2:latest / qwen2.5vl serve at /v1)
+    # 1 — OpenAI-compatible (temperature is a top-level field per OpenAI spec)
     try:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": prompt}]
         data = _post("/v1/chat/completions",
                      {"model": model, "messages": messages, "stream": False,
-                      "options": {"temperature": 0.7}}, timeout)
+                      "temperature": float(temperature)}, timeout)
         text = (((data.get("choices") or [{}])[0].get("message")) or {}).get("content", "").strip()
         if text:
             return text
@@ -107,7 +110,8 @@ def generate(model: str, prompt: str, *, system: str | None = None, timeout: flo
         native_error = None
 
     # 2 — native Ollama API
-    body = {"model": model, "prompt": prompt, "stream": False}
+    body = {"model": model, "prompt": prompt, "stream": False,
+            "options": {"temperature": float(temperature)}}
     if system:
         body["system"] = system
     try:

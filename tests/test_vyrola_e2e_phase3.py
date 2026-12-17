@@ -260,7 +260,7 @@ def check23_export(ctx):
     assert result["ran"] is True and result["bytes"] > 1000
     assert result["upscaled"] is True and "upscaled" in result["label_en"]
     assert result["safety"]["text_checked"] and result["safety"]["visual_checked"] is False
-    exported = ctx["home"] / "exports" / result["output"]
+    exported = ctx["home"] / "vyrola" / "exports" / result["output"]
     assert exported.is_file() and exported.stat().st_size > 1000
     probe = subprocess.run([ffmpeg, "-i", str(exported)], capture_output=True, text=True)
     assert "Video:" in probe.stderr and "1920x1080" in probe.stderr.replace(" ", "")
@@ -271,7 +271,7 @@ def check24_no_regression(ctx):
     repo = Path(__file__).resolve().parent.parent
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "tests/", "-o", "addopts=", "-q", "--no-header",
-         "-k", "(vyrola or e2e) and not test_phase3_24_checks"],
+         "-k", "(vyrola or e2e) and not test_phase3_24_checks and not test_phase4_magic_engine_universal and not test_phase5_no_regression"],
         capture_output=True, text=True, cwd=str(repo))
     output = result.stdout + result.stderr
     last = [line for line in output.splitlines() if "passed" in line or "failed" in line]

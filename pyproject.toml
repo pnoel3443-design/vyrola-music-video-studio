@@ -54,4 +54,9 @@ mmv = ["assets/props/*/manifest.json", "assets/props/*/references/*/*.png", "ass
 
 "share/mondo-music-video/examples/starter-cast" = ["examples/starter-cast/manifest.json", "examples/starter-cast/README.md", "examples/starter-cast/animal_pig.oap", "examples/starter-cast/robobabe1.oap", "examples/starter-cast/henchman_1.oap", "examples/starter-cast/human_female_casual_01.oap"]
 
+"share/mondo-music-video/assets/vyrola" = [
+  "assets/vyrola/cat-cinema.webp", "assets/vyrola/cat-cuisine.webp", "assets/vyrola/cat-doc.webp",
+  "assets/vyrola/cat-humour.webp", "assets/vyrola/cat-music.webp", "assets/vyrola/cat-pub.webp",
+  "assets/vyrola/hero-studio.webp", "assets/vyrola/nexora-chip.webp",
+]
 "share/mondo-music-video/examples/style-presets" = ["examples/style-presets/manifest.json", "examples/style-presets/README.md", "examples/style-presets/sun_bleach.json", "examples/style-presets/nature_doc.json", "examples/style-presets/industrial_decay.json", "examples/style-presets/noir_bw.json", "examples/style-presets/gel_wash_psych.json", "examples/style-presets/crt_1990s.json"]

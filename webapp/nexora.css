@@ -374,6 +374,57 @@
 .nx-modal td { padding: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
 
 /* studio-pro retheme adjustments */
+#notice:not([hidden]) {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 300; max-width: min(760px, 92vw); padding: 11px 18px; border-radius: 12px;
+  background: rgba(24, 7, 12, 0.96); color: #fff; font-size: 13px; line-height: 1.45;
+  border: 1px solid rgba(255, 45, 85, 0.65); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 24px rgba(255, 0, 51, 0.35);
+  cursor: pointer; backdrop-filter: blur(10px);
+}
+.nx-media-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  margin: 12px 0 6px; padding: 10px 14px; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid var(--nx-border);
+}
+.nx-media-btn, .nx-download-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px;
+  border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+  border: 1px solid rgba(255, 45, 85, 0.45); background: rgba(255, 0, 51, 0.16);
+  color: #fff; text-decoration: none; transition: background 0.15s ease;
+}
+.nx-media-btn:hover, .nx-download-btn:hover { background: rgba(255, 0, 51, 0.34); }
+.nx-download-btn { margin-left: 12px; background: linear-gradient(180deg, #ff1744, #b30026); }
+.nx-media-summary { font-size: 12px; color: var(--muted); }
+.nx-media-chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.nx-media-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.nx-media-chip img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
+.nx-queue-bar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 14px; border-radius: 12px; background: var(--nx-glass); border: 1px solid var(--nx-border);
+  font-size: 12.5px; margin-bottom: 10px;
+}
+.nx-queue-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.nx-scene select.nx-scene-select {
+  width: 100%; margin: 6px 0 4px; padding: 5px 8px; border-radius: 8px; font-size: 11px;
+  background: rgba(10, 4, 6, 0.85); color: #fff; border: 1px solid var(--nx-border);
+}
+.nx-project-actions { display: flex; gap: 6px; }
+.nx-back-home { font-weight: 600; border-color: rgba(255, 45, 85, 0.55) !important; }
+.nx-timeline-drawer {
+  position: fixed; right: 0; top: 0; bottom: 0; width: min(560px, 94vw); z-index: 220;
+  background: #12060a; border-left: 1px solid var(--nx-border); box-shadow: -20px 0 60px rgba(0,0,0,0.7);
+  display: flex; flex-direction: column; padding: 16px; overflow: auto;
+}
+.nx-tl-track { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 4px; background: rgba(255,255,255,0.04); border-radius: 8px; margin-bottom: 6px; overflow-x: auto; }
+.nx-tl-clip {
+  position: relative; padding: 4px 8px; border-radius: 6px; font-size: 11px; white-space: nowrap;
+  background: rgba(255, 0, 51, 0.28); border: 1px solid rgba(255, 80, 110, 0.5); cursor: grab; user-select: none;
+}
+.nx-tl-clip.locked { opacity: 0.7; border-style: dashed; }
+.nx-tl-clip.selected { outline: 2px solid #ff4d6d; }
 .panel, .card { border-color: rgba(255, 45, 85, 0.22); }
 button.primary, .magic-cta {
   background: linear-gradient(180deg, #ff1744, #c4002c);
@@ -392,3 +443,33 @@ button.secondary { border-color: rgba(255, 45, 85, 0.35); }
   .nx-right { border-left: 0; border-top: 1px solid var(--nx-border); }
   .nx-win-controls { display: none; }
 }
+
+/* Optional collapsible Magic Timeline drawer (Phase 16) */
+.nx-tl-drawer {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 950;
+  background: rgba(11, 4, 7, 0.97); border-top: 2px solid #dc1438;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.78); color: #f6f0f2;
+  padding: 12px 16px; max-height: 44vh; display: flex; flex-direction: column; gap: 8px;
+}
+.nx-tl-head, .nx-tl-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.nx-tl-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nx-tl-lanes { overflow: auto; display: flex; flex-direction: column; gap: 6px; padding-bottom: 4px; }
+.nx-tl-row { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.nx-tl-label {
+  width: 150px; flex: 0 0 150px; display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; color: #e2cfd5; background: rgba(255, 255, 255, 0.04); padding: 4px 8px; border-radius: 6px;
+}
+.nx-tl-lock { background: transparent; border: 0; cursor: pointer; color: inherit; padding: 0 2px; }
+.nx-tl-track { position: relative; height: 30px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 45, 85, 0.18); border-radius: 6px; }
+.nx-tl-item {
+  position: absolute; top: 2px; bottom: 2px; border-radius: 5px; padding: 0 6px; font-size: 11px;
+  display: flex; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  cursor: pointer; background: linear-gradient(180deg, rgba(220, 20, 56, 0.8), rgba(140, 10, 34, 0.85));
+  border: 1px solid rgba(255, 130, 155, 0.45); color: #fff;
+}
+.nx-tl-item.nx-tl-music { background: linear-gradient(180deg, #52142b, #340b1a); }
+.nx-tl-item.nx-tl-dialogue { background: linear-gradient(180deg, #7a1c36, #4b1020); }
+.nx-tl-item.nx-tl-sfx { background: linear-gradient(180deg, #4b2434, #2d1420); }
+.nx-tl-item.nx-tl-subtitle { background: linear-gradient(180deg, #2b2b32, #1b1b20); border-color: rgba(255, 255, 255, 0.25); }
+.nx-tl-item.is-selected { outline: 2px solid #ff6b86; }
+.nx-tl-item.is-locked { opacity: 0.65; border-style: dashed; }

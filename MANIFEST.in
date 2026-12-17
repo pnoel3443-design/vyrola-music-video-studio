@@ -1,4 +1,6 @@
-include install.sh install.ps1 AGENTS.md CONTRIBUTORS.md
+include install.sh install.ps1 install.bat AGENTS.md CONTRIBUTORS.md
+recursive-include assets/vyrola *.webp *.png *.svg
+include tools/validate-local-mac.sh tools/validate-local-windows.ps1
 recursive-include docs *.md
 recursive-include skills *.md *.yaml
 

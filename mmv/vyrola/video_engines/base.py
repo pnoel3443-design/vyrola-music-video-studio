@@ -96,8 +96,32 @@ class VideoEngine:
         """{start_end_frames, extend, audio, lip_sync, max_seconds, batch, pause}"""
         return {}
 
+    def is_compatible(self, profile: dict | None = None) -> tuple[bool, str]:
+        """Return (compatible, reason). Must reflect real OS/arch/hardware."""
+        st = self.detect()
+        return st.status != "incompatible", st.detail_en
+
+    def load(self) -> dict:
+        """Prepare/load the engine on demand (no-op for out-of-process adapters)."""
+        return {"ok": True, "engine": self.name, "loaded": True}
+
+    def unload(self) -> dict:
+        """Release memory/models when another heavy engine needs the machine."""
+        return {"ok": True, "engine": self.name, "unloaded": True}
+
+    def progress(self, job_id: str) -> dict:
+        """Return real job progress or {'state': 'unknown'} (never fake progress)."""
+        return {"state": "unknown", "job_id": job_id}
+
     def generate(self, request: GenerationRequest) -> GenerationResult:
         raise NotImplementedError
 
     def stop(self, job_id: str) -> bool:
         return False
+
+    def set_paused(self, paused: bool) -> bool:
+        return False
+
+    def install_instructions(self) -> dict:
+        """Honest install instructions & requirements (no unrequested downloads)."""
+        return {"engine": self.name, "automatic": False, "commands": [], "note_en": "", "note_fr": ""}

@@ -8,6 +8,7 @@ already happy with: the imported original IS the source of truth for rendering.
 from __future__ import annotations
 
 import io
+import re
 import time
 from pathlib import Path
 
@@ -23,8 +24,8 @@ def _library_dir(home: Path) -> Path:
 
 
 def _safe_name(filename: str) -> str:
-    name = Path(filename or "image").name
-    stem = Path(name).stem[:48] or "image"
+    name = Path(str(filename or "image").replace("\\", "/")).name
+    stem = re.sub(r"[^a-zA-Z0-9._-]+", "_", Path(name).stem).strip("._-")[:48] or "image"
     suffix = Path(name).suffix.lower()
     if suffix not in ACCEPTED:
         raise ValueError("Unsupported image format — use JPG, JPEG, PNG or WEBP.")
@@ -77,7 +78,26 @@ def list_images(home: Path) -> list[dict]:
 def image_path(home: Path, filename: str) -> Path:
     from mmv.storage import inside
 
-    return inside(_library_dir(home), filename)
+    clean = str(filename or "").strip()
+    if not clean:
+        raise ValueError("Image filename is required")
+    return inside(_library_dir(home), clean)
+
+
+def resolve_image(home: Path, ref: str) -> Path:
+    """Resolve an image either by exact filename or by its stem id."""
+    clean = str(ref or "").strip()
+    if not clean:
+        raise ValueError("Image filename is required")
+    direct = image_path(home, clean)
+    if direct.is_file():
+        return direct
+    lib = _library_dir(home)
+    for ext in sorted(ACCEPTED):
+        candidate = lib / f"{clean}{ext}"
+        if candidate.is_file() and candidate.resolve().parent == lib.resolve():
+            return candidate
+    raise ValueError("Image not found")
 
 
 def delete_image(home: Path, filename: str) -> dict:
