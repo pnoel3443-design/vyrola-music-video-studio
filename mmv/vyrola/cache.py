@@ -13,7 +13,7 @@ from typing import Any
 
 from mmv.storage import read_json, write_json
 
-KINDS = ("scenario", "prompt", "voice", "image", "sequence", "model", "temp")
+KINDS = ("scenario", "prompt", "voice", "image", "sequence", "model", "embedding", "metrics", "temp")
 
 
 def cache_key(payload: Any) -> str:
@@ -73,6 +73,12 @@ class MagicCache:
             total_entries += len(files)
             total_bytes += size
         return {"entries": total_entries, "bytes": total_bytes, "by_kind": by_kind}
+
+
+def fastvideo_prompt_cache_stats(cache_dir: str | Path | None = None) -> dict:
+    """Read-only inspection of FastVideo's persistent ``prompt_embeds`` directory."""
+    from .video_engines.fastmetal_preencode import inspect_prompt_cache
+    return inspect_prompt_cache(cache_dir)
 
     def purge(self, kind: str | None = None, *, max_age_seconds: float | None = None) -> dict:
         targets = (kind,) if kind else KINDS
