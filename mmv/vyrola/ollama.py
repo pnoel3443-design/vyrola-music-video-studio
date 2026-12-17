@@ -21,12 +21,14 @@ import urllib.request
 
 DEFAULT_URL = "http://127.0.0.1:11434"
 
-# Preference order for local writing: Apache-2.0 commercial-safe models first,
-# keeping legacy installed models (e.g. llama3.2:3b, qwen2.5:3b) selectable when present.
+# Preference order for local writing: lightweight models first on 16 GB machines,
+# keeping Apache-2.0 commercial-safe variants (qwen3:4b, qwen2.5:1.5b, qwen2.5:7b)
+# ahead of non-commercial qwen2.5:3b while preserving smallest-first ordering.
 PREFERRED_MODELS = (
-    "qwen3:4b", "qwen2.5:7b", "qwen3:1.7b", "qwen2.5:1.5b",
-    "llama3.2:3b", "llama3.2", "qwen2.5:3b", "qwen2.5",
+    "qwen3:4b", "qwen3:1.7b", "qwen2.5:1.5b",
+    "llama3.2:3b", "llama3.2", "qwen2.5:7b",
     "phi3:mini", "mistral", "llama3.1", "llama3.2:1b", "gemma2:2b",
+    "qwen2.5:3b", "qwen2.5",
 )
 
 
