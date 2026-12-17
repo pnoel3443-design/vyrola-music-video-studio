@@ -144,10 +144,26 @@ def engine_registry(video_snapshot: list[dict] | None = None) -> list[NexoraEngi
     return entries
 
 
+def _cached_hardware_summary() -> dict:
+    """Lightweight hardware summary (RAM + GPU) so machine_profile never defaults to ram=0/gpu={}."""
+    from . import resources
+    gpu: dict = {}
+    try:
+        from mmv.vyrola.diagnostics import detect_gpu
+        gpu = detect_gpu()
+    except Exception:                                         # noqa: BLE001
+        try:
+            from mmv.vyrola.diagnostics import _detect_gpu
+            gpu = _detect_gpu()
+        except Exception:                                     # noqa: BLE001
+            gpu = {}
+    return {"ram_gb": resources.total_ram_gb(), "free_ram_gb": resources.free_ram_gb(), "gpu": gpu}
+
+
 def aggregate_status(*, force: bool = False) -> dict:
     """One honest snapshot of every NEXORA engine (single cached video scan)."""
     snap = detect_video_engines(force=force)
-    machine = machine_profile()
+    machine = machine_profile(_cached_hardware_summary())
     engines = []
     for engine in engine_registry(video_snapshot=snap):
         info = engine.detect()

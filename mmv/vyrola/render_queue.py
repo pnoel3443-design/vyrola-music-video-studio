@@ -105,6 +105,7 @@ class RenderQueue:
             "failed_count": failed,
             "cancelled_count": cancelled,
             "worker_active": self.is_worker_running(project_id),
+            "worker_running": self.is_worker_running(project_id),
             "progress": round(done / len(jobs), 3) if jobs else 0.0,
         }
 
@@ -198,7 +199,8 @@ class RenderQueue:
             info = _WORKERS.get(key)
             return bool(info and info["thread"].is_alive())
 
-    def start_worker(self, project_id: str, runner: Callable[[dict], str | dict]) -> bool:
+    def start_worker(self, project_id: str, runner: Callable[[dict], str | dict], *,
+                     before_start: Callable[[list[dict]], object] | None = None) -> bool:
         """Start a sequential daemon worker thread for ``project_id``.
         Returns False if a worker is already running for this project."""
         pid = identifier(str(project_id).strip())
@@ -212,6 +214,13 @@ class RenderQueue:
             stop_event = threading.Event()
 
             def _loop() -> None:
+                if before_start is not None and not stop_event.is_set():
+                    try:
+                        pending_now = [j for j in self._load(pid)["jobs"] if j["state"] == "pending"]
+                        if pending_now:
+                            before_start(pending_now)
+                    except Exception:                         # noqa: BLE001
+                        pass
                 try:
                     while not stop_event.is_set():
                         data = self._load(pid)

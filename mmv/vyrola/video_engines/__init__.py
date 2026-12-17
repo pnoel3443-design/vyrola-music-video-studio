@@ -40,6 +40,18 @@ def get_engine(name: str) -> VideoEngine | None:
     return None
 
 
+def resolve_engine(name: str = "auto", *, profile: dict | None = None,
+                   mode: str = "auto", require_i2v: bool = False) -> tuple[VideoEngine | None, str]:
+    """Resolve an explicit engine name OR ``"auto"`` / ``""`` to a real ready engine."""
+    target = (name or "").strip().lower()
+    if target in ("", "auto", "magic", "magic_auto"):
+        choice = select_video_engine(profile=profile, mode=mode, require_i2v=require_i2v)
+        chosen = choice.get("chosen") or "ffmpeg_motion"
+        return get_engine(chosen), chosen
+    eng = get_engine(target)
+    return eng, (eng.name if eng else target)
+
+
 def detect_all(*, force: bool = False, ttl: float = _CACHE_TTL) -> list[dict]:
     """Detect all registered video engines, cached for ``ttl`` seconds."""
     global _DETECT_CACHE
@@ -150,15 +162,48 @@ PRODUCTION_MODES = {
 }
 
 
+def _is_engine_usable(name: str, status: dict, *, require_i2v: bool = False,
+                      ram_gb: float = 0.0, vram_gb: float = 0.0, family: str = "") -> bool:
+    """True only if the engine is installed, has verified models (when AI), fits memory, and matches I2V."""
+    if not status or not status.get("installed"):
+        return False
+    if name == "ffmpeg_motion":
+        return True
+    # Never auto-select an AI engine without verified local models (except Phosphene if live API handles catalog).
+    models = status.get("models") or []
+    if name in ("fastmetal", "fastwan", "wangp") and not models:
+        return False
+    if require_i2v and name == "fastmetal":
+        return False
+    if require_i2v and name == "fastwan":
+        if not any("ti2v" in m.lower() or "i2v" in m.lower() for m in models):
+            return False
+    # Memory guards: never provoke OOM on small Macs/GPUs, never restrict high-end machines.
+    if name == "fastmetal" and ram_gb and ram_gb < 15.0:
+        return False
+    if name == "fastwan" and vram_gb and vram_gb < 11.0:
+        return False
+    if name == "wangp" and vram_gb and vram_gb < 4.0 and family.startswith("windows_nvidia"):
+        return False
+    return True
+
+
 def select_video_engine(profile: dict | None = None, *, statuses_list: list[dict] | None = None,
-                        mode: str = "auto") -> dict:
-    """Pick the real engine for this machine: installed+running first, never incompatible."""
+                        mode: str = "auto", require_i2v: bool = False) -> dict:
+    """Pick the real engine for this machine: verified installed+running first, never incompatible or empty."""
     profile = profile or machine_profile()
     family = profile["family"]
+    ram_gb = float(profile.get("ram_gb") or 0.0)
+    gpu = profile.get("gpu") or {}
+    vram_gb = float(gpu.get("nvidia_vram_gb") or gpu.get("amd_vram_gb") or 0.0)
     snap = statuses_list if statuses_list is not None else detect_all()
     statuses = {item["name"]: item for item in snap}
     mode_cfg = CREATION_MODES.get((mode or "auto").lower(), CREATION_MODES["auto"])
     preferred = list(mode_cfg["prefer_engines"])
+    # On native Windows, prefer native engines (wangp) before WSL2-only fastwan when both are ready.
+    if family == "windows_nvidia" and "wangp" in preferred and "fastwan" in preferred:
+        preferred.remove("wangp")
+        preferred.insert(preferred.index("fastwan"), "wangp")
     compatible_order = [n for n in preferred if family in ENGINE_TARGETS.get(n, [])]
     for n in ENGINE_TARGETS:
         if n not in compatible_order and family in ENGINE_TARGETS[n]:
@@ -167,13 +212,17 @@ def select_video_engine(profile: dict | None = None, *, statuses_list: list[dict
     chosen = ""
     for name in compatible_order:
         status = statuses.get(name) or {}
-        if status.get("running") and status.get("installed"):
+        if status.get("running") and _is_engine_usable(
+            name, status, require_i2v=require_i2v, ram_gb=ram_gb, vram_gb=vram_gb, family=family
+        ):
             chosen = name
             break
     if not chosen:
         for name in compatible_order:
             status = statuses.get(name) or {}
-            if status.get("installed"):
+            if _is_engine_usable(
+                name, status, require_i2v=require_i2v, ram_gb=ram_gb, vram_gb=vram_gb, family=family
+            ):
                 chosen = name
                 break
     if not chosen and "ffmpeg_motion" in statuses:
@@ -182,6 +231,7 @@ def select_video_engine(profile: dict | None = None, *, statuses_list: list[dict
         "machine": profile,
         "chosen": chosen,
         "mode": mode,
+        "require_i2v": require_i2v,
         "engines": list(statuses.values()),
         "production_modes": PRODUCTION_MODES,
         "creation_modes": CREATION_MODES,

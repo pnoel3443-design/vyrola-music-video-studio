@@ -1,83 +1,132 @@
 """FastMetal-QAD adapter — Hao AI Lab FastVideo native Apple Silicon MLX runtime.
 
-Verified against ``hao-ai-lab/FastVideo`` v0.2.1 (Dec 2026):
+Verified against ``hao-ai-lab/FastVideo`` upstream source (Dec 17, 2026):
 - Runs **natively on Apple Silicon (macOS 14+ arm64)** via Metal / MLX.
-- PyPI ``fastvideo[mlx]`` does NOT include the MLX example scripts — requires a
-  cloned ``FastVideo`` repo installed into an isolated Python 3.12 venv with
-  ``uv pip install -e ".[mlx]"`` (or ``pip install -e ".[mlx]"``).
-- Checked-in MLX examples are **T2V-only** (I2V/TI2V stay on CUDA or Phosphene).
-- CUDA ``FastWan-QAD`` checkpoints are explicitly refused on MLX.
-- Memory-safe: never offers ``14B`` on Macs with < 32 GB unified memory.
-- Licences: FastVideo source Apache-2.0; MLX, vendored TAEHV & MLX RIFE MIT;
-  verify each ``FastVideo/FastMetal-*-QAD`` Hugging Face card before commercial packaging.
+- Requires a cloned ``FastVideo`` repo installed into an isolated Python 3.12
+  venv (``examples/inference/basic/mlx_wan_prompt_to_video.py`` and
+  ``examples/inference/basic/mlx_wan22_generate.py``).
+- Auto-detects ``~/AI-ENGINES/FastVideo`` and ``~/AI-ENGINES/models/fastmetal``
+  when present (plus ``VYROLA_FAST*`` env vars and ``~/vyrola-engines``),
+  without imposing any specific folder on other users.
+- Both checked-in MLX scripts are **T2V-only** (no ``--image-path`` flag).
+  FastMetal-5B-QAD derives from Wan2.2 TI2V-5B but its MLX script is T2V-only;
+  never claim FastMetal animated a reference image.
+- Full checkpoint disk sizes (including ~11.36 GB UMT5-XXL text encoder + VAE):
+  - ``FastMetal-1.3B-QAD``: ~13.40 GB (DiT ~1.5 GB)
+  - ``FastMetal-5B-QAD``:   ~19.52 GB (DiT ~5.3 GB)
+  - ``FastMetal-14B-QAD``:  ~40.0 GB  (DiT ~15.0 GB; requires 36 GB+ RAM; note upstream #2016)
+- Primary Hugging Face model cards verified ``license: apache-2.0`` (Dec 2026).
+  FastVideo code: Apache-2.0. MLX, TAEHV & MLX RIFE: MIT.
+- Defaults tuned against real MacBook Air M2 16 GB measurements:
+  - ``--decode-backend taehv`` (default, ~2.3 s vs Wan VAE ~200 s)
+  - ``--prompt-cache`` enabled (reuses ``~/.cache/fastvideo/prompt_embeds/``)
+  - ``--fast`` (RIFE 2x) enabled ONLY in ``turbo``/``fast`` mode (optional in expert)
+  - ``--fast-spatial`` OFF by default (severe quality loss observed on M2)
+  - ``--refine`` OFF by default (no convincing visual gain observed on M2)
+  - ``HF_HUB_OFFLINE=1`` when running against verified local checkpoints so no
+    silent multi-GB download can ever occur.
 """
 from __future__ import annotations
 
+import json
 import os
 import platform
-import shutil
+import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from .base import EngineStatus, GenerationRequest, GenerationResult, VideoEngine
 
-LICENSE_EN = ("FastVideo: Apache-2.0. MLX, TAEHV & MLX RIFE: MIT. "
-              "FastMetal-QAD weights distilled from Wan2.1/2.2 (verify HF card before commercial packaging).")
-LICENSE_FR = ("FastVideo : Apache-2.0. MLX, TAEHV et MLX RIFE : MIT. "
-              "Poids FastMetal-QAD distillés de Wan2.1/2.2 (vérifier la carte HF avant distribution commerciale).")
+LICENSE_EN = ("FastVideo code & FastMetal-QAD weights: Apache-2.0 (primary HF cards verified Dec 2026). "
+              "MLX, vendored TAEHV & MLX RIFE: MIT.")
+LICENSE_FR = ("Code FastVideo & poids FastMetal-QAD : Apache-2.0 (cartes HF primaires vérifiées déc. 2026). "
+              "MLX, TAEHV et MLX RIFE : MIT.")
 
-SUPPORTED_MODELS = {
+# Minimum size (bytes) to distinguish a real weight shard from an empty stub.
+# Tests may pass VYROLA_ALLOW_TINY_WEIGHTS=1 for synthetic fixture directories.
+_DEFAULT_MIN_WEIGHT_BYTES = 1024
+
+SUPPORTED_MODELS: dict[str, dict[str, Any]] = {
     "fastmetal_1_3b": {
         "repo": "FastVideo/FastMetal-1.3B-QAD",
         "script": "mlx_wan_prompt_to_video.py",
+        "family": "wan21",
         "min_ram_gb": 16.0,
         "default_size": (832, 480),
+        "m2_balanced_size": (640, 352),
+        "grid_multiple": 16,
         "fps": 16,
         "frames": 81,
         "steps": 3,
         "flow_shift": 8.0,
-        "approx_dit_gb": 1.4,
-        "license": "Apache-2.0 (verify HF card)",
-        "note_fr": "FastMetal 1.3B QAD (480p T2V, Mac Apple Silicon 16 Go+).",
-        "note_en": "FastMetal 1.3B QAD (480p T2V, Apple Silicon 16 GB+).",
+        "approx_dit_gb": 1.5,
+        "approx_total_gb": 13.4,
+        "text_encoder_dtype": "bf16",
+        "text_encoder_device": "auto",
+        "license": "Apache-2.0",
+        "note_fr": "FastMetal 1.3B QAD (480p T2V, ~13,4 Go complet / ~1,5 Go DiT, Mac Apple Silicon 16 Go+).",
+        "note_en": "FastMetal 1.3B QAD (480p T2V, ~13.4 GB full / ~1.5 GB DiT, Apple Silicon 16 GB+).",
     },
     "fastmetal_5b": {
         "repo": "FastVideo/FastMetal-5B-QAD",
         "script": "mlx_wan22_generate.py",
+        "family": "wan22",
         "min_ram_gb": 16.0,
         "default_size": (1280, 704),
+        "m2_balanced_size": (640, 352),
+        "grid_multiple": 32,   # Wan2.2 VAE 16x * patch 2x = 32
         "fps": 24,
         "frames": 121,
         "steps": 3,
         "flow_shift": 5.0,
-        "approx_dit_gb": 4.9,
-        "license": "Apache-2.0 (verify HF card)",
-        "note_fr": "FastMetal 5B QAD (704p T2V, Mac Apple Silicon 16 Go+, option --fast-factor RIFE).",
-        "note_en": "FastMetal 5B QAD (704p T2V, Apple Silicon 16 GB+, optional --fast-factor RIFE).",
+        "approx_dit_gb": 5.3,
+        "approx_total_gb": 19.52,
+        "text_encoder_dtype": "fp16",
+        "text_encoder_device": "cpu",   # safest & validated upstream for 5B
+        "license": "Apache-2.0",
+        "note_fr": "FastMetal 5B QAD (704p/480p T2V, ~19,5 Go complet / ~5,3 Go DiT, Mac 16 Go+, RIFE optionnel).",
+        "note_en": "FastMetal 5B QAD (704p/480p T2V, ~19.5 GB full / ~5.3 GB DiT, Mac 16 GB+, optional RIFE).",
     },
     "fastmetal_14b": {
         "repo": "FastVideo/FastMetal-14B-QAD",
         "script": "mlx_wan_prompt_to_video.py",
+        "family": "wan21",
         "min_ram_gb": 36.0,
         "default_size": (832, 480),
+        "m2_balanced_size": (832, 480),
+        "grid_multiple": 16,
         "fps": 16,
-        "frames": 81,
+        "frames": 77,
         "steps": 3,
         "flow_shift": 8.0,
-        "approx_dit_gb": 14.0,
-        "license": "Apache-2.0 (verify HF card)",
-        "note_fr": "FastMetal 14B QAD (480p T2V haute qualité, Mac Apple Silicon 36 Go+ requis).",
-        "note_en": "FastMetal 14B QAD (480p T2V high quality, Apple Silicon 36 GB+ required).",
+        "approx_dit_gb": 15.0,
+        "approx_total_gb": 40.0,
+        "text_encoder_dtype": "bf16",
+        "text_encoder_device": "auto",
+        "license": "Apache-2.0",
+        "experimental_note": "Upstream FastVideo issue #2016 reports hangs on some macOS/M4 Max builds.",
+        "note_fr": "FastMetal 14B QAD (480p T2V, ~40 Go complet, Mac 36 Go+ requis, expérimental).",
+        "note_en": "FastMetal 14B QAD (480p T2V, ~40 GB full, Mac 36 GB+ required, experimental).",
     },
 }
 
+_OBJC_DUP_RE = re.compile(r"^objc\[\d+\]:\s+Class\s+\S+\s+is implemented in both\b|^One of the two will be used\.")
+
 _LOCK = threading.Lock()
 _JOBS: dict[str, dict] = {}
+
+
+def _min_weight_bytes() -> int:
+    if os.environ.get("VYROLA_ALLOW_TINY_WEIGHTS", "").strip() == "1":
+        return 1
+    return _DEFAULT_MIN_WEIGHT_BYTES
 
 
 def _is_apple_silicon() -> bool:
@@ -94,26 +143,189 @@ def _macos_major() -> int:
         return 0
 
 
-def find_repo() -> Path | None:
+def round_to_multiple(value: int, multiple: int) -> int:
+    m = max(1, int(multiple))
+    return max(m, int(round(int(value) / m)) * m)
+
+
+def align_wan_frames(seconds: float, fps: int, *, min_frames: int = 9, max_frames: int = 241) -> int:
+    """Wan / FastMetal requires ``num_frames % 4 == 1`` (e.g. 17, 25, 33, 49, 81, 121)."""
+    raw = max(min_frames, min(max_frames, int(round(float(seconds) * int(fps)))))
+    return max(min_frames, int(round((raw - 1) / 4)) * 4 + 1)
+
+
+def resolve_dimensions(request: GenerationRequest, spec: dict, *, ram_gb: float = 0.0) -> tuple[int, int]:
+    """Compute grid-valid (width, height) respecting aspect ratio & hardware tier."""
+    # Always align to 32 (safe for both Wan2.1 16x and Wan2.2 32x).
+    mult = max(32, int(spec.get("grid_multiple", 32)))
+    aspect = (request.aspect or "").strip()
+    mode = (request.mode or "auto").strip().lower()
+    if request.width and request.height and not aspect:
+        ratio = request.width / max(1, request.height)
+        if abs(ratio - 9 / 16) < 0.08:
+            aspect = "9:16"
+        elif abs(ratio - 1.0) < 0.08:
+            aspect = "1:1"
+        elif abs(ratio - 4 / 5) < 0.08:
+            aspect = "4:5"
+        elif abs(ratio - 16 / 9) < 0.12:
+            aspect = "16:9"
+
+    # Decide tier cap: never impose M2 16 GB caps on 24–128+ GB Macs.
+    is_compact_ram = 0 < ram_gb < 20.0
+    res_tag = (request.resolution or "").strip().lower()
+    if request.width and request.height and res_tag not in ("auto", ""):
+        w, h = int(request.width), int(request.height)
+    elif res_tag and "x" in res_tag:
+        parts = res_tag.split("x", 1)
+        try:
+            w, h = int(parts[0]), int(parts[1])
+        except ValueError:
+            w, h = spec["default_size"]
+    else:
+        want_hd = res_tag in ("720p", "704p", "hd", "1080p", "full_hd", "4k") or mode in ("premium", "cinema")
+        if is_compact_ram and (mode in ("turbo", "express") or request.quality == "fast"):
+            want_hd = False
+        if spec.get("family") == "wan21":
+            # 1.3B & 14B are trained at 448x832 (480p class)
+            short_side = 352 if (is_compact_ram and mode in ("turbo", "express")) else 480
+        else:
+            short_side = 704 if want_hd else (352 if is_compact_ram else 480)
+        if aspect == "9:16":
+            w, h = short_side, (1280 if short_side == 704 else (640 if short_side == 352 else round(short_side * 16 / 9)))
+        elif aspect == "1:1":
+            s = round(short_side * 1.15) if short_side < 600 else 768
+            w, h = s, s
+        elif aspect == "4:5":
+            w, h = short_side, round(short_side * 5 / 4)
+        else:
+            w, h = (1280 if short_side == 704 else (640 if short_side == 352 else round(short_side * 16 / 9))), short_side
+
+    # Clamp ceiling strictly to validated FastMetal area on 16 GB Macs to avoid OOM.
+    if is_compact_ram:
+        max_pixels = 1280 * 704 if spec.get("family") == "wan22" else 832 * 480
+    else:
+        max_pixels = 1280 * 704 * 2
+    if w * h > max_pixels:
+        scale = (max_pixels / (w * h)) ** 0.5
+        w = int(round(w * scale))
+        h = int(round(h * scale))
+    return round_to_multiple(w, mult), round_to_multiple(h, mult)
+
+
+def candidate_repo_roots() -> list[Path]:
+    roots: list[Path] = []
     explicit = os.environ.get("VYROLA_FASTVIDEO_REPO", "").strip()
-    candidates = []
     if explicit:
-        candidates.append(Path(explicit).expanduser())
-    candidates.extend([
-        Path.home() / "vyrola-engines" / "FastVideo",
-        Path.home() / "vyrola-engines" / "fastvideo",
-        Path.home() / "FastVideo",
+        roots.append(Path(explicit).expanduser())
+    home = Path.home()
+    roots.extend([
+        home / "AI-ENGINES" / "FastVideo",
+        home / "AI-ENGINES" / "fastvideo",
+        home / "vyrola-engines" / "FastVideo",
+        home / "vyrola-engines" / "fastvideo",
+        home / "FastVideo",
     ])
-    for root in candidates:
-        if root.is_dir() and (find_script(root, "mlx_wan_prompt_to_video.py") or find_script(root, "mlx_wan22_generate.py")):
-            return root
-    return None
+    return _dedupe_paths(roots)
+
+
+def candidate_model_roots() -> list[Path]:
+    roots: list[Path] = []
+    for var in ("VYROLA_FASTMETAL_MODELS", "VYROLA_FASTVIDEO_MODELS"):
+        val = os.environ.get(var, "").strip()
+        if val:
+            roots.append(Path(val).expanduser())
+    home = Path.home()
+    roots.extend([
+        home / "AI-ENGINES" / "models" / "fastmetal",
+        home / "AI-ENGINES" / "models",
+        home / "vyrola-engines" / "models" / "fastmetal",
+        home / "FastVideo" / "models",
+    ])
+    return _dedupe_paths(roots)
+
+
+def _dedupe_paths(paths: list[Path]) -> list[Path]:
+    seen: set[str] = set()
+    out: list[Path] = []
+    for p in paths:
+        key = str(p)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out
+
+
+def verify_checkpoint_dir(path: Path) -> dict:
+    """Inspect a local FastMetal checkpoint directory for real weight files.
+
+    Never claims a directory is valid if it is empty or missing required shards.
+    """
+    info: dict[str, Any] = {
+        "path": str(path),
+        "name": path.name,
+        "valid": False,
+        "has_mlx_dit": False,
+        "has_dit_json": False,
+        "has_text_encoder": False,
+        "has_tokenizer": False,
+        "has_vae": False,
+        "weight_files": 0,
+        "total_bytes": 0,
+        "total_gb": 0.0,
+        "missing": [],
+    }
+    if not path.is_dir():
+        info["missing"] = ["directory"]
+        return info
+    min_b = _min_weight_bytes()
+    dit_st = path / "mlx_dit.safetensors"
+    dit_js = path / "mlx_dit.json"
+    info["has_mlx_dit"] = dit_st.is_file() and dit_st.stat().st_size >= min_b
+    info["has_dit_json"] = dit_js.is_file() and dit_js.stat().st_size >= 10
+    te_dir = path / "text_encoder"
+    te_files = [p for p in te_dir.glob("*.safetensors") if p.is_file() and p.stat().st_size >= min_b] if te_dir.is_dir() else []
+    info["has_text_encoder"] = bool(te_files)
+    tok_dir = path / "tokenizer"
+    info["has_tokenizer"] = tok_dir.is_dir() and any(tok_dir.iterdir())
+    vae_dir = path / "vae"
+    info["has_vae"] = vae_dir.is_dir() and any(vae_dir.glob("*.safetensors")) or any(vae_dir.glob("*.pth")) if vae_dir.is_dir() else False
+
+    # Also support checkpoints that hold diffusers transformer safetensors
+    any_weights = [
+        p for p in path.rglob("*")
+        if p.is_file() and p.suffix.lower() in (".safetensors", ".pth", ".bin") and p.stat().st_size >= min_b
+    ]
+    info["weight_files"] = len(any_weights)
+    total = 0
+    for p in path.rglob("*"):
+        if p.is_file():
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    info["total_bytes"] = total
+    info["total_gb"] = round(total / (1024 ** 3), 2)
+
+    missing = []
+    if not info["has_mlx_dit"]:
+        missing.append("mlx_dit.safetensors")
+    if not info["has_dit_json"]:
+        missing.append("mlx_dit.json")
+    if not info["has_text_encoder"]:
+        missing.append("text_encoder/*.safetensors")
+    if not info["has_tokenizer"]:
+        missing.append("tokenizer/")
+    info["missing"] = missing
+    info["valid"] = len(missing) == 0
+    return info
 
 
 def find_script(repo: Path | None, filename: str) -> Path | None:
     if not repo or not repo.is_dir():
         return None
     for rel in (
+        Path("examples/inference/basic") / filename,
         Path("examples/inference/mlx") / filename,
         Path("examples/inference") / filename,
         Path("examples/mlx") / filename,
@@ -127,18 +339,35 @@ def find_script(repo: Path | None, filename: str) -> Path | None:
     return matches[0] if matches else None
 
 
+def find_repo() -> Path | None:
+    for root in candidate_repo_roots():
+        if root.is_dir() and (
+            find_script(root, "mlx_wan_prompt_to_video.py")
+            or find_script(root, "mlx_wan22_generate.py")
+        ):
+            return root
+    return None
+
+
 def find_venv_python(repo: Path | None = None) -> Path | None:
-    explicit = os.environ.get("VYROLA_FASTVIDEO_MLX_VENV", "").strip() or os.environ.get("VYROLA_FASTVIDEO_VENV", "").strip()
+    explicit = (
+        os.environ.get("VYROLA_FASTVIDEO_MLX_VENV", "").strip()
+        or os.environ.get("VYROLA_FASTVIDEO_VENV", "").strip()
+    )
     candidates: list[Path] = []
     if explicit:
         p = Path(explicit).expanduser()
-        candidates.extend([p / "bin" / "python", p])
+        candidates.extend([p / "bin" / "python", p / "bin" / "python3", p])
     if repo:
-        candidates.append(repo / ".venv" / "bin" / "python")
+        candidates.extend([repo / ".venv" / "bin" / "python", repo / "venv" / "bin" / "python"])
+    home = Path.home()
     for base in (
-        Path.home() / "vyrola-engines" / "fastmetal" / ".venv",
-        Path.home() / "vyrola-engines" / "FastVideo" / ".venv",
-        Path.home() / ".local" / "share" / "vyrola" / "venvs" / "fastmetal",
+        home / "AI-ENGINES" / "FastVideo" / ".venv",
+        home / "AI-ENGINES" / "FastVideo" / "venv",
+        home / "AI-ENGINES" / "fastmetal" / ".venv",
+        home / "vyrola-engines" / "fastmetal" / ".venv",
+        home / "vyrola-engines" / "FastVideo" / ".venv",
+        home / ".local" / "share" / "vyrola" / "venvs" / "fastmetal",
     ):
         candidates.append(base / "bin" / "python")
     for cand in candidates:
@@ -147,29 +376,121 @@ def find_venv_python(repo: Path | None = None) -> Path | None:
     return None
 
 
-def find_local_models() -> list[str]:
-    roots = [
-        os.environ.get("VYROLA_FASTMETAL_MODELS", "").strip(),
-        str(Path.home() / "vyrola-engines" / "models" / "fastmetal"),
-        str(Path.home() / "FastVideo" / "models"),
-    ]
-    found: list[str] = []
-    for raw in roots:
-        if not raw:
-            continue
-        root = Path(raw).expanduser()
+def scan_local_models() -> list[dict]:
+    """Return verified details of every FastMetal checkpoint directory found locally."""
+    results: list[dict] = []
+    seen_names: set[str] = set()
+    explicit = os.environ.get("VYROLA_FASTMETAL_MODEL", "").strip()
+    if explicit:
+        p = Path(explicit).expanduser()
+        if p.is_dir():
+            results.append(verify_checkpoint_dir(p))
+            seen_names.add(p.name)
+    for root in candidate_model_roots():
         if not root.is_dir():
             continue
         for entry in sorted(root.iterdir()):
-            if entry.is_dir() and "fastmetal" in entry.name.lower() and entry.name not in found:
-                found.append(entry.name)
-    return found
+            if not entry.is_dir():
+                continue
+            low = entry.name.lower()
+            if "fastmetal" in low and entry.name not in seen_names:
+                results.append(verify_checkpoint_dir(entry))
+                seen_names.add(entry.name)
+    return results
 
 
-def pick_model_for_ram(ram_gb: float, quality: str = "balanced") -> str:
-    if quality == "ultra" and ram_gb >= 32:
+def find_local_models() -> list[str]:
+    """Return names of **valid** local FastMetal checkpoints (with verified weights)."""
+    return [m["name"] for m in scan_local_models() if m["valid"]]
+
+
+def inspect_venv_av_conflict(python_exe: Path | None) -> dict:
+    """Detect whether both ``cv2`` (OpenCV) and ``av`` (PyAV) live in the venv.
+
+    On macOS, loading both prints benign duplicate Objective-C class warnings
+    (``Class AVFFrameReceiver is implemented in both ...``). Never alters the venv.
+    """
+    if not python_exe or not python_exe.is_file():
+        return {"checked": False, "both_installed": False, "has_cv2": False, "has_av": False}
+    try:
+        res = subprocess.run(
+            [str(python_exe), "-c",
+             "import importlib.util, json; "
+             "print(json.dumps({'cv2': bool(importlib.util.find_spec('cv2')), 'av': bool(importlib.util.find_spec('av'))}))"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            data = json.loads(res.stdout.strip().splitlines()[-1])
+            both = bool(data.get("cv2") and data.get("av"))
+            return {
+                "checked": True,
+                "has_cv2": bool(data.get("cv2")),
+                "has_av": bool(data.get("av")),
+                "both_installed": both,
+                "note_fr": ("OpenCV (cv2) et PyAV (av) sont tous deux installés dans le venv FastVideo : "
+                            "macOS peut afficher des avertissements bénins `Class AVF... is implemented in both`. "
+                            "Ils ne bloquent pas le rendu et VYROLA les filtre des messages d'erreur.") if both else "",
+                "note_en": ("Both OpenCV (cv2) and PyAV (av) are installed in the FastVideo venv: "
+                            "macOS may log harmless `Class AVF... is implemented in both` warnings. "
+                            "They do not abort rendering and VYROLA separates them from errors.") if both else "",
+            }
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return {"checked": False, "both_installed": False, "has_cv2": False, "has_av": False}
+
+
+def filter_stderr_warnings(stderr: str) -> tuple[str, list[str]]:
+    """Separate benign macOS duplicate ObjC AV-library lines from real stderr."""
+    clean_lines: list[str] = []
+    warnings: list[str] = []
+    dup_count = 0
+    for line in (stderr or "").splitlines():
+        if _OBJC_DUP_RE.match(line.strip()):
+            dup_count += 1
+        else:
+            clean_lines.append(line)
+    if dup_count:
+        warnings.append(
+            f"{dup_count} avertissement(s) macOS ObjC de bibliothèques AV dupliquées (OpenCV/PyAV) filtré(s) — bénin."
+        )
+    return "\n".join(clean_lines).strip(), warnings
+
+
+def prompt_cache_dir() -> Path:
+    explicit = os.environ.get("VYROLA_FASTVIDEO_PROMPT_CACHE", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path.home() / ".cache" / "fastvideo" / "prompt_embeds"
+
+
+def pick_model_for_ram(ram_gb: float, quality: str = "balanced", *,
+                       available_models: list[str] | None = None,
+                       mode: str = "auto") -> str:
+    """Pick the best FastMetal variant that fits RAM AND is actually present when known."""
+    m = (mode or "auto").strip().lower()
+    if m in ("express", "turbo") or quality == "fast":
+        order = ["fastmetal_1_3b", "fastmetal_5b"]
+    elif (m == "cinema" or quality == "ultra") and ram_gb >= 32:
+        order = ["fastmetal_14b", "fastmetal_5b", "fastmetal_1_3b"]
+    elif ram_gb >= 15:
+        order = ["fastmetal_5b", "fastmetal_1_3b"]
+    else:
+        order = ["fastmetal_1_3b"]
+
+    if available_models:
+        avail_low = {a.lower() for a in available_models}
+        for key in order:
+            slug = SUPPORTED_MODELS[key]["repo"].split("/")[-1].lower()
+            if slug in avail_low or any(slug in a for a in avail_low):
+                return key
+    return order[0]
+
+
+def _model_key_from_path(model_root: str) -> str:
+    low = Path(model_root).name.lower()
+    if "14b" in low:
         return "fastmetal_14b"
-    if quality in ("balanced", "ultra") and ram_gb >= 15:
+    if "5b" in low:
         return "fastmetal_5b"
     return "fastmetal_1_3b"
 
@@ -205,42 +526,74 @@ class FastMetalEngine(VideoEngine):
             )
         repo = find_repo()
         py = find_venv_python(repo)
-        models = find_local_models()
+        scanned = scan_local_models()
+        valid_models = [m["name"] for m in scanned if m["valid"]]
+        invalid_models = [m for m in scanned if not m["valid"]]
+
         if not repo or not py:
             return EngineStatus(
                 name=self.name, label=self.label, status="theoretical",
+                installed=False, running=False, models=valid_models,
                 license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
                 detail_en=(f"Apple Silicon Mac ({ram:.0f} GB) compatible with FastMetal-QAD. "
-                           "Clone FastVideo and run `uv pip install -e \".[mlx]\"` inside an isolated venv."),
+                           "Clone FastVideo into ~/AI-ENGINES/FastVideo or ~/vyrola-engines/FastVideo "
+                           "and install `.[mlx]` in an isolated Python 3.12 venv."),
                 detail_fr=(f"Mac Apple Silicon ({ram:.0f} Go) compatible avec FastMetal-QAD. "
-                           "Clonez FastVideo et lancez `uv pip install -e \".[mlx]\"` dans un venv isolé."),
+                           "Clonez FastVideo dans ~/AI-ENGINES/FastVideo ou ~/vyrola-engines/FastVideo "
+                           "et installez `.[mlx]` dans un venv Python 3.12 isolé."),
             )
         try:
-            check = subprocess.run([str(py), "-c", "import mlx, fastvideo; print(getattr(fastvideo,'__version__',''))"],
-                                   capture_output=True, text=True, timeout=10)
-            if check.returncode != 0:
-                return EngineStatus(
-                    name=self.name, label=self.label, status="not_installed",
-                    license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
-                    detail_en="FastVideo repo found, but `mlx` or `fastvideo` is not importable in its venv.",
-                    detail_fr="Dépôt FastVideo trouvé, mais `mlx` ou `fastvideo` n'est pas importable dans son venv.",
-                )
-            version = check.stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            version = ""
+            check = subprocess.run(
+                [str(py), "-c", "import mlx, fastvideo; print(getattr(fastvideo,'__version__',''))"],
+                capture_output=True, text=True, timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return EngineStatus(
+                name=self.name, label=self.label, status="not_installed",
+                installed=False, running=False, url=str(repo), models=valid_models,
+                license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
+                detail_en=f"FastVideo venv import probe failed: {exc}",
+                detail_fr=f"Échec de la vérification d'import dans le venv FastVideo : {exc}",
+            )
+        if check.returncode != 0:
+            return EngineStatus(
+                name=self.name, label=self.label, status="not_installed",
+                installed=False, running=False, url=str(repo), models=valid_models,
+                license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
+                detail_en="FastVideo repo found, but `mlx` or `fastvideo` is not importable in its venv.",
+                detail_fr="Dépôt FastVideo trouvé, mais `mlx` ou `fastvideo` n'est pas importable dans son venv.",
+            )
+        version = check.stdout.strip().splitlines()[-1] if check.stdout.strip() else ""
+        if not valid_models:
+            miss_hint = ""
+            if invalid_models:
+                bad = invalid_models[0]
+                miss_hint = f" ({bad['name']} incomplete: missing {', '.join(bad['missing'])})"
+            return EngineStatus(
+                name=self.name, label=self.label, status="not_installed",
+                installed=False, running=False, version=version, url=str(repo),
+                models=[], license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
+                detail_en=(f"FastVideo MLX runtime found at {repo}, but NO verified local FastMetal-QAD "
+                           f"checkpoint weights were detected{miss_hint}."),
+                detail_fr=(f"Runtime FastVideo MLX trouvé dans {repo}, mais AUCUN checkpoint "
+                           f"FastMetal-QAD complet/vérifié n'a été détecté{miss_hint}."),
+            )
         return EngineStatus(
             name=self.name, label=self.label, status="installed_untested",
             installed=True, running=True, version=version, url=str(repo),
-            models=models, license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
-            detail_en=f"FastMetal MLX ready ({repo.name}, {ram:.0f} GB unified). Local models: {len(models)}. T2V-only.",
-            detail_fr=f"FastMetal MLX prêt ({repo.name}, {ram:.0f} Go unifiés). Modèles locaux : {len(models)}. T2V uniquement.",
+            models=valid_models, license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
+            detail_en=(f"FastMetal MLX ready ({repo}, {ram:.0f} GB unified). "
+                       f"Verified models: {', '.join(valid_models)}. T2V-only (no I2V)."),
+            detail_fr=(f"FastMetal MLX prêt ({repo}, {ram:.0f} Go unifiés). "
+                       f"Modèles vérifiés : {', '.join(valid_models)}. T2V uniquement (pas d'I2V)."),
         )
 
     def capabilities(self) -> dict:
         return {
             "t2v": True, "i2v": False, "start_end_frames": False, "extend": False,
-            "audio": False, "lip_sync": False, "max_seconds": 10, "batch": False,
-            "pause": False, "quantized": ["int8_qad"],
+            "audio": False, "lip_sync": False, "max_seconds": 10, "batch": True,
+            "pause": False, "prompt_cache": True, "batch_preencode": True,
+            "quantized": ["int8_qad"],
             "models": list(SUPPORTED_MODELS.keys()),
             "t2v_only_note_en": "Checked-in FastMetal MLX scripts support text-to-video only (no image-to-video).",
             "t2v_only_note_fr": "Les scripts FastMetal MLX officiels gèrent uniquement le texte-vers-vidéo (pas d'image-vers-vidéo).",
@@ -250,55 +603,130 @@ class FastMetalEngine(VideoEngine):
         return {
             "engine": self.name,
             "automatic": False,
-            "isolated_repo": str(Path.home() / "vyrola-engines" / "FastVideo"),
+            "isolated_repo": str(Path.home() / "AI-ENGINES" / "FastVideo"),
             "commands": [
-                "mkdir -p ~/vyrola-engines && cd ~/vyrola-engines",
+                "mkdir -p ~/AI-ENGINES/models/fastmetal && cd ~/AI-ENGINES",
                 "git clone https://github.com/hao-ai-lab/FastVideo.git && cd FastVideo",
                 "uv venv --python 3.12 .venv && source .venv/bin/activate",
                 "uv pip install -e '.[mlx]'",
-                "# 1.3B (16 GB+ Mac, ~1.4 GB DiT): hf download FastVideo/FastMetal-1.3B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-1.3B-QAD",
-                "# 5B (16 GB+ Mac, ~4.9 GB DiT):   hf download FastVideo/FastMetal-5B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-5B-QAD",
+                "# 1.3B (~13.4 Go complet, DiT 1.5 Go, Apache-2.0): hf download FastVideo/FastMetal-1.3B-QAD --local-dir ~/AI-ENGINES/models/fastmetal/FastMetal-1.3B-QAD",
+                "# 5B (~19.5 Go complet, DiT 5.3 Go, Apache-2.0):   hf download FastVideo/FastMetal-5B-QAD --local-dir ~/AI-ENGINES/models/fastmetal/FastMetal-5B-QAD",
             ],
-            "note_en": "Note: PyPI `fastvideo[mlx]` omits cookbook scripts; editable clone install is required. FFmpeg must also be installed (`brew install ffmpeg`).",
-            "note_fr": "Note : le paquet PyPI `fastvideo[mlx]` n'inclut pas les scripts d'exemple ; l'installation clonée en mode éditable est requise. FFmpeg doit aussi être installé (`brew install ffmpeg`).",
+            "note_en": ("Existing installations in ~/AI-ENGINES/FastVideo or ~/vyrola-engines/FastVideo are reused automatically. "
+                        "Full checkpoint sizes include the ~11.4 GB UMT5-XXL text encoder."),
+            "note_fr": ("Les installations existantes dans ~/AI-ENGINES/FastVideo ou ~/vyrola-engines/FastVideo sont réutilisées automatiquement. "
+                        "Les tailles complètes incluent l'encodeur texte UMT5-XXL (~11,4 Go)."),
         }
 
-    def build_command(self, request: GenerationRequest, *, model_root: str,
-                      model_key: str = "fastmetal_1_3b",
-                      python_exe: str = "python", script_path: str = "",
-                      fast_rife: bool = False, fast_factor: int = 2) -> list[str]:
-        """Build the exact MLX script invocation (unit-testable on any OS)."""
+    def resolve_model_root(self, model_key: str) -> str:
+        explicit = os.environ.get("VYROLA_FASTMETAL_MODEL", "").strip()
+        if explicit:
+            p = Path(explicit).expanduser()
+            if verify_checkpoint_dir(p)["valid"]:
+                return str(p)
+        spec = SUPPORTED_MODELS.get(model_key, SUPPORTED_MODELS["fastmetal_1_3b"])
+        slug = spec["repo"].split("/")[-1].lower()
+        scanned = [m for m in scan_local_models() if m["valid"]]
+        for m in scanned:
+            if m["name"].lower() == slug or slug in m["name"].lower():
+                return m["path"]
+        return scanned[0]["path"] if scanned else ""
+
+    def _resolve_model_root(self, model_key: str) -> str:
+        return self.resolve_model_root(model_key)
+
+    def build_command(
+        self,
+        request: GenerationRequest,
+        *,
+        model_root: str,
+        model_key: str = "fastmetal_1_3b",
+        python_exe: str = "python",
+        script_path: str = "",
+        fast_rife: bool | None = None,
+        fast_factor: int = 2,
+        metrics_json: str = "",
+        prompt_embeds_cache: str = "",
+        ram_gb: float = 0.0,
+        decode_backend: str = "taehv",
+        compile_dit: bool = True,
+        text_encoder_device: str = "",
+    ) -> list[str]:
+        """Build the exact upstream MLX script invocation (unit-testable on any OS)."""
         if "fastwan" in Path(model_root).name.lower():
             raise ValueError(
                 "CUDA FastWan checkpoints cannot run on FastMetal MLX — use a FastMetal-*-QAD checkpoint instead."
             )
         spec = SUPPORTED_MODELS.get(model_key, SUPPORTED_MODELS["fastmetal_1_3b"])
-        width, height = spec["default_size"]
-        fps = int(request.fps or spec["fps"])
-        raw_frames = max(9, int(round(float(request.seconds or 5.0) * fps)))
-        num_frames = int(round((raw_frames - 1) / 4) * 4) + 1
+        opts = dict(request.engine_options or {})
+        width, height = resolve_dimensions(request, spec, ram_gb=ram_gb)
+        fps = int(opts.get("fps") or request.fps or spec["fps"])
+        num_frames = int(opts["num_frames"]) if opts.get("num_frames") else align_wan_frames(
+            float(request.seconds or 5.0), fps
+        )
+        # Ensure grid validity (num_frames % 4 == 1)
+        if (num_frames - 1) % 4 != 0:
+            num_frames = max(9, int(round((num_frames - 1) / 4)) * 4 + 1)
         out_path = str(Path(request.output or "fastmetal-out.mp4").resolve())
         script = script_path or spec["script"]
+        backend = str(opts.get("decode_backend") or decode_backend or "taehv")
+        if backend not in ("taehv", "taehv-torch", "wan-vae"):
+            backend = "taehv"
+
+        mode = (request.mode or "auto").strip().lower()
+        if fast_rife is None:
+            if "fast_rife" in opts:
+                fast_rife = bool(opts["fast_rife"])
+            else:
+                fast_rife = mode == "turbo" or request.quality == "fast"
 
         if spec["script"] == "mlx_wan22_generate.py":
+            if backend == "taehv-torch":
+                backend_5b = "taehv-torch"
+            elif backend == "wan-vae":
+                backend_5b = "wan-vae"
+            else:
+                backend_5b = "taehv"
+            te_dev = str(opts.get("text_encoder_device") or text_encoder_device or spec["text_encoder_device"])
+            if te_dev not in ("auto", "cpu", "mps"):
+                te_dev = "cpu"
             cmd = [
                 python_exe, script,
-                "--model-root", model_root,
+                "--mlx-checkpoint", model_root,
+                "--text-encoder-root", model_root,
+                "--vae-root", str(Path(model_root) / "vae"),
                 "--prompt", request.prompt,
                 "--height", str(height),
                 "--width", str(width),
+                "--num-frames", str(num_frames),
                 "--fps", str(fps),
                 "--flow-shift", str(spec["flow_shift"]),
+                "--decode-backend", backend_5b,
+                "--text-encoder-device", te_dev,
+                "--prompt-cache",
                 "--output-path", out_path,
             ]
+            if compile_dit and opts.get("compile", True):
+                cmd.append("--compile")
+            if prompt_embeds_cache:
+                cmd += ["--prompt-embeds-cache", prompt_embeds_cache]
+            if metrics_json:
+                cmd += ["--metrics-json", metrics_json]
             if request.seed:
                 cmd += ["--seed", str(int(request.seed))]
             if fast_rife:
-                cmd += ["--fast-factor", str(max(2, int(fast_factor)))]
+                cmd += ["--fast", "--fast-factor", str(max(2, int(opts.get("fast_factor", fast_factor))))]
+            # Fast Spatial & REFINE stay OFF unless explicitly requested in expert options.
+            if opts.get("refine") is True:
+                cmd.append("--refine")
+            elif opts.get("fast_spatial") is True:
+                cmd.append("--fast-spatial")
         else:
+            backend_21 = "wan-vae" if backend == "wan-vae" else "taehv"
             cmd = [
                 python_exe, script,
                 "--model-root", model_root,
+                "--mlx-checkpoint", model_root,
                 "--prompt", request.prompt,
                 "--height", str(height),
                 "--width", str(width),
@@ -306,32 +734,33 @@ class FastMetalEngine(VideoEngine):
                 "--num-inference-steps", str(spec["steps"]),
                 "--flow-shift", str(spec["flow_shift"]),
                 "--fps", str(fps),
+                "--decode-backend", backend_21,
+                "--prompt-cache",
                 "--output-path", out_path,
             ]
+            if not (compile_dit and opts.get("compile", True)):
+                cmd.append("--no-mlx-compile")
+            if opts.get("prompt_encode_mode") in ("inline", "subprocess"):
+                cmd += ["--prompt-encode-mode", str(opts["prompt_encode_mode"])]
+            elif 0 < ram_gb < 20.0:
+                # Subprocess cleanly releases PyTorch/UMT5 memory before loading MLX DiT on 16 GB Macs.
+                cmd += ["--prompt-encode-mode", "subprocess"]
+            if prompt_embeds_cache:
+                cmd += ["--prompt-embeds-cache", prompt_embeds_cache]
+            if metrics_json:
+                cmd += ["--metrics-json", metrics_json]
             if request.seed:
                 cmd += ["--seed", str(int(request.seed))]
             if fast_rife:
-                cmd += ["--fast", "--fast-factor", str(max(2, int(fast_factor)))]
+                cmd += ["--fast", "--fast-factor", str(max(2, int(opts.get("fast_factor", fast_factor))))]
+            if opts.get("refine") is True:
+                cmd.append("--refine")
+            elif opts.get("fast_spatial") is True:
+                cmd.append("--fast-spatial")
         return cmd
 
-    def _resolve_model_root(self, model_key: str) -> str:
-        explicit = os.environ.get("VYROLA_FASTMETAL_MODEL", "").strip()
-        if explicit and Path(explicit).is_dir():
-            return explicit
-        base = Path(os.environ.get("VYROLA_FASTMETAL_MODELS",
-                                   str(Path.home() / "vyrola-engines" / "models" / "fastmetal"))).expanduser()
-        spec = SUPPORTED_MODELS.get(model_key, SUPPORTED_MODELS["fastmetal_1_3b"])
-        slug = spec["repo"].split("/")[-1]
-        if (base / slug).is_dir():
-            return str(base / slug)
-        if base.is_dir():
-            for entry in sorted(base.iterdir()):
-                if entry.is_dir() and "fastmetal" in entry.name.lower():
-                    return str(entry)
-        return ""
-
     def generate(self, request: GenerationRequest, *, model_key: str = "",
-                 fast_rife: bool = False, timeout: float = 3600.0) -> GenerationResult:
+                 fast_rife: bool | None = None, timeout: float = 3600.0) -> GenerationResult:
         status = self.detect()
         if not status.installed:
             return GenerationResult(ok=False, engine=self.name,
@@ -344,10 +773,21 @@ class FastMetalEngine(VideoEngine):
                 message_fr=("Les scripts FastMetal MLX officiels ne gèrent que le texte-vers-vidéo. "
                             "Retirez l'image source, ou utilisez Phosphene / FFmpeg pour animer une image."),
             )
-        from mmv.nexora.resources import total_ram_gb
+        from mmv.nexora.resources import process_rss_mb, total_ram_gb
         ram = total_ram_gb()
-        chosen_key = model_key or pick_model_for_ram(ram, request.quality)
-        spec = SUPPORTED_MODELS.get(chosen_key, SUPPORTED_MODELS["fastmetal_1_3b"])
+        chosen_key = model_key or pick_model_for_ram(
+            ram, request.quality, available_models=status.models, mode=request.mode
+        )
+        model_root = self.resolve_model_root(chosen_key)
+        if not model_root:
+            return GenerationResult(
+                ok=False, engine=self.name,
+                message_en="No verified local FastMetal-QAD checkpoint found (no auto-download).",
+                message_fr="Aucun checkpoint FastMetal-QAD local vérifié trouvé (aucun téléchargement automatique).",
+            )
+        # Align key/script with the actual checkpoint directory resolved on disk.
+        chosen_key = _model_key_from_path(model_root)
+        spec = SUPPORTED_MODELS[chosen_key]
         if ram and ram < spec["min_ram_gb"] - 1.0:
             return GenerationResult(
                 ok=False, engine=self.name,
@@ -363,59 +803,87 @@ class FastMetalEngine(VideoEngine):
                 message_en=f"Missing FastMetal script {spec['script']} — clone FastVideo with `uv pip install -e '.[mlx]'`.",
                 message_fr=f"Script FastMetal {spec['script']} introuvable — clonez FastVideo avec `uv pip install -e '.[mlx]'`.",
             )
-        model_root = self._resolve_model_root(chosen_key)
-        if not model_root:
-            return GenerationResult(
-                ok=False, engine=self.name,
-                message_en="No local FastMetal-QAD checkpoint found. Download one explicitly first (no auto-download).",
-                message_fr="Aucun checkpoint FastMetal-QAD local trouvé. Téléchargez-en un explicitement d'abord (aucun téléchargement automatique).",
-            )
         out_path = Path(request.output or (Path.cwd() / f"fastmetal-{uuid.uuid4().hex[:8]}.mp4"))
         out_path.parent.mkdir(parents=True, exist_ok=True)
         request.output = str(out_path)
-        cmd = self.build_command(request, model_root=model_root, model_key=chosen_key,
-                                 python_exe=str(py), script_path=str(script),
-                                 fast_rife=fast_rife or request.quality == "fast")
+        width, height = resolve_dimensions(request, spec, ram_gb=ram)
+
+        metrics_fd, metrics_file = tempfile.mkstemp(prefix="vyrola-fm-metrics-", suffix=".json")
+        os.close(metrics_fd)
+        cmd = self.build_command(
+            request, model_root=model_root, model_key=chosen_key,
+            python_exe=str(py), script_path=str(script),
+            fast_rife=fast_rife, metrics_json=metrics_file, ram_gb=ram,
+        )
+        env = dict(os.environ)
+        # Never allow silent Hugging Face downloads when running against verified local weights.
+        env.setdefault("HF_HUB_OFFLINE", "1")
+        env.setdefault("TRANSFORMERS_OFFLINE", "1")
+        env.setdefault("TOKENIZERS_PARALLELISM", "false")
+
         job_id = f"fm-{uuid.uuid4().hex[:8]}"
         started = time.monotonic()
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, cwd=str(repo), start_new_session=True)
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, cwd=str(repo), env=env, start_new_session=True,
+        )
         with _LOCK:
-            _JOBS[job_id] = {"proc": proc, "state": "running", "started": started}
+            _JOBS[job_id] = {"proc": proc, "state": "running", "started": started, "stage": "running"}
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             self.stop(job_id)
             with _LOCK:
                 _JOBS[job_id]["state"] = "failed"
+            Path(metrics_file).unlink(missing_ok=True)
             return GenerationResult(ok=False, engine=self.name, job_id=job_id,
                                     message_en=f"FastMetal timed out after {timeout:.0f}s.",
                                     message_fr=f"FastMetal a dépassé le délai de {timeout:.0f} s.")
-        elapsed = round(time.monotonic() - started, 2)
+        elapsed = round(time.monotonic() - started, 3)
+        clean_err, warnings = filter_stderr_warnings(stderr or "")
         with _LOCK:
             was_cancelled = _JOBS.get(job_id, {}).get("state") == "cancelled"
         if was_cancelled:
+            Path(metrics_file).unlink(missing_ok=True)
             return GenerationResult(ok=False, engine=self.name, job_id=job_id,
+                                    warnings=warnings,
                                     message_en="FastMetal generation cancelled.",
                                     message_fr="Génération FastMetal annulée.")
-        if proc.returncode != 0 or not out_path.is_file():
+        raw_metrics: dict[str, Any] = {}
+        try:
+            mpath = Path(metrics_file)
+            if mpath.is_file() and mpath.stat().st_size > 2:
+                raw_metrics = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw_metrics = {}
+        finally:
+            Path(metrics_file).unlink(missing_ok=True)
+
+        if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size < 1024:
             with _LOCK:
                 _JOBS[job_id]["state"] = "failed"
-            err = (stderr or stdout or f"exit {proc.returncode}").strip()[-400:]
+            err = (clean_err or stdout or f"exit {proc.returncode}").strip()[-500:]
             return GenerationResult(ok=False, engine=self.name, job_id=job_id,
+                                    warnings=warnings,
                                     message_en=f"FastMetal failed: {err}",
                                     message_fr=f"Échec FastMetal : {err}")
+
+        measured = parse_fastmetal_metrics(raw_metrics, wall_seconds=elapsed,
+                                           model_key=chosen_key, rss_mb=process_rss_mb())
+        cache_hit = measured.get("prompt_cache_hit")
         with _LOCK:
             _JOBS[job_id]["state"] = "done"
             _JOBS[job_id]["elapsed_sec"] = elapsed
             _JOBS[job_id]["output"] = str(out_path)
+            _JOBS[job_id]["measured"] = measured
         return GenerationResult(
             ok=True, engine=self.name, job_id=job_id,
             outputs=[str(out_path)], motion_kind="ai",
-            seconds=request.seconds, resolution=f"{spec['default_size'][0]}x{spec['default_size'][1]}",
-            measured={"total_seconds": elapsed},
-            message_en=f"Generated with FastMetal ({chosen_key}) in {elapsed}s.",
-            message_fr=f"Généré avec FastMetal ({chosen_key}) en {elapsed} s.",
+            seconds=request.seconds,
+            resolution=f"{raw_metrics.get('width', width)}x{raw_metrics.get('height', height)}",
+            measured=measured, cache_hit=cache_hit, warnings=warnings,
+            message_en=f"Generated with FastMetal ({chosen_key}) in {elapsed:.1f}s (wall).",
+            message_fr=f"Généré avec FastMetal ({chosen_key}) en {elapsed:.1f} s (total).",
         )
 
     def progress(self, job_id: str) -> dict:
@@ -425,9 +893,11 @@ class FastMetalEngine(VideoEngine):
                 return {"state": "unknown", "job_id": job_id}
             state = entry["state"]
             elapsed = round(time.monotonic() - entry["started"], 1) if state == "running" else entry.get("elapsed_sec", 0.0)
-            return {"state": state, "job_id": job_id, "elapsed_sec": elapsed,
-                    "pct": None if state == "running" else (100 if state == "done" else None),
-                    "note": "FastMetal CLI does not expose step percentage; elapsed time is real."}
+            return {
+                "state": state, "job_id": job_id, "elapsed_sec": elapsed,
+                "pct": None if state == "running" else (100 if state == "done" else None),
+                "note": "FastMetal CLI does not expose step percentage; elapsed time is real.",
+            }
 
     def stop(self, job_id: str) -> bool:
         with _LOCK:
@@ -447,3 +917,42 @@ class FastMetalEngine(VideoEngine):
                 except OSError:
                     return False
         return False
+
+
+def parse_fastmetal_metrics(raw: dict[str, Any], *, wall_seconds: float,
+                            model_key: str, rss_mb: float = 0.0) -> dict[str, Any]:
+    """Normalize separate FastMetal metrics (never mixing MLX peak with total RAM,
+    and flagging whether the prompt hit the persistent embedding cache)."""
+    text_encode = raw.get("prompt_encode_s")
+    dit_load = raw.get("dit_load_s") if "dit_load_s" in raw else raw.get("mlx_dit_load_s")
+    denoise = raw.get("denoise_s") if "denoise_s" in raw else raw.get("mlx_denoise_s")
+    decode = raw.get("decode_s") if "decode_s" in raw else raw.get("decode_export_s")
+    rife = raw.get("rife_s") if "rife_s" in raw else raw.get("rife_interpolate_s")
+    internal = raw.get("wall_total_s") if "wall_total_s" in raw else raw.get("total_s")
+    peak_gib = raw.get("peak_gib")
+    if peak_gib is None and raw.get("mlx_denoise_peak_bytes"):
+        peak_gib = round(float(raw["mlx_denoise_peak_bytes"]) / (1024 ** 3), 3)
+    # Heuristic cache-hit indicator when upstream script does not emit a boolean:
+    # A full UMT5-XXL load+encode takes many seconds; reading a cached .npy is < 1.5s.
+    cache_hit: bool | None = None
+    if text_encode is not None:
+        cache_hit = float(text_encode) < 1.5
+    return {
+        "model_key": model_key,
+        "text_encode_seconds": round(float(text_encode), 3) if text_encode is not None else None,
+        "dit_load_seconds": round(float(dit_load), 3) if dit_load is not None else None,
+        "denoise_seconds": round(float(denoise), 3) if denoise is not None else None,
+        "decode_seconds": round(float(decode), 3) if decode is not None else None,
+        "rife_seconds": round(float(rife), 3) if rife is not None else None,
+        "internal_total_seconds": round(float(internal), 3) if internal is not None else None,
+        "wall_clock_seconds": round(float(wall_seconds), 3),
+        "total_seconds": round(float(wall_seconds), 3),
+        "peak_mlx_gib": round(float(peak_gib), 3) if peak_gib is not None else None,
+        "peak_rss_mb": round(float(rss_mb), 1) if rss_mb else None,
+        "memory_note": "peak_mlx_gib is MLX active GPU buffer peak only, NOT total macOS RAM usage.",
+        "prompt_cache_hit": cache_hit,
+        "run_kind": "cached_prompt" if cache_hit is True else ("new_prompt" if cache_hit is False else "unknown"),
+        "decode_backend": raw.get("decode_backend", "taehv"),
+        "rife_enabled": bool(raw.get("fast")),
+        "spatial_mode": raw.get("spatial_mode", "off"),
+    }

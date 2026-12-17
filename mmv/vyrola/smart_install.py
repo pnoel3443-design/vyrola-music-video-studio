@@ -47,22 +47,46 @@ def build_install_plan(home: str | Path | None = None, *, report: dict | None = 
     recommended: list[dict] = []
     skipped: list[dict] = []
 
+    # Reuse existing Ollama tags so already-pulled LLMs are marked present.
+    ollama_models: set[str] = set()
+    try:
+        from . import ollama as _ollama
+        o_info = _ollama.detect()
+        if o_info.get("installed"):
+            for m in o_info.get("models") or []:
+                ollama_models.add(str(m).lower())
+    except Exception:                                         # noqa: BLE001
+        pass
+
+    amd_vram_gb = float(gpu.get("amd_vram_gb") or 0.0)
+    is_amd = family in ("windows_amd", "linux_amd")
     for model in models_registry.list_models(home_path, include_blocked=False)["models"]:
         families = model.get("families") or []
         is_llm = model.get("engine") == "ollama"
         mem_needed = float(model.get("memory_gb") or 0.0)
         disk_needed = float(model.get("disk_gb") or 0.0)
         compat_family = family in families
-        fits_mem = (ram_gb >= mem_needed - 0.5) if (is_llm or is_mac) else (
-            (vram_gb >= mem_needed - 0.5) if vram_gb > 0 else False
-        )
+        if is_llm or is_mac:
+            fits_mem = ram_gb >= mem_needed - 0.5
+        elif is_amd:
+            # Windows/Linux AMD: check dedicated VRAM if reported, else fall back to system RAM for WanGP offload.
+            amd_eff = amd_vram_gb if amd_vram_gb > 0 else ram_gb
+            fits_mem = amd_eff >= mem_needed - 0.5
+        else:
+            fits_mem = (vram_gb >= mem_needed - 0.5) if vram_gb > 0 else False
         fits_disk = disk_free >= disk_needed
+        already = bool(model.get("downloaded"))
+        if is_llm and not already and ollama_models:
+            tag = (model.get("install_cmd") or "").split()[-1].lower() if model.get("install_cmd") else ""
+            if tag and any(tag.split(":")[0] in om for om in ollama_models):
+                already = True
         entry = {
             **model,
             "fits_family": compat_family,
             "fits_memory": fits_mem,
             "fits_disk": fits_disk,
-            "already_present": bool(model.get("downloaded")),
+            "already_present": already,
+            "downloaded": already,
             "requires_confirmation": True,
         }
         if compat_family and fits_mem:
@@ -80,22 +104,44 @@ def build_install_plan(home: str | Path | None = None, *, report: dict | None = 
             entry["skip_reason_en"] = reason_en
             skipped.append(entry)
 
+    from .video_engines import detect_all
+    snap = {item["name"]: item for item in detect_all()}
     engine_steps = [
-        {**eng.install_instructions(), "status": eng.detect().status}
+        {
+            **eng.install_instructions(),
+            "status": (snap.get(eng.name) or {}).get("status", "not_installed"),
+            "installed": bool((snap.get(eng.name) or {}).get("installed")),
+            "models": (snap.get(eng.name) or {}).get("models") or [],
+            "url": (snap.get(eng.name) or {}).get("url", ""),
+        }
         for eng in all_engines()
     ]
 
     total_download_gb = round(sum(float(m["size_gb"]) for m in recommended if not m["already_present"]), 1)
     total_disk_gb = round(sum(float(m["disk_gb"]) for m in recommended if not m["already_present"]), 1)
+    disk_ok = disk_free >= total_disk_gb if total_disk_gb > 0 else True
+
+    av_conflict = None
+    try:
+        from .video_engines.fastmetal import find_repo, find_venv_python, inspect_venv_av_conflict
+        py = find_venv_python(find_repo())
+        if py:
+            av_conflict = inspect_venv_av_conflict(py)
+    except Exception:                                         # noqa: BLE001
+        pass
 
     return {
         "machine": profile,
         "ram_gb": ram_gb,
         "vram_gb": vram_gb,
+        "amd_vram_gb": amd_vram_gb,
         "disk_free_gb": disk_free,
+        "disk_ok": disk_ok,
+        "ollama_models": sorted(ollama_models),
         "recommended_models": recommended,
         "skipped_models": skipped,
         "engine_install": engine_steps,
+        "av_conflict": av_conflict,
         "total_download_gb": total_download_gb,
         "total_disk_needed_gb": total_disk_gb,
         "auto_download": False,

@@ -155,9 +155,17 @@ def optimize_prompt(
         try:
             model = ollama_model or ollama_mod.detect().get("suggested_model")
             if model:
+                brand_hint = ""
+                try:
+                    from .brand_text import extract_protected_terms
+                    terms = extract_protected_terms(f"{subject} {action} {assembled}")
+                    if terms:
+                        brand_hint = f" Preserve exact spelling of brand/proper names: {', '.join(terms)}. "
+                except Exception:                             # noqa: BLE001
+                    terms = []
                 rewritten = ollama_mod.generate(
                     model,
-                    f"{profile['guidance']}\nMaximum {profile['max_chars']} characters. "
+                    f"{profile['guidance']}\nMaximum {profile['max_chars']} characters.{brand_hint}"
                     f"Output only the prompt text in English.\nSource brief:\n{assembled}",
                     system="You are an expert director of photography writing prompts for AI video generation.",
                     timeout=45.0,
@@ -165,7 +173,14 @@ def optimize_prompt(
                 if rewritten and rewritten.strip():
                     out_check = safety_mod.check_text(rewritten, stage="prompt")
                     if out_check.allowed:
-                        assembled = rewritten.strip().replace("\n", " ")
+                        candidate = rewritten.strip().replace("\n", " ")
+                        if terms:
+                            try:
+                                from .brand_text import enforce_exact_terms
+                                candidate = enforce_exact_terms(candidate, terms)
+                            except Exception:                 # noqa: BLE001
+                                pass
+                        assembled = candidate
                         generator = f"ollama:{model}"
         except Exception:
             generator = "deterministic"

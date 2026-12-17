@@ -119,6 +119,10 @@ def _has_nvidia() -> tuple[bool, float, int]:
         return False, 0.0, 0
 
 
+def _min_weight_bytes() -> int:
+    return 1 if os.environ.get("VYROLA_ALLOW_TINY_WEIGHTS", "").strip() == "1" else 1024
+
+
 def find_venv_python() -> Path | None:
     """Locate the isolated FastVideo Python interpreter (never VYROLA's main venv)."""
     explicit = os.environ.get("VYROLA_FASTVIDEO_VENV", "").strip()
@@ -127,6 +131,8 @@ def find_venv_python() -> Path | None:
         p = Path(explicit).expanduser()
         candidates.extend([p / "bin" / "python", p / "Scripts" / "python.exe", p])
     for base in (
+        Path.home() / "AI-ENGINES" / "FastVideo" / ".venv",
+        Path.home() / "AI-ENGINES" / "fastvideo" / ".venv",
         Path.home() / "vyrola-engines" / "fastvideo" / ".venv",
         Path.home() / ".local" / "share" / "vyrola" / "venvs" / "fastvideo",
         Path.home() / "FastVideo" / ".venv",
@@ -148,22 +154,45 @@ def find_fastvideo_cli() -> Path | None:
     return Path(found) if found else None
 
 
+def candidate_model_roots() -> list[Path]:
+    roots: list[Path] = []
+    explicit = os.environ.get("VYROLA_FASTVIDEO_MODELS", "").strip()
+    if explicit:
+        roots.append(Path(explicit).expanduser())
+    home = Path.home()
+    roots.extend([
+        home / "AI-ENGINES" / "models" / "fastwan",
+        home / "AI-ENGINES" / "models",
+        home / "vyrola-engines" / "models" / "fastwan",
+        home / "FastVideo" / "models",
+    ])
+    return roots
+
+
+def _has_real_weights(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    min_b = _min_weight_bytes()
+    for p in path.rglob("*"):
+        if p.is_file() and p.suffix.lower() in (".safetensors", ".bin", ".pth") and p.stat().st_size >= min_b:
+            return True
+    return False
+
+
 def find_local_models() -> list[str]:
-    roots = [
-        os.environ.get("VYROLA_FASTVIDEO_MODELS", "").strip(),
-        str(Path.home() / "vyrola-engines" / "models" / "fastwan"),
-        str(Path.home() / "FastVideo" / "models"),
-    ]
     found: list[str] = []
-    for raw in roots:
-        if not raw:
-            continue
-        root = Path(raw).expanduser()
+    explicit = os.environ.get("VYROLA_FASTWAN_MODEL", "").strip()
+    if explicit:
+        p = Path(explicit).expanduser()
+        if _has_real_weights(p):
+            found.append(p.name)
+    for root in candidate_model_roots():
         if not root.is_dir():
             continue
         for entry in sorted(root.iterdir()):
             if entry.is_dir() and "fastwan" in entry.name.lower() and entry.name not in found:
-                found.append(entry.name)
+                if _has_real_weights(entry):
+                    found.append(entry.name)
     return found
 
 
@@ -221,14 +250,30 @@ class FastWanEngine(VideoEngine):
                     detail_fr="Venv FastVideo trouvé, mais le paquet 'fastvideo' n'est pas importable.",
                 )
             version = out.stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            pass
+        except (OSError, subprocess.SubprocessError) as exc:
+            return EngineStatus(
+                name=self.name, label=self.label, status="not_installed",
+                installed=False, running=False, url=str(cli), models=models,
+                license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
+                detail_en=f"FastVideo venv import probe failed: {exc}",
+                detail_fr=f"Échec de la vérification d'import du venv FastVideo : {exc}",
+            )
+        if not models:
+            return EngineStatus(
+                name=self.name, label=self.label, status="not_installed",
+                installed=False, running=False, version=version, url=str(cli),
+                models=[], license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
+                detail_en=(f"FastVideo {version} runtime found ({vram_gb} GB VRAM, sm{sm}), "
+                           "but NO verified local FastWan checkpoint weights were detected."),
+                detail_fr=(f"Runtime FastVideo {version} trouvé ({vram_gb} Go VRAM, sm{sm}), "
+                           "mais AUCUN checkpoint FastWan local vérifié n'a été détecté."),
+            )
         return EngineStatus(
             name=self.name, label=self.label, status="installed_untested",
             installed=True, running=True, version=version, url=str(cli),
             models=models, license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
-            detail_en=f"FastVideo {version} ready in isolated venv ({vram_gb} GB VRAM, sm{sm}). Local models: {len(models)}.",
-            detail_fr=f"FastVideo {version} prêt dans son venv isolé ({vram_gb} Go VRAM, sm{sm}). Modèles locaux : {len(models)}.",
+            detail_en=f"FastVideo {version} ready in isolated venv ({vram_gb} GB VRAM, sm{sm}). Verified models: {', '.join(models)}.",
+            detail_fr=f"FastVideo {version} prêt dans son venv isolé ({vram_gb} Go VRAM, sm{sm}). Modèles vérifiés : {', '.join(models)}.",
         )
 
     def capabilities(self) -> dict:
@@ -287,11 +332,19 @@ class FastWanEngine(VideoEngine):
         if request.seed:
             cmd += ["--seed", str(int(request.seed))]
         if request.start_image and Path(request.start_image).is_file():
+            if spec.get("kind") != "ti2v":
+                raise ValueError(
+                    f"FastWan model '{model_key}' is T2V-only and does not accept --image-path. "
+                    "Use fastwan22_5b (TI2V) for image-to-video."
+                )
             cmd += ["--image-path", str(Path(request.start_image).resolve())]
         if taehv_path and Path(taehv_path).is_file():
             cmd += ["--taehv-checkpoint", str(Path(taehv_path).resolve())]
 
         env = dict(os.environ)
+        if model_path and Path(model_path).is_dir():
+            env.setdefault("HF_HUB_OFFLINE", "1")
+            env.setdefault("TRANSFORMERS_OFFLINE", "1")
         backend = spec.get("attention_backend")
         if backend:
             env.setdefault("FASTVIDEO_ATTENTION_BACKEND", backend)
@@ -301,19 +354,26 @@ class FastWanEngine(VideoEngine):
 
     def _resolve_model_path(self, model_key: str) -> str:
         explicit = os.environ.get("VYROLA_FASTWAN_MODEL", "").strip()
-        if explicit and Path(explicit).is_dir():
-            return explicit
-        base = Path(os.environ.get("VYROLA_FASTVIDEO_MODELS",
-                                   str(Path.home() / "vyrola-engines" / "models" / "fastwan"))).expanduser()
+        if explicit:
+            p = Path(explicit).expanduser()
+            if _has_real_weights(p):
+                return str(p)
         spec = SUPPORTED_MODELS.get(model_key, SUPPORTED_MODELS["fastwan21_1_3b"])
-        slug = spec["repo"].split("/")[-1]
-        if (base / slug).is_dir():
-            return str(base / slug)
-        if base.is_dir():
+        slug = spec["repo"].split("/")[-1].lower()
+        fallback = ""
+        for base in candidate_model_roots():
+            if not base.is_dir():
+                continue
             for entry in sorted(base.iterdir()):
-                if entry.is_dir() and "fastwan" in entry.name.lower():
+                if not entry.is_dir() or "fastwan" not in entry.name.lower():
+                    continue
+                if not _has_real_weights(entry):
+                    continue
+                if entry.name.lower() == slug or slug in entry.name.lower():
                     return str(entry)
-        return ""
+                if not fallback:
+                    fallback = str(entry)
+        return fallback
 
     def generate(self, request: GenerationRequest, *, model_key: str = "fastwan21_1_3b",
                  timeout: float = 1800.0) -> GenerationResult:

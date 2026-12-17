@@ -159,15 +159,25 @@ def check_memory_budget(needed_gb: float, *, disk_path: str | Path = ".",
     ram_unknown = ram <= 0
     if ram_unknown:
         ok_ram = allow_unknown_ram or needed_gb <= 4.0
+        ram_pressure = False
     else:
-        ok_ram = needed_gb <= ram * 0.85
+        fits_total = needed_gb <= ram * 0.85
+        # Guard against OOM when other apps already hold most RAM (keep 1.5 GB OS headroom on >= 8 GB systems).
+        headroom = 1.5 if ram >= 8.0 else 0.5
+        fits_avail = True if avail <= 0 else (needed_gb <= max(avail - headroom, 0.5))
+        ram_pressure = fits_total and not fits_avail
+        ok_ram = fits_total and fits_avail
     ok_disk = (needed_gb + disk_margin_gb) <= disk if disk > 0 else False
     ok = ok_ram and ok_disk
     msg_en = "" if ok else (
+        (f"Not enough currently free RAM ({avail:.1f} GB free / {ram:.1f} GB total; needs ~{needed_gb:.1f} GB). "
+         "Close heavy apps before retrying.") if ram_pressure else
         f"Not enough resources: needs ~{needed_gb:.1f} GB "
         f"(RAM total {ram:.1f} GB, free {avail:.1f} GB, free disk {disk:.1f} GB)."
     )
     msg_fr = "" if ok else (
+        (f"RAM libre actuellement insuffisante ({avail:.1f} Go libres / {ram:.1f} Go totaux ; ~{needed_gb:.1f} Go requis). "
+         "Fermez les applications lourdes avant de réessayer.") if ram_pressure else
         f"Ressources insuffisantes : ~{needed_gb:.1f} Go requis "
         f"(RAM totale {ram:.1f} Go, libre {avail:.1f} Go, disque libre {disk:.1f} Go)."
     )

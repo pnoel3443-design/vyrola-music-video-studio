@@ -173,13 +173,20 @@ class FFmpegMotionEngine(VideoEngine):
             motion = motion_from_description(motion)
         output.parent.mkdir(parents=True, exist_ok=True)
         frames = max(int(seconds * fps), fps)
-        zoompan = MOTIONS[motion].format(frames=frames)
-        scale = (f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=decrease,"
-                 f"pad={width * 2}:{height * 2}:(ow-iw)/2:(oh-ih)/2,")
-        vf = f"{scale}{zoompan},scale={width}:{height},setsar=1,fps={fps}"
+        width = max(16, int(width) - (int(width) % 2))
+        height = max(16, int(height) - (int(height) % 2))
+        zoompan = MOTIONS[motion].format(frames=frames) + f":s={width}x{height}:fps={fps}"
+        # Mild supersampling (capped) keeps pan/zoom crisp without wasting CPU on 4x overscale.
+        ss = 1.5 if (width * height) <= (1280 * 720) else 1.15
+        sw = max(width, int(round(width * ss)) // 2 * 2)
+        sh = max(height, int(round(height * ss)) // 2 * 2)
+        scale = (f"scale={sw}:{sh}:force_original_aspect_ratio=increase,"
+                 f"crop={sw}:{sh},")
+        vf = f"{scale}{zoompan},setsar=1,format=yuv420p"
         started = time.time()
-        command = [_ffmpeg(), "-nostdin", "-y", "-v", "error", "-loop", "1",
-                   "-i", str(image), "-t", f"{seconds:.3f}", "-vf", vf,
+        command = [_ffmpeg(), "-nostdin", "-y", "-v", "error",
+                   "-i", str(image), "-vf", vf,
+                   "-frames:v", str(frames), "-t", f"{seconds:.3f}",
                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
                    "-pix_fmt", "yuv420p", str(output)]
         completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
@@ -200,10 +207,29 @@ class FFmpegMotionEngine(VideoEngine):
             return GenerationResult(ok=False, engine=self.name,
                                     message_en="Camera animation needs a source image.",
                                     message_fr="L'animation caméra nécessite une image source.")
+        width = int(request.width or 0)
+        height = int(request.height or 0)
+        if not width or not height:
+            res = (request.resolution or "720p").lower()
+            if "x" in res:
+                try:
+                    w_s, h_s = res.split("x", 1)
+                    width, height = int(w_s), int(h_s)
+                except ValueError:
+                    width, height = 1280, 720
+            else:
+                aspect = request.aspect or "16:9"
+                table = {
+                    "16:9": {"480p": (854, 480), "720p": (1280, 720), "1080p": (1920, 1080)},
+                    "9:16": {"480p": (480, 854), "720p": (720, 1280), "1080p": (1080, 1920)},
+                    "1:1":  {"480p": (480, 480), "720p": (720, 720),  "1080p": (1080, 1080)},
+                    "4:5":  {"480p": (480, 600), "720p": (720, 900),  "1080p": (1080, 1350)},
+                }
+                width, height = table.get(aspect, table["16:9"]).get(res, (1280, 720))
         try:
             data = self.render_clip(request.start_image, request.output or "clip.mp4",
                                     seconds=request.seconds, motion=request.motion or "drift",
-                                    fps=request.fps)
+                                    fps=request.fps, width=width, height=height)
         except ValueError as exc:
             return GenerationResult(ok=False, engine=self.name,
                                     message_en=str(exc), message_fr=str(exc))

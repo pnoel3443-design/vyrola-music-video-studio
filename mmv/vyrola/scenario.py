@@ -620,15 +620,23 @@ def build_simple_scenario(
         energy_label = "low" if energy < 0.4 else ("mid" if energy < 0.65 else ("high" if energy < 0.85 else "peak"))
         if i < len(ollama_actions):
             action = ollama_actions[i]
+            try:
+                from .brand_text import enforce_exact_terms, extract_protected_terms
+                protected = extract_protected_terms(f"{title} {desc}")
+                if protected:
+                    action = enforce_exact_terms(action, protected)
+            except Exception:                                 # noqa: BLE001
+                pass
         elif desc and language == "fr":
-            action = f"{role_fr.capitalize()} — {desc}" if i == 0 else f"{role_fr.capitalize()} : {base_action}."
+            action = (f"{role_fr.capitalize()} — {desc}" if i == 0
+                      else f"{role_fr.capitalize()} ({i + 1}/{count}) : plan visuel illustrant {desc}.")
         elif desc and i == 0:
             action = f"{base_action} — {desc}."
         else:
             action = f"{base_action}."
         narration = (
             f"{action.rstrip('.')}" if i < len(ollama_actions)
-            else (f"{desc}" if i == 0 and desc else f"{role_fr.capitalize() if language == 'fr' else role_en.capitalize()}: {base_action}.")
+            else (f"{desc}" if i == 0 and desc else f"{action.rstrip('.')}.")
         )
         scene = {
             "index": i,

@@ -55,12 +55,17 @@ class GenerationRequest:
     end_image: str = ""              # optional end frame when the engine supports it
     seconds: float = 5.0
     resolution: str = "768p"
+    aspect: str = ""                 # optional "16:9" | "9:16" | "1:1" | "4:5"
+    width: int = 0                   # optional explicit target width (overrides resolution preset)
+    height: int = 0                  # optional explicit target height
     quality: str = "balanced"        # fast | balanced | ultra
+    mode: str = "auto"               # express | turbo | premium | cinema | auto
     fps: int = 24
     seed: int = 0
     motion: str = ""                 # Magic Motion description
     audio: str = ""                  # optional soundtrack path for engines with audio
     output: str = ""                 # requested output path (mp4)
+    engine_options: dict = field(default_factory=dict)  # optional expert overrides
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -72,10 +77,12 @@ class GenerationResult:
     engine: str = ""
     job_id: str = ""
     outputs: list = field(default_factory=list)
-    motion_kind: str = "ai"          # "ai" | "camera_animation" | ""
+    motion_kind: str = "ai"          # "ai" | "camera_animation" | "storyboard_card" | ""
     seconds: float = 0.0
     resolution: str = ""
     measured: dict = field(default_factory=dict)   # real measurements only
+    cache_hit: bool | None = None    # True = cached prompt embed, False = new/cold, None = N/A
+    warnings: list = field(default_factory=list)
     message_en: str = ""
     message_fr: str = ""
 

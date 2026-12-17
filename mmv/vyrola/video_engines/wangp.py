@@ -87,17 +87,25 @@ class WanGPEngine(VideoEngine):
             version = version_file.read_text(encoding="utf-8", errors="ignore").strip()[:40]
         models = []
         checkpoints = root / "models"
+        weight_exts = {".safetensors", ".gguf", ".ckpt", ".pt", ".pth", ".bin"}
         if checkpoints.is_dir():
-            models = [p.name for p in sorted(checkpoints.glob("*")) if p.is_file()][:20]
-        return EngineStatus(name=self.name, label=self.label, status="installed_untested",
-                            installed=True, running=False, version=version,
+            models = [
+                p.name for p in sorted(checkpoints.rglob("*"))
+                if p.is_file() and p.suffix.lower() in weight_exts and p.stat().st_size > 0
+            ][:30]
+        has_weights = bool(models)
+        return EngineStatus(name=self.name, label=self.label,
+                            status="installed_untested" if has_weights else "not_installed",
+                            installed=has_weights, running=False, version=version,
                             url=str(root), models=models,
                             license_note_en=LICENSE_EN, license_note_fr=LICENSE_FR,
                             disclosure_en=DISCLOSURE_EN, disclosure_fr=DISCLOSURE_FR,
-                            detail_en=(f"WanGP found at {root}. Generation runs through the WanGP "
-                                       "environment (bridge); start WanGP or use its headless mode."),
-                            detail_fr=(f"WanGP détecté sur {root}. La génération passe par l'environnement "
-                                       "WanGP (bridge) ; lancez WanGP ou son mode headless."))
+                            detail_en=(f"WanGP found at {root} ({len(models)} weight file(s)). "
+                                       "External install under WanGP Community License 2.0.") if has_weights else
+                                      (f"WanGP found at {root}, but no model checkpoint files were detected in {checkpoints}."),
+                            detail_fr=(f"WanGP détecté sur {root} ({len(models)} fichier(s) de poids). "
+                                       "Installation externe sous WanGP Community License 2.0.") if has_weights else
+                                      (f"WanGP détecté sur {root}, mais aucun fichier de poids n'a été détecté dans {checkpoints}."))
 
     def capabilities(self) -> dict:
         return {"start_end_frames": True, "extend": True, "audio": True, "lip_sync": False,

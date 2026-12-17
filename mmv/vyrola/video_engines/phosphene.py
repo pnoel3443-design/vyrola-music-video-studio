@@ -179,7 +179,8 @@ class PhospheneEngine(VideoEngine):
                                     message_en=status.detail_en, message_fr=status.detail_fr)
         quality = request.quality if request.quality in ("quick", "balanced", "standard", "high") \
             else {"fast": "quick", "ultra": "high"}.get(request.quality, request.quality)
-        width, height = _parse_resolution(request.resolution, request.seconds)
+        width, height = _parse_resolution(request.resolution, request.seconds,
+                                          width=request.width, height=request.height, aspect=request.aspect)
         form = {
             "mode": mode or ("i2v" if request.start_image else "t2v"),
             "prompt": request.prompt,
@@ -305,7 +306,23 @@ class PhospheneEngine(VideoEngine):
         return code == 200
 
 
-def _parse_resolution(resolution: str, seconds: float) -> tuple[int, int]:
-    presets = {"480p": (864, 480), "720p": (1280, 720), "1080p": (1280, 720), "4k": (1280, 720)}
-    width, height = presets.get((resolution or "720p").lower(), (1280, 720))
-    return _round32(width), _round32(height)
+def _parse_resolution(resolution: str, seconds: float, *,
+                      width: int = 0, height: int = 0, aspect: str = "") -> tuple[int, int]:
+    if width > 0 and height > 0:
+        return _round32(width), _round32(height)
+    raw = (resolution or "720p").strip().lower()
+    if "x" in raw:
+        try:
+            w_s, h_s = raw.split("x", 1)
+            return _round32(int(w_s)), _round32(int(h_s))
+        except ValueError:
+            pass
+    asp = (aspect or "16:9").strip()
+    by_aspect = {
+        "16:9": {"480p": (864, 480), "720p": (1280, 704), "1080p": (1280, 704), "4k": (1280, 704)},
+        "9:16": {"480p": (480, 864), "720p": (704, 1280), "1080p": (704, 1280), "4k": (704, 1280)},
+        "1:1":  {"480p": (576, 576), "720p": (768, 768),  "1080p": (768, 768),  "4k": (768, 768)},
+        "4:5":  {"480p": (512, 640), "720p": (704, 896),  "1080p": (704, 896),  "4k": (704, 896)},
+    }
+    w, h = by_aspect.get(asp, by_aspect["16:9"]).get(raw, (1280, 704))
+    return _round32(w), _round32(h)

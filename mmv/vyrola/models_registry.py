@@ -20,13 +20,13 @@ MODEL_REGISTRY = [
         "families": ["mac_apple_silicon"],
         "function_en": "Fast text-to-video (480p, 3-step INT8 QAD, T2V-only)",
         "function_fr": "Texte vers vidéo rapide (480p, INT8 QAD 3 étapes, T2V uniquement)",
-        "size_gb": 1.4, "license": "Apache-2.0 (verify HF card)",
-        "commercial_status": "verify",
+        "size_gb": 13.4, "dit_gb": 1.5, "license": "Apache-2.0 (HF card verified Dec 2026)",
+        "commercial_status": "ok",
         "compat_en": "Apple Silicon Mac (macOS 14+, 16 GB+ unified memory)",
         "compat_fr": "Mac Apple Silicon (macOS 14+, 16 Go+ mémoire unifiée)",
-        "memory_gb": 16, "disk_gb": 4,
-        "test_status": "not_tested",
-        "install_cmd": "hf download FastVideo/FastMetal-1.3B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-1.3B-QAD",
+        "memory_gb": 16, "disk_gb": 16,
+        "test_status": "cli_tested_mac_m2",
+        "install_cmd": "hf download FastVideo/FastMetal-1.3B-QAD --local-dir ~/AI-ENGINES/models/fastmetal/FastMetal-1.3B-QAD",
     },
     {
         "id": "fastmetal_5b_qad",
@@ -34,15 +34,15 @@ MODEL_REGISTRY = [
         "engine": "fastmetal",
         "repo": "FastVideo/FastMetal-5B-QAD",
         "families": ["mac_apple_silicon"],
-        "function_en": "Higher-quality text-to-video (704p, 3-step INT8 QAD, optional RIFE)",
-        "function_fr": "Texte vers vidéo haute qualité (704p, INT8 QAD 3 étapes, RIFE optionnel)",
-        "size_gb": 4.9, "license": "Apache-2.0 (verify HF card)",
-        "commercial_status": "verify",
+        "function_en": "Higher-quality text-to-video (480p/704p, 3-step INT8 QAD, T2V-only, optional RIFE)",
+        "function_fr": "Texte vers vidéo haute qualité (480p/704p, INT8 QAD 3 étapes, T2V seul, RIFE optionnel)",
+        "size_gb": 19.5, "dit_gb": 5.3, "license": "Apache-2.0 (HF card verified Dec 2026)",
+        "commercial_status": "ok",
         "compat_en": "Apple Silicon Mac (macOS 14+, 16 GB+ unified memory)",
         "compat_fr": "Mac Apple Silicon (macOS 14+, 16 Go+ mémoire unifiée)",
-        "memory_gb": 16, "disk_gb": 10,
-        "test_status": "not_tested",
-        "install_cmd": "hf download FastVideo/FastMetal-5B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-5B-QAD",
+        "memory_gb": 16, "disk_gb": 22,
+        "test_status": "cli_tested_mac_m2",
+        "install_cmd": "hf download FastVideo/FastMetal-5B-QAD --local-dir ~/AI-ENGINES/models/fastmetal/FastMetal-5B-QAD",
     },
     {
         "id": "fastmetal_14b_qad",
@@ -50,15 +50,62 @@ MODEL_REGISTRY = [
         "engine": "fastmetal",
         "repo": "FastVideo/FastMetal-14B-QAD",
         "families": ["mac_apple_silicon"],
-        "function_en": "Flagship 14B text-to-video (480p, T2V-only)",
-        "function_fr": "Texte vers vidéo 14B (480p, T2V uniquement)",
-        "size_gb": 14.0, "license": "Apache-2.0 (verify HF card)",
-        "commercial_status": "verify",
+        "function_en": "Flagship 14B text-to-video (480p, T2V-only, experimental — see FastVideo #2016)",
+        "function_fr": "Texte vers vidéo 14B (480p, T2V seul, expérimental — voir FastVideo #2016)",
+        "size_gb": 40.0, "dit_gb": 15.0, "license": "Apache-2.0 (HF card verified Dec 2026)",
+        "commercial_status": "ok",
         "compat_en": "Apple Silicon Mac (macOS 14+, 36 GB+ unified memory required)",
         "compat_fr": "Mac Apple Silicon (macOS 14+, 36 Go+ mémoire unifiée requis)",
-        "memory_gb": 36, "disk_gb": 22,
+        "memory_gb": 36, "disk_gb": 46,
         "test_status": "not_tested",
-        "install_cmd": "hf download FastVideo/FastMetal-14B-QAD --local-dir ~/vyrola-engines/models/fastmetal/FastMetal-14B-QAD",
+        "install_cmd": "hf download FastVideo/FastMetal-14B-QAD --local-dir ~/AI-ENGINES/models/fastmetal/FastMetal-14B-QAD",
+    },
+    {
+        "id": "z_image_turbo",
+        "name": "Z-Image-Turbo (6B T2I, mflux/Diffusers)",
+        "engine": "mflux",
+        "repo": "Tongyi-MAI/Z-Image-Turbo",
+        "families": ["mac_apple_silicon", "workstation", "windows_nvidia"],
+        "function_en": "Fast local text-to-image (8 steps, 4-bit ~5.5 GB MLX)",
+        "function_fr": "Génération d'images locale rapide (8 étapes, 4-bit ~5,5 Go MLX)",
+        "size_gb": 5.5, "license": "Apache-2.0 (HF card verified Dec 2026)",
+        "commercial_status": "ok",
+        "compat_en": "Mac Apple Silicon 16 GB+ (mflux) or NVIDIA 16 GB VRAM",
+        "compat_fr": "Mac Apple Silicon 16 Go+ (mflux) ou NVIDIA 16 Go VRAM",
+        "memory_gb": 10, "disk_gb": 8,
+        "test_status": "not_tested",
+        "install_cmd": "mflux-generate-z-image-turbo --quantize 4 --prompt 'test' --steps 4",
+    },
+    {
+        "id": "flux2_klein_4b",
+        "name": "FLUX.2 [klein] 4B (T2I + Edit, 4B ONLY)",
+        "engine": "mflux",
+        "repo": "black-forest-labs/FLUX.2-klein-4B",
+        "families": ["mac_apple_silicon", "workstation", "windows_nvidia"],
+        "function_en": "Local text-to-image & editing (4 steps, 4-bit ~4.3 GB MLX; 4B is Apache-2.0)",
+        "function_fr": "Génération & édition d'images locale (4 étapes, 4-bit ~4,3 Go MLX ; 4B = Apache-2.0)",
+        "size_gb": 4.3, "license": "Apache-2.0 (4B only; 9B is non-commercial!)",
+        "commercial_status": "ok",
+        "compat_en": "Mac Apple Silicon 16 GB+ (mflux) or NVIDIA 12–16 GB VRAM",
+        "compat_fr": "Mac Apple Silicon 16 Go+ (mflux) ou NVIDIA 12–16 Go VRAM",
+        "memory_gb": 10, "disk_gb": 7,
+        "test_status": "not_tested",
+        "install_cmd": "mflux-generate-flux2 --model flux2-klein-4b --quantize 4 --prompt 'test'",
+    },
+    {
+        "id": "qwen3_tts_1_7b",
+        "name": "Qwen3-TTS 1.7B (FR/EN/10 langs)",
+        "engine": "voice",
+        "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+        "families": ["workstation", "windows_nvidia", "mac_apple_silicon"],
+        "function_en": "Multilingual local TTS (10 languages incl. French; cloning requires consent)",
+        "function_fr": "Synthèse vocale locale multilingue (10 langues dont FR ; clonage soumis à consentement)",
+        "size_gb": 3.8, "license": "Apache-2.0 (HF card verified Dec 2026)",
+        "commercial_status": "ok",
+        "compat_en": "NVIDIA CUDA (8 GB+) or Apple Silicon (experimental)",
+        "compat_fr": "NVIDIA CUDA (8 Go+) ou Apple Silicon (expérimental)",
+        "memory_gb": 6, "disk_gb": 6,
+        "test_status": "not_tested",
     },
     {
         "id": "fastwan21_1_3b",
@@ -178,17 +225,41 @@ def shared_models_dir(home: Path) -> Path:
 
 
 def _is_present_locally(entry: dict, home: Path | None) -> bool:
+    import os
     slug = (entry.get("repo") or "").split("/")[-1]
+    engine = entry.get("engine", "")
+    if not slug:
+        return False
+    # Delegate to verified weight checks for FastMetal & FastWan so empty dirs never look installed.
+    if engine == "fastmetal":
+        try:
+            from .video_engines.fastmetal import scan_local_models
+            return any(m["valid"] and slug.lower() in m["name"].lower() for m in scan_local_models())
+        except Exception:                                     # noqa: BLE001
+            pass
+    if engine == "fastwan":
+        try:
+            from .video_engines.fastwan import find_local_models
+            return any(slug.lower() in n.lower() for n in find_local_models())
+        except Exception:                                     # noqa: BLE001
+            pass
+    user_home = Path.home()
     candidates = [
-        Path.home() / "vyrola-engines" / "models" / "fastmetal" / slug,
-        Path.home() / "vyrola-engines" / "models" / "fastwan" / slug,
-        Path.home() / "FastVideo" / "models" / slug,
+        user_home / "AI-ENGINES" / "models" / "fastmetal" / slug,
+        user_home / "AI-ENGINES" / "models" / "fastwan" / slug,
+        user_home / "AI-ENGINES" / "models" / slug,
+        user_home / "vyrola-engines" / "models" / "fastmetal" / slug,
+        user_home / "vyrola-engines" / "models" / "fastwan" / slug,
+        user_home / "FastVideo" / "models" / slug,
     ]
+    for var in ("VYROLA_FASTMETAL_MODELS", "VYROLA_FASTVIDEO_MODELS"):
+        val = os.environ.get(var, "").strip()
+        if val:
+            candidates.append(Path(val).expanduser() / slug)
     if home:
         candidates.append(shared_models_dir(home) / entry["id"])
-        if slug:
-            candidates.append(shared_models_dir(home) / slug)
-    return any(slug and c.exists() for c in candidates if c.name)
+        candidates.append(shared_models_dir(home) / slug)
+    return any(c.is_dir() and any(c.iterdir()) for c in candidates if c.name)
 
 
 def list_models(home: Path | None = None, *, include_blocked: bool = True) -> dict:

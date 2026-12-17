@@ -289,7 +289,37 @@ def run_diagnostics(home: str | Path | None = None, *, settings: dict | None = N
          f"{ram:.1f} GB RAM ({free_ram or '?'} GB free) — {smart_ram['note_en']}" if ram
          else "RAM size could not be detected."),
     ]
+    # FastVideo / FastMetal isolated repo & checkpoint discovery (including ~/AI-ENGINES)
+    fm_info: dict = {"repo": None, "venv_python": None, "models": [], "av_conflict": None}
+    try:
+        from .video_engines import fastmetal as _fm
+        repo = _fm.find_repo()
+        py = _fm.find_venv_python(repo)
+        fm_info = {
+            "repo": str(repo) if repo else None,
+            "venv_python": str(py) if py else None,
+            "models": _fm.scan_local_models(),
+            "av_conflict": _fm.inspect_venv_av_conflict(py) if py else None,
+        }
+    except Exception:                                         # noqa: BLE001
+        pass
+    report["fastmetal"] = fm_info
+
+    # Optional local image CLI (mflux) & mlx_video
+    report["local_tools"] = {
+        "mflux": bool(shutil.which("mflux-generate-flux2") or shutil.which("mflux-generate-z-image-turbo") or shutil.which("mflux-generate")),
+        "hf_cli": bool(shutil.which("hf") or shutil.which("huggingface-cli")),
+        "uv": bool(shutil.which("uv")),
+    }
+
     report["checks"] = [{"id": cid, "ok": ok, "message_en": msg} for cid, ok, msg in checks]
+    if fm_info.get("av_conflict") and fm_info["av_conflict"].get("both_installed"):
+        report["checks"].append({
+            "id": "fastvideo_av_duplicate",
+            "ok": True,
+            "warning": True,
+            "message_en": fm_info["av_conflict"]["note_en"],
+        })
     report["suggested_actions"] = [
         {"en": smart_ram["note_en"], "fr": smart_ram["note_fr"]},
         {"en": "Run the studio doctor before a first render: python -m mmv.vyrola.diagnostics",

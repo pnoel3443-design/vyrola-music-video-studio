@@ -22,23 +22,28 @@ from mmv.nexora import resources as nx_res
 from mmv.storage import write_json
 
 
-def run_benchmark(home: str | Path, image_path: str | Path, *, seconds: float = 5.0,
+def run_benchmark(home: str | Path, image_path: str | Path | None = None, *, seconds: float = 5.0,
                   engine_name: str = "ffmpeg_motion", fps: int = 24,
                   width: int = 1280, height: int = 720,
+                  prompt: str = "", mode: str = "auto",
                   include_montage_export: bool = False) -> dict:
-    """Run a real benchmark on this machine with measured numbers only."""
+    """Run a real benchmark on this machine with measured numbers only.
+
+    T2V-only engines (such as ``fastmetal``) do NOT require ``image_path``.
+    """
     home = Path(home)
     seconds = max(1.0, min(60.0, float(seconds or 5.0)))
     fps = max(1, min(60, int(fps or 24)))
-    if not Path(image_path).is_file():
-        raise ValueError("A real source image is required for the benchmark")
+    target_name = (engine_name or "ffmpeg_motion").strip().lower()
+    if target_name == "ffmpeg":
+        target_name = "ffmpeg_motion"
+    if target_name != "fastmetal":
+        if not image_path or not Path(image_path).is_file():
+            raise ValueError("A real source image is required for this benchmark engine")
 
     from mmv.vyrola.video_engines import get_engine
     from mmv.vyrola.video_engines.base import GenerationRequest
 
-    target_name = (engine_name or "ffmpeg_motion").strip().lower()
-    if target_name == "ffmpeg":
-        target_name = "ffmpeg_motion"
     engine = get_engine(target_name)
     if not engine:
         raise ValueError(f"Unknown engine for benchmark: {target_name}")
@@ -57,6 +62,8 @@ def run_benchmark(home: str | Path, image_path: str | Path, *, seconds: float = 
     output = bench_dir / f"bench-{target_name}-{int(time.time())}.mp4"
 
     gen_start = time.monotonic()
+    engine_measured: dict = {}
+    cache_hit: bool | None = None
     if target_name == "ffmpeg_motion":
         result = engine.render_clip(image_path, output, seconds=seconds, motion="drift",
                                     fps=fps, width=width, height=height)
@@ -66,9 +73,10 @@ def run_benchmark(home: str | Path, image_path: str | Path, *, seconds: float = 
         render_seconds = float(result["measured"]["render_seconds"])
     else:
         req = GenerationRequest(
-            prompt="Cinematic test benchmark shot, gentle camera push-in, soft daylight",
-            start_image="" if target_name == "fastmetal" else str(image_path),
-            seconds=seconds, resolution=f"{height}p", fps=fps, output=str(output),
+            prompt=prompt or "Cinematic test benchmark shot, gentle camera push-in, soft daylight",
+            start_image="" if target_name == "fastmetal" else (str(image_path) if image_path else ""),
+            seconds=seconds, resolution=f"{width}x{height}", width=width, height=height,
+            fps=fps, mode=mode, output=str(output),
         )
         res = engine.generate(req)
         if not res.ok or not res.outputs or not Path(res.outputs[0]).is_file():
@@ -77,6 +85,8 @@ def run_benchmark(home: str | Path, image_path: str | Path, *, seconds: float = 
         motion_kind = res.motion_kind or "ai"
         resolution = res.resolution or f"{width}x{height}"
         render_seconds = round(time.monotonic() - gen_start, 3)
+        engine_measured = dict(res.measured or {})
+        cache_hit = res.cache_hit
 
     clip_bytes = out_file.stat().st_size
     total_frames = seconds * fps
@@ -111,6 +121,9 @@ def run_benchmark(home: str | Path, image_path: str | Path, *, seconds: float = 
         "output_mb": round(clip_bytes / 1_048_576, 2),
         "peak_rss_mb": nx_res.process_rss_mb(),
         "wall_clock_seconds": wall_clock,
+        "prompt_cache_hit": cache_hit,
+        "run_kind": engine_measured.get("run_kind", "n/a"),
+        "engine_stages": engine_measured,
     }
     benchmark = {
         "engine": engine.name,
