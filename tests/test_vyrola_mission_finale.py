@@ -237,6 +237,14 @@ def test_brand_text_guard_overlay_mockup_and_ffmpeg(tmp_path):
     mock = brand_text.render_screen_mockup(shot, tmp_path / "mock.png", 360, 640, device="laptop")
     assert mock.is_file() and Image.open(mock).size == (360, 640)
 
+    # Verify FFmpeg overlay preserves FULL video duration (not truncated to 1 frame!)
+    raw = tmp_path / "raw.mp4"
+    ffmpeg_motion.FFmpegMotionEngine().render_clip(shot, raw, seconds=2.0, fps=10, width=360, height=640)
+    final = tmp_path / "final.mp4"
+    brand_text.apply_overlays_ffmpeg(raw, [{"path": str(ov), "start": 0.2, "end": 1.8}], final)
+    probe = subprocess.run([ffmpeg_motion._ffmpeg(), "-i", str(final)], capture_output=True, text=True).stderr
+    assert "360x640" in probe and "Duration: 00:00:02.0" in probe, probe
+
     # Apply RGBA overlay onto a real 1s FFmpeg clip
     clip = tmp_path / "base.mp4"
     ffmpeg_motion.FFmpegMotionEngine().render_clip(mock, clip, seconds=1.0, motion="drift", fps=8, width=360, height=640)
@@ -339,3 +347,31 @@ def test_demo_sitevoryx_project_and_api_routes(tmp_path, monkeypatch):
     assert client.get("/api/vyrola/image-gen/status").status_code == 200
     assert client.get("/api/vyrola/engines/fastmetal/cache").status_code == 200
     assert client.post("/api/vyrola/brand-text/check", json={"text": "VORYX", "terms": ["SITEVORYX"]}).json()["corrected"] == "SITEVORYX"
+    rep = client.post("/api/vyrola/install/repair")
+    assert rep.status_code == 200 and rep.json()["ok"] is True
+
+
+def test_phase7_to_9_ui_redesign_and_no_truncation():
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "webapp" / "index.html").read_text(encoding="utf-8")
+    css = (root / "webapp" / "nexora.css").read_text(encoding="utf-8")
+    js = (root / "webapp" / "js" / "home.js").read_text(encoding="utf-8")
+
+    # Woman-with-headphones background removed from active DOM & CSS
+    assert "nx-hero-art" not in html
+    assert "hero-studio.webp" not in css
+
+    # Official VYROLA ULTIMATE markers, 4+1 modes, adaptive preview, export pane, wizard button
+    for marker in [
+        "VYROLA ULTIMATE", "NEXORA AI ENGINE", "nx-device-stage", "nx-aspect-pills",
+        "nx-pane-4", "nx-expert-panel", "nx-wizard-btn", "nx-load-sitevoryx-btn",
+        "MAGIC EXPRESS", "MAGIC TURBO", "MAGIC PREMIUM", "MAGIC CINEMA",
+        "nx-scene-switcher", "nx-live-meta",
+    ]:
+        assert marker in html, f"missing UI marker: {marker}"
+
+    # No scene description truncation bug in home.js
+    assert ".slice(0, 120)" not in js
+    # No cropping inside player
+    assert "object-fit: contain" in css
+

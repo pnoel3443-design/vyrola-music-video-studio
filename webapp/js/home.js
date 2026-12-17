@@ -734,7 +734,7 @@ function renderRenders() {
     const stateTxt = existing
       ? `✅ ${fr() ? "terminée" : "done"}${existing.isAi ? " (IA)" : " (caméra)"}`
       : `⏳ ${fr() ? "en attente" : "pending"}`;
-    // Full non-truncated scene description (fixes prior .slice(0, 120) truncation bug).
+    // Full non-truncated scene description (no character cutoff).
     card.innerHTML = `<div class="head"><b>${esc(scene.number ?? scene.index + 1)}</b><span data-state>${stateTxt}</span></div>
       ${stratTag}
       <p>${esc(scene.action || scene.title || "")}</p>`;
@@ -931,7 +931,7 @@ async function assembleMontage() {
     if ($("#nx-subtitles")?.value === "on") {
       for (const scene of state.scenario?.scenes || []) {
         const line = (scene.narration || scene.lyrics_excerpt || scene.action || "").trim();
-        if (line) subtitles.push({ start: scene.start_second || 0, end: scene.end_second || 4, text: line.slice(0, 120) });
+        if (line) subtitles.push({ start: scene.start_second || 0, end: scene.end_second || 4, text: line.trim() });
       }
     }
 

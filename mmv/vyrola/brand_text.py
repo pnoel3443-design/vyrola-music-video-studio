@@ -397,7 +397,7 @@ def apply_overlays_ffmpeg(
         end = o.get("end")
         enable = f":enable='between(t,{start:.3f},{float(end):.3f})'" if end is not None else f":enable='gte(t,{start:.3f})'"
         nxt = f"[v{i}]"
-        filters.append(f"{cur}[{i}:v]overlay=0:0:shortest=1{enable}{nxt}")
+        filters.append(f"{cur}[{i}:v]overlay=0:0:eof_action=repeat{enable}{nxt}")
         cur = nxt
     cmd += ["-filter_complex", ";".join(filters), "-map", cur, "-map", "0:a?",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",

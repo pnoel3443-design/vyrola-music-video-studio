@@ -1,42 +1,35 @@
-# VYROLA — Rapport de benchmark (Phase 20 — 17 décembre 2026)
+# VYROLA ULTIMATE — Rapport de benchmarks (MISSION FINALE)
 
-> **Règle d'honnêteté** : aucun chiffre ci-dessous n'est inventé. Les mesures VYROLA
-> proviennent exclusivement de la machine sandbox exécutée. Les chiffres éditeurs
-> (FastVideo / FastMetal) sont indiqués séparément et **ne constituent pas** une
-> validation VYROLA.
+> **Règle d'honnêteté** : aucun chiffre n'est inventé. Les mesures sandbox Linux CPU/FFmpeg et les mesures Mac M2 fournies par l'utilisateur sont strictement séparées.
 
-## 1. Corrections mathématiques (`8c80615`)
+## 1. Mesures RÉELLES sandbox Linux x86_64 (CPU, FFmpeg `9.0.2`)
+- **Date** : 17 décembre 2026
+- **Hôte** : `Linux-6.1.158+-x86_64-with-glibc2.36`, Python `3.11.2`, `ffmpeg-linux-x86_64-v9.0.2` (imageio-ffmpeg), 0 GPU.
+- **Protocole** : clip `3.00 s` @ `24 fps` (`zoom_in`, `FFmpegMotionEngine`) + overlay PNG RGBA (`SITEVORYX` + titre + CTA) via `brand_text.apply_overlays_ffmpeg` (`0.2s–2.8s`, `eof_action=repeat`).
 
-- **`mmv/vyrola/benchmark.py`** : `_estimate()` divisait `video_seconds` directement par `measured_fps` (images/seconde) sans multiplier par `output_fps` (**sous-estimation ×24** corrigée). Le moteur demandé est désormais respecté (plus de `FFmpegMotionEngine() if ... else FFmpegMotionEngine()`). Les étapes sont mesurées séparément (`detect`, `render`, `montage`, `export`, `peak_rss_mb`, `wall_clock`) avec projections sur **5, 15, 30, 60 et 180 s**.
-- **`mmv/vyrola/estimates.py`** : les tarifs `CATALOG` WaveSpeed/Seedance/Wan 2.6 sont **par seconde de sortie** (cf. `seedance.py::cost_for`), et non par plan de 4 s (**sous-estimation ×4** corrigée : ex. `seedance_2_5` 1080p 60 s = `54,00` au lieu de `13,50`).
+| Format | Résolution | Rendu clip | Taille clip | Composition overlay | Taille finale | Durée vérifiée | Dimensions OK |
+|---|---|---|---|---|---|---|---|
+| `9:16` | `720×1280` | **0.31 s** | `5 367 B` | **0.28 s** | `16 835 B` | `00:00:03.00` | ✅ |
+| `16:9` | `1280×720` | **0.31 s** | `15 426 B` | **0.27 s** | `24 149 B` | `00:00:03.00` | ✅ |
+| `4:5` | `720×900` | **0.22 s** | `4 821 B` | **0.20 s** | `16 491 B` | `00:00:03.00` | ✅ |
+| `1:1` | `720×720` | **0.20 s** | `11 674 B` | **0.18 s** | `21 173 B` | `00:00:03.00` | ✅ |
 
-## 2. Mesures réelles VYROLA (sandbox Arena — `Validé réellement`)
+- **Construction complète démo `SITEVORYX` (`9:16`, 5 scènes, `render_clips=True`)** : **0.78 s** (`5/5` aperçus générés, SRT `600 B`).
+- **Clip long 10 s `1280×720` @ `24 fps` (avant/après suppression de `-loop 1`)** : `>120 s` (timeout) → **0.78 s** (`13 848 B`, `rc=0`).
 
-- **Machine** : Linux x86_64 (`6.1.158+`), Intel Xeon @ 2,60 GHz (2 threads), 3,8 Go RAM (3,51 Go libres), **aucun GPU**, FFmpeg `imageio-ffmpeg` (`ffmpeg-linux-x86_64-v9.0.2`), Python 3.11.2.
-- **Test** : `ffmpeg_motion` (`is_ai_video: false`, **animation caméra, pas vidéo IA**), 5,0 s, `1280×720` @ 24 fps, image PNG unie.
+## 2. Mesures de référence fournies par l'utilisateur — Mac M2 (16 Go RAM unifiée)
+*(Non ré-exécutées dans le sandbox Linux ; le pic MLX `GiB` ne correspond pas à la RAM système totale.)*
 
-| Étape mesurée | Valeur réelle |
-|---|---|
-| Détection moteur (`detect_seconds`) | **0,039 s** |
-| Rendu clip 5 s 720p (`render_seconds`) | **1,770 s** (67,8 fps · facteur temps réel 0,354) |
-| Montage + générique (`montage_seconds`) | **1,106 s** |
-| Export 16:9 720p `veryfast` (`export_seconds`) | **0,624 s** |
-| Total mur (`wall_clock_seconds`) | **3,542 s** |
-| Mémoire RSS pic processus Python (`peak_rss_mb`) | **31,9 Mio** |
+| Modèle FastMetal | Résolution / frames | Variante | Wall-clock | Enc. texte UMT5 | Denoise | VAE / TAEHV | Pic MLX |
+|---|---|---|---|---|---|---|---|
+| `1.3B-QAD` (`13.40 Go`) | `640×352`, 33f @ 16fps | Wan VAE | `277.50 s` | — | — | — | — |
+| `1.3B-QAD` | `640×352`, 33f @ 16fps | TAEHV (caché) | `56.84 s` | — | — | — | — |
+| `1.3B-QAD` | `640×352`, 33f @ 16fps | RIFE + TAEHV | `35.73 s` | — | — | — | — |
+| `1.3B-QAD` | `640×352`, 33f @ 16fps | Fast Spatial *(dégradé)* | `12.24 s` | — | — | — | — |
+| `1.3B-QAD` | `640×352`, 33f @ 16fps | REFINE | `45.60 s` | — | — | — | — |
+| `5B-QAD` (`19.52 Go`) | `640×352` | TAEHV | `127.55 s` | `89.664 s` | `29.095 s` | `2.281 s` | `5.994 GiB` |
+| `5B-QAD` | `1280×704` | TAEHV | `243.54 s` | `91.288 s` | `138.474 s` | `2.784 s` | `7.514 GiB` |
 
-- **Projections FFmpeg (`±40 %`, extrapolation linéaire — PAS une garantie)** :
-  - 5 s : `1,3–2,9 s` (médiane 1,8 s)
-  - 15 s : `3,8–8,8 s` (médiane 5,3 s)
-  - 30 s : `7,6–17,7 s` (médiane 10,6 s)
-  - 60 s : `15,2–35,4 s` (médiane 21,2 s)
-  - 180 s : `45,5–106,2 s` (médiane 63,7 s)
-
-- **Détection registre unifié (`mmv.nexora.engine.aggregate_status`)** : `0,064 s` à froid · `0,001 s` en cache (contre 576 sondes non cachées avant Phase 6).
-
-## 3. Benchmarks IA non exécutés ici (`Implémenté mais non testé`)
-
-À exécuter sur matériel réel via `tools/validate-local-mac.sh` (Mac Apple Silicon) et `tools/validate-local-windows.ps1` (Windows) :
-- **FastMetal-QAD** (1.3B / 5B / 14B) sur M1/M2/M3/M4 (5/15/30/60/180 s)
-- **FastWan / FastWan-QAD FP8** sur RTX 30xx/40xx/50xx Linux/WSL2
-- **Phosphene LTX-2.5** (macOS) & **WanGP** (Windows NVIDIA/AMD)
-- **Voix TTS** (`say`, Windows SAPI, Piper, Kokoro-ONNX) & **upscale 4K**
+## 3. Benchmarks à lancer en local
+- Mac M2 : `./tools/validate-local-mac.sh` (puis `VYROLA_BENCH_SECOND_RUN=1 ./tools/validate-local-mac.sh` pour comparer `new_prompt` vs `cached_prompt` et le pré-encodage batch UMT5-XXL).
+- Windows : `.\tools\validate-local-windows.ps1`.

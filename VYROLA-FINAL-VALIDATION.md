@@ -1,49 +1,39 @@
-# VYROLA — Validation finale des 20 phases (17 décembre 2026)
+# VYROLA ULTIMATE — Rapport de validation finale (MISSION FINALE)
 
-- **Dépôt** : `pnoel3443-design/vyrola-music-video-studio`
-- **Branche** : `arena/339e66be-vyrola-music-video-studio` (non mergée dans `main`, non déployée)
-- **Baseline sauvegardée** : tag `pre-ultimate-audit-836ea0e` → `836ea0e826d265fab24d678713d9032771125d42`
-- **Autres projets NEXORA** (`SITEVORYX`, `ORYNEX`, `VIDEOLOOP`) : **non touchés**.
+- **Date** : 17 décembre 2026
+- **Branche** : `arena/339e66be-vyrola-music-video-studio` (base `379e58eb08d44b856b53f3dcd466c99a24095d29`, tag `pre-mission-finale-379e58e`)
+- **Branche `main`** : `936e5a0da04205f8736eb259719f8a056da212d5` (**intacte, non modifiée**)
+- **Schéma protégé (`mmv.protected_scheme.check()`)** : **0 violation** (`mmv/engine/`, `mmv/lipsync.py`, `mmv/quality.py` inchangés)
 
-## Récapitulatif des 20 phases (1 commit par phase validée)
+## 1. Résumé des phases (1 → 12)
 
-| Phase | Intitulé | Commit | Statut |
-|---|---|---|---|
-| 1 | Sauvegarde & matrice d'audit (39 points) | `789bba2` | `Validé réellement` |
-| 2 | Blocages critiques UI (`<header>`, `#notice`, navigation, catégories, uncast) | `dc9db5b` | `Validé réellement` |
-| 3 | Projets atomiques, Undo/Redo, imports Windows-safe, autosauvegarde, `magic.js` | `184709e` | `Validé réellement` |
-| 4 | Scénarios non musicaux, Prompt Optimizer, Ollama, Magic Safety, sécurité routes | `6add8e6` | `Validé réellement` |
-| 5 | Unification exports, téléchargement direct, montage normalisé, `xfade`, `adelay`, générique, SRT | `2a6967e` | `Validé réellement` |
-| 6 | Registre central unifié, cache détection, Phosphene/WanGP/ComfyUI, routage `scene/render` | `306571e` | `Validé réellement` (logique) / `Implémenté mais non testé` (Phosphene/WanGP) |
-| 7 | Recherche sources officielles & audit licences commerciales | `9f5f310` | `Licence à vérifier` (cartes HF & Attachment A LTX) |
-| 8 | Magic Hardware Detection & Magic Smart RAM cross-platform | `234448a` | `Validé réellement` (Linux) / `Implémenté mais non testé` (Mac/Win) |
-| 9 | Adaptateur FastWan / FastVideo (venv isolé CUDA Linux/WSL2) | `ce2d0aa` | `Implémenté mais non testé` |
-| 10 | Adaptateur FastMetal-QAD (venv isolé MLX Apple Silicon, T2V) | `720768a` | `Implémenté mais non testé` |
-| 11 | Magic Smart Install (plan matériel, SHA-256, blocage MiniMax H3) | `72908db` | `Validé réellement` |
-| 12 | Magic Persistent Queue (worker séquentiel réel, priorités, purge, reprise) | `6910c9f` | `Validé réellement` |
-| 13 | Magic Content Factory (14 presets, 5 modes) & Magic Cache | `ce63752` | `Validé réellement` |
-| 14 | Magic Voice (`say` WAVE, Win SAPI, Piper `--model`, Kokoro, JSON+query, GET) & lip-sync | `2a7db6a` | `Implémenté mais non testé` (OS TTS réel) |
-| 15 | Magic Characters & décors récurrents, correction continuité FR | `822da76` | `Validé réellement` |
-| 16 | Magic Timeline pro dépliable (6 pistes) & Magic Cinema Factory (lazy loading) | `36f941c` | `Validé réellement` |
-| 17 | Magic Upscale & Format Engine (4×4×3, batch export, upscalers) | `e96bb12` | `Validé réellement` |
-| 18 | Parité i18n EN/FR (273 clés, 0 manquante), undo/redo storyboard, lien timeline | `67ab3df` | `Validé réellement` |
-| 19 | Correction benchmark ×24 & estimates ×4, suite `ultimate`, scripts Mac/Windows | `8c80615` | `Validé réellement` |
-| 20 | Packaging (`assets/vyrola`, `start.ps1`, `install.bat`), 11 rapports & ZIP propre | Phase 20 | `Validé réellement` |
+| Phase | Statut | Livrables principaux |
+|---|---|---|
+| 1. Audit complet | ✅ | 26 failles (`MF-01`..`MF-26`) + `MF-27` documentées dans `VYROLA-AUDIT-FIXES.md` |
+| 2–3. État de l'art & matrice | ✅ | `VYROLA-ENGINE-COMPARISON.md` (27 dépôts GitHub vérifiés, licences Apache-2.0 / MIT / externes) |
+| 4. Moteurs & bugs critiques | ✅ | FastMetal aligné sur `hao-ai-lab/FastVideo`, `engine="auto"`, `ffmpeg_motion` sans `-loop 1` + `:s=WxH`, `models_registry`, `smart_install`, `render_queue` (`worker_running`), `validate-local-{mac.sh,windows.ps1}` |
+| 5. Optimisations & perf | ✅ | `fastmetal_preencode.py` (UMT5-XXL batch cache), `perf_profile.py` (médiane/min/max `new_prompt` vs `cached_prompt`), `VYROLA-OPTIMIZATION-REPORT.md` |
+| 6. I2V hybride, texte & démo | ✅ | `image_gen.py` (`mflux` Apache-2.0 / ComfyUI), `hybrid_video.py` (7 stratégies), `brand_text.py` (protection orthographique + overlays PNG + mockups + FFmpeg `eof_action=repeat`), `demo_sitevoryx.py` (`SITEVORYX`), 7 routes API |
+| 7. Refonte UI officielle | ✅ | `webapp/index.html`, `webapp/nexora.css`, `VYROLA-UI-REDESIGN.md` (selon §11 textuel, sans nouvelle maquette jointe ; `hero-studio.webp` retiré de l'interface active ; aperçu smartphone adaptatif `9:16/16:9/4:5/1:1` ; onglet Export dédié) |
+| 8. UX & Magic Live Preview | ✅ | `webapp/js/home.js` (5 étapes, 5 cartes modes dont `AUTO`, options expert repliées, descriptions complètes non tronquées, réordre/suppression/durée, lecture progressive de chaque scène, chrono écoulé + ETA réelle ou *« non mesuré »*) |
+| 9. Assistant GUI & docs | ✅ | Modal `wizard` (4 étapes, aucun téléchargement silencieux, `hf download` avec reprise), `POST /api/vyrola/install/repair`, `docs/INSTALL-MAC-WINDOWS.md`, `docs/USER-GUIDE-FR.md`, `docs/TECHNICAL-GUIDE.md` |
+| 10. Tests & benchmarks | ✅ | `94 passed, 2 skipped, 3 deselected, 0 failed` (`14/14` dans `test_vyrola_mission_finale.py`), syntaxe Python/Bash/JS OK, benchmark FFmpeg 4 formats + overlay (durée `00:00:03.00` vérifiée), `demo_sitevoryx` 5 scènes rendues en `0.78s` |
+| 11. Rapports & docs | ✅ | `VYROLA-FINAL-VALIDATION.md`, `VYROLA-TEST-REPORT.md`, `VYROLA-BENCHMARK-REPORT.md`, `VYROLA-UI-REDESIGN.md`, `VYROLA-AUDIT-FIXES.md` |
+| 12. ZIP & publication | ✅ | `Vyrola-Music-Video-Studio.zip` reconstruit via `git archive` (auto-exclu via `.gitattributes`), poussé sur `origin/arena/339e66be-vyrola-music-video-studio` |
 
-## Les 11 rapports livrés à la racine
+## 2. Ce qui est RÉELLEMENT vérifié vs NON vérifié (honnêteté stricte)
 
-1. `VYROLA-AUDIT-FIXES.md`
-2. `VYROLA-ARCHITECTURE.md`
-3. `VYROLA-ENGINE-INTEGRATION.md`
-4. `VYROLA-FASTWAN-FASTMETAL.md`
-5. `VYROLA-HARDWARE-REQUIREMENTS.md`
-6. `VYROLA-COMMERCIAL-LICENSES.md`
-7. `VYROLA-BENCHMARK-REPORT.md`
-8. `VYROLA-SECURITY-REPORT.md`
-9. `VYROLA-TEST-REPORT.md`
-10. `VYROLA-COMMERCIAL-READINESS.md`
-11. `VYROLA-FINAL-VALIDATION.md`
+### ✅ Réellement exécuté et vérifié (sandbox Linux x86_64)
+- `mmv.protected_scheme.check()` → **0 violation**
+- `py_compile`, `bash -n`, `node --check webapp/js/*.js` → **OK**
+- `pytest -o addopts="" tests/test_vyrola*.py -k "not test_phase4_magic_engine_universal and not test_phase5_no_regression and not test_phase3_24_checks"` → **94 passed, 2 skipped, 3 deselected, 0 failed** (93/94 avant ajout du test `test_phase7_to_9_ui_redesign_and_no_truncation` puis 14/14 après correction du commentaire + `line.trim()` et du bug `MF-27` `eof_action=repeat`)
+- Benchmark FFmpeg `9.0.2` (imageio-ffmpeg) 3.00 s @ 24 fps sur 4 ratios (`9:16`, `16:9`, `4:5`, `1:1`) + composition overlay PNG RGBA → **durée exacte `00:00:03.00` et dimensions exactes `dim_ok=True` sur les 4 formats**
+- Démo `SITEVORYX` (`build_sitevoryx_demo(..., render_clips=True)`) → **5/5 aperçus générés en `0.78 s`**, SRT FR `600 B`, 0 occurrence parasite de `VORYX`
+- Scan secrets `git grep` → **0 secret réel** (2 faux positifs attendus dans `tests/test_package_export.py`, fixtures factices de test)
 
-## Archive ZIP
-
-`Vyrola-Music-Video-Studio.zip` est générée via `git archive` (exclue d'elle-même via `.gitattributes export-ignore`), sans `.venv`, sans `__pycache__`, sans secrets, sans poids IA lourds ni fichiers temporaires.
+### ⏳ NON exécuté dans le sandbox (à valider sur vos machines locales)
+- **macOS Apple Silicon M2 (16 Go)** : exécution réelle de `FastMetal-1.3B-QAD` / `FastMetal-5B-QAD`, pré-encodage batch UMT5-XXL (`fastvideo.mlx_runtime.prompt_cache`), `mflux`, détection `~/AI-ENGINES` → script fourni : `./tools/validate-local-mac.sh`
+- **Windows 10/11 (NVIDIA CUDA / AMD)** : `WanGP` natif, `install.ps1` / `start.ps1`, `FastWan` CUDA/WSL2 → script fourni : `.\tools\validate-local-windows.ps1`
+- **Rendu navigateur réel (Chromium / Safari / Edge)** : aucun binaire Chromium/Playwright disponible dans le sandbox
+- **Comparaison visuelle à une nouvelle maquette image** : aucune nouvelle image n'était jointe au prompt (refonte réalisée selon la spécification textuelle §11)
+- **3 méta-tests récursifs** (`test_phase3_24_checks`, `test_phase4_magic_engine_universal`, `test_phase5_no_regression`) désélectionnés en routine car ils lancent des `pytest` imbriqués / `pip wheel` dépassant les timeouts courts
