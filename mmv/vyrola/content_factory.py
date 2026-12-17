@@ -18,7 +18,7 @@ from .video_engines import CREATION_MODES
 PRESETS = {
     "tiktok": {"label_fr": "TikTok (9:16)", "label_en": "TikTok (9:16)", "aspect": "9:16",
                "duration": 30, "scene_seconds": 5, "project_type": "social", "style": "cinematic",
-               "tags_fr": ["#tiktok", "#pourtoi", "#video", "#vyrola"], "tags_en": ["#tiktok", "#fyp", "#video", "#vyrola"]},
+               "tags_fr": ["#tiktok", "#decouverte", "#video"], "tags_en": ["#tiktok", "#discover", "#video"]},
     "shorts": {"label_fr": "YouTube Shorts (9:16)", "label_en": "YouTube Shorts (9:16)", "aspect": "9:16",
                "duration": 30, "scene_seconds": 5, "project_type": "social", "style": "photorealistic",
                "tags_fr": ["#shorts", "#youtube", "#creation"], "tags_en": ["#shorts", "#youtube", "#creator"]},
@@ -57,7 +57,7 @@ PRESETS = {
                    "tags_fr": ["#courtmetrage", "#cinema", "#film"], "tags_en": ["#shortfilm", "#cinema", "#film"]},
     "cinema": {"label_fr": "Film / Long format", "label_en": "Feature Film", "aspect": "16:9",
                "duration": 300, "scene_seconds": 6, "project_type": "short_film", "style": "cinematic",
-               "tags_fr": ["#cinema", "#film", "#vyrola"], "tags_en": ["#cinema", "#film", "#vyrola"]},
+               "tags_fr": ["#cinema", "#film", "#realisation"], "tags_en": ["#cinema", "#film", "#filmmaking"]},
 }
 
 
@@ -162,15 +162,19 @@ def create_content_package(
             narration_parts.append(narr)
             subtitles.append({"start": sc["start_second"], "end": sc["end_second"], "text": narr})
 
-    base_tags = list(p["tags_en"] if lang == "en" else p["tags_fr"])
-    for tag in _extract_topic_tags(title, description):
-        if tag not in base_tags:
-            base_tags.append(tag)
-    hashtags = base_tags[:10]
-    if lang == "en":
-        post_desc = f"{title or 'New video'} — {description.strip() or 'Created locally with VYROLA Studio.'}\n\n{' '.join(hashtags)}"
-    else:
-        post_desc = f"{title or 'Nouvelle vidéo'} — {description.strip() or 'Créé localement avec VYROLA Studio.'}\n\n{' '.join(hashtags)}"
+    from . import publish_copy
+    plat_map = {
+        "tiktok": "tiktok", "shorts": "youtube", "youtube": "youtube",
+        "instagram_reel": "instagram", "instagram_post": "instagram",
+        "facebook": "instagram", "pub": "instagram",
+    }
+    copy_pkg = publish_copy.generate_publish_copy(
+        brief=description, title=title,
+        platform=plat_map.get(preset.lower(), "youtube"),
+        language=lang, use_ollama=False,
+    )
+    hashtags = copy_pkg["hashtags"]
+    post_desc = f"{copy_pkg['description']}\n\n{copy_pkg['hashtags_text']}".strip()
 
     return {
         "preset": preset,

@@ -175,6 +175,10 @@ class ExportBody(BaseModel):
     dry_run: bool = False
     ai_generated: bool = True
     attested: bool = False
+    allow_partial: bool = False
+    expected_scenes: int | None = None
+    rendered_scenes: int | None = None
+    watermark: dict | None = None
 
 
 def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
@@ -729,6 +733,12 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
                 "automatique n'est pas disponible sur cette machine). / Confirm you have "
                 "watched the video before export (automatic visual moderation is not "
                 "available on this machine).")
+        if (value.expected_scenes is not None and value.rendered_scenes is not None
+                and value.rendered_scenes < value.expected_scenes and not value.allow_partial and not value.dry_run):
+            raise ValueError(
+                f"Export partiel bloqué : {value.rendered_scenes}/{value.expected_scenes} scène(s) rendue(s). "
+                "Terminez le rendu ou cochez « Autoriser l'export partiel »."
+            )
         if value.aspect not in ASPECTS:
             raise ValueError(f"Unknown aspect — choose one of {', '.join(ASPECTS)}")
         quality = normalize_quality(value.quality)
@@ -741,9 +751,19 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
             raise ValueError("Source video not found")
         export_dir = store.home / "vyrola" / "exports"
         export_dir.mkdir(parents=True, exist_ok=True)
+        wm_cfg = None
+        if isinstance(value.watermark, dict) and value.watermark.get("enabled"):
+            wm_cfg = dict(value.watermark)
+            logo_file = str(wm_cfg.pop("logo_file", "") or "").strip()
+            if logo_file:
+                wm_cfg["logo_path"] = str(image_direct.resolve_image(store.home, logo_file))
+            elif wm_cfg.get("logo_path"):
+                wm_cfg["logo_path"] = str(inside(store.home, str(wm_cfg["logo_path"])))
+            _safety_guard(str(wm_cfg.get("text") or ""), stage="export")
         target = export_dir / f"{source.stem}-{value.aspect.replace(':', 'x')}-{quality}.mp4"
         result = export_clip(source, target, value.aspect, quality,
                              fit=value.fit, fps=value.fps,
+                             watermark_config=wm_cfg,
                              ffmpeg=_ffmpeg_exe(), dry_run=value.dry_run)
         result["output"] = str(Path(result["output"]).name)
         result["download_url"] = f"/api/vyrola/exports/{result['output']}?download=true"
@@ -1451,11 +1471,154 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         if not attested and not dry_run:
             raise ValueError("Confirmez avoir regardé la vidéo avant l'export groupé.")
         src = inside(store.home, source_rel)
+        wm_cfg = None
+        if isinstance(value.get("watermark"), dict) and value["watermark"].get("enabled"):
+            wm_cfg = dict(value["watermark"])
+            lf = str(wm_cfg.pop("logo_file", "") or "").strip()
+            if lf:
+                wm_cfg["logo_path"] = str(image_direct.resolve_image(store.home, lf))
+            elif wm_cfg.get("logo_path"):
+                wm_cfg["logo_path"] = str(inside(store.home, str(wm_cfg["logo_path"])))
+            _safety_guard(str(wm_cfg.get("text") or ""), stage="export")
         return upscale.batch_export(
             src, store.home / "vyrola" / "exports",
             list(value.get("specs") or []),
             fast_preset=bool(value.get("fast_preset", False)),
+            watermark_config=wm_cfg,
             dry_run=dry_run,
+        )
+
+    @app.post("/api/vyrola/publish-copy")
+    def publish_copy_route(value: dict) -> dict:
+        """Editorial publish copy (title, hook, description, hashtags) — never forced #VYROLA."""
+        from mmv.vyrola import publish_copy
+        return publish_copy.generate_publish_copy(
+            brief=str(value.get("brief") or ""),
+            title=str(value.get("title") or ""),
+            platform=str(value.get("platform") or "youtube"),
+            language=str(value.get("language") or "fr"),
+            tone=str(value.get("tone") or "editorial"),
+            use_ollama=bool(value.get("use_ollama", True)),
+            ollama_model=value.get("ollama_model") or None,
+        )
+
+    @app.post("/api/vyrola/watermark/schedule")
+    def watermark_schedule_route(value: dict | None = None) -> dict:
+        """Preview watermark placement schedule across a clip duration."""
+        from mmv.vyrola import watermark as wm_mod
+        body = value or {}
+        return {
+            "modes": list(wm_mod.WATERMARK_MODES),
+            "positions": list(wm_mod.POSITIONS),
+            "schedule": wm_mod.build_schedule(
+                str(body.get("mode") or "fixed"),
+                position=str(body.get("position") or "bottom_right"),
+                duration=float(body.get("duration") or 10.0),
+                interval_s=float(body.get("interval_s") or 3.0),
+                seed=int(body.get("seed") or 42),
+            ),
+        }
+
+    @app.post("/api/vyrola/watermark/apply")
+    def watermark_apply_route(value: dict) -> dict:
+        """Apply a watermark directly to an existing exported or rendered video."""
+        from mmv.vyrola import watermark as wm_mod
+        src = inside(store.home, str(value.get("source") or ""))
+        cfg = dict(value.get("watermark") or value)
+        cfg["enabled"] = True
+        lf = str(cfg.pop("logo_file", "") or "").strip()
+        if lf:
+            cfg["logo_path"] = str(image_direct.resolve_image(store.home, lf))
+        elif cfg.get("logo_path"):
+            cfg["logo_path"] = str(inside(store.home, str(cfg["logo_path"])))
+        _safety_guard(str(cfg.get("text") or ""), stage="export")
+        out_dir = store.home / "vyrola" / "exports"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dst = out_dir / f"{src.stem}-wm-{int(time.time())}.mp4"
+        res = wm_mod.apply_watermark(src, dst, cfg, ffmpeg=_ffmpeg_exe())
+        res["output"] = dst.name
+        res["relative_output"] = f"vyrola/exports/{dst.name}"
+        res["download_url"] = f"/api/vyrola/exports/{dst.name}?download=true"
+        return res
+
+    @app.post("/api/vyrola/viral/upload")
+    async def viral_upload_route(file: UploadFile = File(...)) -> dict:
+        """Upload a local reference video for structural pacing analysis (never scrapes URLs)."""
+        raw_name = Path(file.filename or "reference.mp4").name
+        ext = Path(raw_name).suffix.lower()
+        if ext not in (".mp4", ".mov", ".m4v", ".webm", ".mkv"):
+            raise ValueError("Format vidéo non supporté (utilisez MP4, MOV, M4V, WebM ou MKV).")
+        ref_dir = store.home / "vyrola" / "viral-refs"
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        stem = identifier(Path(raw_name).stem or "ref")
+        fname = f"{stem}-{int(time.time())}{ext}"
+        dest = ref_dir / fname
+        total = 0
+        limit = 500 * 1024 * 1024
+        with dest.open("wb") as fh:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    fh.close()
+                    dest.unlink(missing_ok=True)
+                    raise ValueError("Fichier trop volumineux (limite 500 Mo).")
+                fh.write(chunk)
+        return {"file": fname, "path": f"vyrola/viral-refs/{fname}", "bytes": total}
+
+    @app.post("/api/vyrola/viral/analyze")
+    def viral_analyze_route(value: dict) -> dict:
+        """Run FFmpeg structural analysis (cuts, pacing, silences, keyframes) on a local reference video."""
+        from mmv.vyrola import viral_recreate
+        rel = str(value.get("path") or value.get("file") or "").strip()
+        if not rel:
+            raise ValueError("Chemin de la vidéo de référence requis.")
+        if "/" not in rel and "\\" not in rel:
+            rel = f"vyrola/viral-refs/{rel}"
+        src = inside(store.home, rel)
+        run_id = identifier(f"an-{src.stem}-{int(time.time())}")
+        kf_dir = store.home / "vyrola" / "viral-kf" / run_id
+        analysis = viral_recreate.analyze_reference_video(
+            src, keyframes_dir=kf_dir,
+            scene_threshold=float(value.get("scene_threshold") or 0.30),
+            max_keyframes=int(value.get("max_keyframes") or 8),
+            ffmpeg=_ffmpeg_exe(),
+        )
+        analysis["analysis_id"] = run_id
+        for kf in analysis.get("keyframes") or []:
+            kf["url"] = f"/api/vyrola/viral/keyframes/{run_id}/{kf['file']}"
+        write_json(store.home / "vyrola" / "viral-kf" / f"{run_id}.json", analysis)
+        return analysis
+
+    @app.get("/api/vyrola/viral/keyframes/{run_id}/{filename}")
+    def viral_keyframe_file(run_id: str, filename: str):
+        path = inside(store.home / "vyrola" / "viral-kf", f"{identifier(run_id)}/{Path(filename).name}")
+        if not path.is_file():
+            raise ValueError("Keyframe not found")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.post("/api/vyrola/viral/recreate")
+    def viral_recreate_route(value: dict) -> dict:
+        """Build a 100% original storyboard matching only the analyzed pacing (rights_attested required)."""
+        from mmv.vyrola import viral_recreate
+        analysis = value.get("analysis")
+        if not isinstance(analysis, dict):
+            aid = str(value.get("analysis_id") or "").strip()
+            if not aid:
+                raise ValueError("analysis or analysis_id is required")
+            analysis = read_json(store.home / "vyrola" / "viral-kf" / f"{identifier(aid)}.json")
+        if not isinstance(analysis, dict):
+            raise ValueError("Analyse de référence introuvable.")
+        return viral_recreate.build_recreation_storyboard(
+            analysis,
+            original_topic=str(value.get("original_topic") or ""),
+            title=str(value.get("title") or ""),
+            language=str(value.get("language") or "fr"),
+            project_type=str(value.get("project_type") or "short_film"),
+            style_direction=str(value.get("style_direction") or "cinematic photography, clean natural lighting"),
+            rights_attested=bool(value.get("rights_attested", False)),
         )
 
     @app.get("/api/vyrola/models")

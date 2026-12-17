@@ -53,6 +53,7 @@ def export_matrix() -> dict:
         "fit_modes": [
             {"id": "pad", "label_fr": "Ajustement (bandes noires)", "label_en": "Fit (letterbox/pillarbox)"},
             {"id": "crop", "label_fr": "Recadrage (plein cadre centré)", "label_en": "Crop (center cover)"},
+            {"id": "smart_crop", "label_fr": "Recadrage intelligent (sujet)", "label_en": "Smart crop (edge saliency)"},
             {"id": "fill", "label_fr": "Remplissage (étirement exact)", "label_en": "Fill (exact stretch)"},
         ],
         "upscalers": detect_upscalers(),
@@ -60,7 +61,8 @@ def export_matrix() -> dict:
 
 
 def batch_export(source: str | Path, output_dir: str | Path, specs: list[dict], *,
-                 fast_preset: bool = False, dry_run: bool = False) -> dict:
+                 fast_preset: bool = False, dry_run: bool = False,
+                 watermark_config: dict | None = None) -> dict:
     """Export one master video into several aspect/quality/fit deliverables."""
     src = Path(source)
     if not src.is_file():
@@ -80,7 +82,8 @@ def batch_export(source: str | Path, output_dir: str | Path, specs: list[dict], 
         mute = bool(spec.get("mute", False))
         target = out_dir / f"{src.stem}-{aspect.replace(':', 'x')}-{quality}-{fit}.mp4"
         res = vy_export.export_clip(src, target, aspect, quality, fit=fit, fps=fps,
-                                    mute=mute, fast_preset=fast_preset, dry_run=dry_run)
+                                    mute=mute, fast_preset=fast_preset,
+                                    watermark_config=watermark_config, dry_run=dry_run)
         name = Path(res["output"]).name
         res["output"] = name
         res["download_url"] = f"/api/vyrola/exports/{name}?download=true"
