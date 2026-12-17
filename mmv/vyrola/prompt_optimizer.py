@@ -158,7 +158,7 @@ def optimize_prompt(
                 brand_hint = ""
                 try:
                     from .brand_text import extract_protected_terms
-                    terms = extract_protected_terms(f"{subject} {action} {assembled}")
+                    terms = extract_protected_terms(f"{raw} {assembled}")
                     if terms:
                         brand_hint = f" Preserve exact spelling of brand/proper names: {', '.join(terms)}. "
                 except Exception:                             # noqa: BLE001

@@ -137,6 +137,7 @@ class SceneEditBody(BaseModel):
     style_direction: str = ""
     image_id: str | None = None
     motion: str | None = None
+    duration: float | None = None
 
 
 class SceneMoveBody(BaseModel):
@@ -398,7 +399,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
                               shot_scale=value.shot_scale, decor=value.decor,
                               characters=value.characters, narration=value.narration,
                               singer=singer, style_direction=value.style_direction or None,
-                              image_id=value.image_id, motion=value.motion)
+                              image_id=value.image_id, motion=value.motion,
+                              duration=value.duration)
         cached["scenario"] = scenario
         write_json(directory / f"{identifier(value.scenario_id)}.json", cached)
         return {"id": value.scenario_id, "scenario": scenario}
@@ -1260,6 +1262,12 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         result["output"] = name
         result["path"] = f"vyrola/exports/{name}"
         result["download_url"] = f"/api/vyrola/exports/{name}?download=true"
+        if subtitles and subtitles.is_file():
+            import shutil as _shutil
+            exp_srt = store.home / "vyrola" / "exports" / f"{pid}-subtitles.srt"
+            _shutil.copy2(subtitles, exp_srt)
+            result["subtitles_file"] = exp_srt.name
+            result["subtitles_url"] = f"/api/vyrola/exports/{exp_srt.name}?download=true"
         return result
 
     @app.get("/api/vyrola/image-gen/status")

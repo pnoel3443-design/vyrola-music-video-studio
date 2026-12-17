@@ -307,7 +307,8 @@ def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
                shot_scale: str | None = None, decor: str | None = None,
                characters: str | None = None, narration: str | None = None,
                singer: dict | None = None, style_direction: str | None = None,
-               image_id: str | None = None, motion: str | None = None) -> dict:
+               image_id: str | None = None, motion: str | None = None,
+               duration: float | None = None) -> dict:
     """Manual scene editing: override staging fields and/or the prompt text.
 
     A free-text prompt edit is kept verbatim (the creator's words win). Editing
@@ -338,6 +339,18 @@ def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
         scene["image_source"] = "personal" if str(image_id).strip() else ""
     if motion is not None:
         scene["motion"] = str(motion).strip()
+    if duration is not None:
+        dur = float(duration)
+        if not 0.5 <= dur <= 30.0:
+            raise ValueError("Scene duration must be between 0.5 and 30 seconds")
+        scene["duration"] = round(dur, 3)
+        cursor = 0.0
+        for item in scenario.get("scenes", []):
+            span = float(item.get("duration") or max(0.5, (item.get("end_second", 0) - item.get("start_second", 0)) or 4.0))
+            _set_span(item, cursor, cursor + span)
+            cursor += span
+        if "duration_seconds" in scenario:
+            scenario["duration_seconds"] = round(cursor, 3)
     if prompt is None and (staging_changed or singer is not None or style_direction is not None):
         resolved_style = style_direction or scenario.get("style_direction") or "Cinematic photography."
         if scenario.get("music_required", True):
