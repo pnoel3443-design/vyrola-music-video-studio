@@ -47,3 +47,43 @@
 | AUD-37 | Undo/Redo absent dans `#nx-pane-2` + bouton timeline branché | 18 | `67ab3df` | `Validé réellement` (DOM/JS ; navigateur réel non exécuté) |
 | AUD-38 | `benchmark.py` ×24 trop bas + `estimates.py` ×4 trop bas | 19 | `8c80615` | `Validé réellement` |
 | AUD-39 | `assets/vyrola/*.webp` absents du packaging, `start.ps1` sans `PYTHONPATH`, `install.bat` absent | 20 | Phase 20 | `Validé réellement` (fichiers) / `Implémenté mais non testé` (Windows natif) |
+
+---
+
+## Audit MISSION FINALE — État initial du commit `379e58e` (17 décembre 2026)
+
+- **Baseline** : `379e58eb08d44b856b53f3dcd466c99a24095d29` (tag `pre-mission-finale-379e58e`, sur `arena/339e66be-vyrola-music-video-studio`).
+- **Branche `main`** : intacte (`936e5a0da04205f8736eb259719f8a056da212d5`).
+- **Protected Scheme Mondo** : `23/23` fichiers sous `mmv/engine/`, `7` textes, `3` comportements — non touchés (`check() == []`).
+- **Matériel de référence utilisateur** : MacBook Air M2, 16 Go RAM unifiée, ARM64, macOS 26.5.1, `~/AI-ENGINES/FastVideo`, `FastMetal-1.3B-QAD` (13,40 Go), `FastMetal-5B-QAD` (19,52 Go), FFmpeg 9.0.2, Ollama local, MLX opérationnel.
+- **Limites du sandbox Arena** : Linux x86_64, 3,8 GiB RAM, 20 Go disque libre, Python 3.11.2, FFmpeg 9.0.2 (`imageio-ffmpeg`), Node 22.22.3 ; **sans** macOS/MLX, **sans** Windows, **sans** GPU NVIDIA/AMD, **sans** Chromium/Playwright.
+
+| ID | Fichier(s) | Constat réel vérifié dans `379e58e` | Gravité | Phase cible |
+|---|---|---|---|---|
+| MF-01 | `webapp/vyrola_routes.py:1007` | `POST /api/vyrola/scene/render` renvoie `Unknown video engine: auto` (car `get_engine("auto")` retourne `None`). | Critique | 4 |
+| MF-02 | `mmv/vyrola/video_engines/fastmetal.py` | `find_repo()`, `find_venv_python()`, `find_local_models()`, `_resolve_model_root()` ignorent `~/AI-ENGINES/FastVideo` et `~/AI-ENGINES/models/fastmetal`. | Critique | 4 |
+| MF-03 | `mmv/vyrola/video_engines/fastmetal.py` | `_resolve_model_root()` ne scanne qu'un seul dossier racine et `find_local_models()` ne vérifie pas la présence de vrais fichiers de poids (`mlx_dit.safetensors`, `mlx_dit.json`, `text_encoder/`, `tokenizer/`). | Critique | 4 |
+| MF-04 | `mmv/vyrola/video_engines/fastmetal.py` | `detect()` marque `installed=True, running=True` même quand `models == []` ou quand le test d'import échoue (`OSError`/`SubprocessError`). | Haute | 4 |
+| MF-05 | `mmv/vyrola/video_engines/fastmetal.py` | `SUPPORTED_MODELS` affiche la taille du DiT seul (`1.4`/`4.9`/`14.0` Go) au lieu du poids disque complet (`13.40`/`19.52`/`~40` Go avec `text_encoder` UMT5-XXL ~11,36 Go). | Haute | 4 |
+| MF-06 | `mmv/vyrola/video_engines/fastmetal.py` | `build_command()` ignore `request.resolution`/aspect ratio et, pour `mlx_wan22_generate.py` (5B), omet `--height`, `--width`, `--num-frames`, `--fps`, `--decode-backend`, `--metrics-json`, `--prompt-cache`, `--compile`, `--fast` et ne vérifie pas la divisibilité par 32 / `num_frames % 4 == 1`. | Critique | 4 |
+| MF-07 | `mmv/vyrola/video_engines/fastmetal.py` | Aucune variable `HF_HUB_OFFLINE=1` passée lorsque les poids sont présents localement (risque de téléchargement silencieux via `snapshot_download`). | Haute | 4 |
+| MF-08 | `mmv/vyrola/video_engines/fastmetal.py` | Import `shutil` inutilisé ; aucune détection ni filtrage des warnings macOS `objc[...]: Class ... is implemented in both` (OpenCV vs PyAV). | Moyenne | 4 |
+| MF-09 | `mmv/vyrola/video_engines/fastwan.py` | Même omission de `~/AI-ENGINES`, scan d'une seule racine, `installed=True, running=True` sans poids, et passage de `--image-path` sans vérifier `spec["kind"] == "ti2v"`. | Haute | 4 |
+| MF-10 | `mmv/vyrola/video_engines/__init__.py` | `select_video_engine()` ignore `models == []`, la RAM/VRAM disponible et le besoin `i2v` (peut choisir FastMetal T2V-only avec 0 poids ou sur une image de référence). | Critique | 4 |
+| MF-11 | `mmv/vyrola/video_engines/ffmpeg_motion.py:156,206` | `zoompan` omet `:s={width}x{height}:fps={fps}` (FFmpeg sort silencieusement en `1280×720@25` puis `scale=` déforme les formats `9:16`, `1:1`, `4:5` !) ; `generate()` ignore `width`/`height`. | Critique | 4 |
+| MF-12 | `mmv/vyrola/video_engines/phosphene.py:308` | `_parse_resolution()` ignore les dimensions explicites `WxH` et les ratios `9:16`/`1:1`/`4:5` (toujours `16:9`) ; ne vérifie pas `models` non vide. | Haute | 4 |
+| MF-13 | `mmv/vyrola/models_registry.py` | `_is_present_locally()` ignore `~/AI-ENGINES/...` et `VYROLA_FAST*`, ne vérifie pas les fichiers de poids ; tailles FastMetal sous-estimées (`1.4`/`4.9` Go) ; statut commercial `verify` alors que les cartes HF primaires déclarent `license: apache-2.0`. | Haute | 4 |
+| MF-14 | `mmv/vyrola/smart_install.py` | Tailles sous-estimées, `fits_mem` faux sur `windows_amd`, double appel `detect()`, pas de sonde modèles Ollama ni de vérification d'intégrité/espace disque détaillé ni d'outils de réparation. | Haute | 4 |
+| MF-15 | `mmv/nexora/engine.py` | `aggregate_status()` appelle `machine_profile()` sans `report` (`ram_gb=0`, `gpu={}` → machines Windows/Linux GPU classées CPU). | Haute | 4 |
+| MF-16 | `mmv/nexora/resources.py` | `check_memory_budget()` compare uniquement à `ram * 0.85` sans vérifier `free_ram_gb()`. | Moyenne | 4 |
+| MF-17 | `mmv/vyrola/diagnostics.py` | Ne détecte ni `~/AI-ENGINES/FastVideo`, ni les checkpoints FastMetal, ni `mlx` dans le venv isolé FastVideo, ni le doublon OpenCV/PyAV dans ce venv, ni `mflux` / `mlx_video` / `qwen_tts`. | Haute | 4 |
+| MF-18 | `mmv/vyrola/benchmark.py` & `tools/validate-local-mac.sh:66-73` | Le script Mac et `benchmark.py` imposent une image de référence factice (`ref.png`) à `fastmetal` (T2V uniquement) ; `benchmark.py` ne sépare pas cold/cached, load/denoise/decode/rife ni `peak_mlx_gib` vs `peak_rss_mb`. | Haute | 4 |
+| MF-19 | `mmv/vyrola/scenario.py` & `prompt_optimizer.py` | Pas de garde-fou d'orthographe exacte des marques (ex. `SITEVORYX` tronqué en `VORYX` par un LLM ou dans le prompt vidéo) ; `build_simple_scenario` injecte des phrases anglaises dans les scènes FR et tronque les prompts dans l'UI. | Haute | 4–6 |
+| MF-20 | `webapp/vyrola_routes.py:1007-1055` | `scene_render` ne vérifie pas l'existence et la taille (>0) du fichier MP4 avant de marquer `done`, et ne transmet pas `width`/`height`/`aspect`/`mode`/`quality` à `GenerationRequest`. | Haute | 4 |
+| MF-21 | Architecture FastMetal (M2) | Chaque scène relance un sous-processus Python qui recharge UMT5-XXL (~11,36 Go FP16/BF16, `cpu` en 5B) : ~90 s × N scènes (~450 s pour 5 scènes). Solution : pré-encodage batch en un seul chargement UMT5 écrivant le cache exact `~/.cache/fastvideo/prompt_embeds/`. | Critique | 5 |
+| MF-22 | Chaîne vidéo hybride & texte | Absence de module `image_gen` local (`mflux` / `ComfyUI`), de planificateur hybride `hybrid_video` (T2V / T2I→I2V / image importée→I2V / animation caméra / clip existant), et de moteur `brand_text` (incrustations PNG/RGBA exactes + perspective d'écran) pour éviter le texte IA illisible. | Haute | 6 |
+| MF-23 | `webapp/index.html`, `webapp/nexora.css`, `webapp/js/home.js` | Visuel invasif `hero-studio.webp` (femme au casque), barre/sidebar/modes non alignés sur la référence finale, descriptions de scènes tronquées (`slice(0, 120)`), aperçu non adaptatif (pas de cadre smartphone 9:16), pas de panneau export multi-plateformes dédié, pas de progressive live preview, pas de panneau expert replié par défaut. | Haute | 7–8 |
+| MF-24 | `webapp/js/home.js` | Aucune génération d'image IA locale démontrée/déclenchable depuis l'UI, ni sélecteur de stratégie hybride, ni assistant d'installation graphique complet. | Haute | 7–9 |
+| MF-25 | Projet démo `SITEVORYX` | Aucun générateur de projet de démonstration `SITEVORYX` complet (9:16, 16:9, 1:1, 4:5, narration FR, slogan exact, sous-titres, description, hashtags). | Moyenne | 6 & 10 |
+| MF-26 | `webapp/vyrola_routes.py` / docs | Manque l'image de maquette officielle annoncée en §11 (non jointe à la requête utilisateur ; `docs/design/vyrola-mockup-phase5.png` est l'ancienne maquette). À récupérer avant la finalisation pixel-exacte de la Phase 7 (ou valider la refonte sur la spécification textuelle §11). | Bloquant Phase 7 | 7 |
+
