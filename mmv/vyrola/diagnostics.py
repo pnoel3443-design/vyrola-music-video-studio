@@ -193,8 +193,11 @@ def _gpu_report() -> dict:
         "nvidia_free_vram_gb": nvidia_free_vram_gb,
         "rocm_smi": rocm_smi,
         "amd_gpus": amd_gpus,
+        "amd_vram_gb": 0.0,
         "intel_gpus": intel_gpus,
         "apple_silicon": apple_silicon,
+        "unified_memory": apple_silicon,
+        "memory_architecture": "unified" if apple_silicon else ("discrete" if nvidia_vram_gb > 0 else "shared_cpu"),
         "mps_available": mps_available,
         "cuda_available": cuda_available,
         "mlx_installed": mlx_installed,
@@ -231,7 +234,7 @@ def _default_home() -> Path:
 
 def run_diagnostics(home: str | Path | None = None, *, settings: dict | None = None) -> dict:
     from .ollama import detect as detect_ollama
-    from mmv.nexora.resources import smart_ram_recommendation, total_disk_gb
+    from mmv.nexora.resources import memory_pressure, smart_ram_recommendation, total_disk_gb
 
     settings = settings or {}
     home_path = Path(home).expanduser() if home else _default_home()
@@ -240,12 +243,17 @@ def run_diagnostics(home: str | Path | None = None, *, settings: dict | None = N
     gpu = _gpu_report()
     ram = _ram_gb()
     free_ram = _free_ram_gb()
+    mp = memory_pressure()
+    if gpu.get("apple_silicon"):
+        gpu["unified_memory_gb"] = ram or 0.0
     ff_exe, ff_ver, ff_source = _ffmpeg_info()
     disk_root = home_path if home_path.exists() else Path.home()
     smart_ram = smart_ram_recommendation(
         ram_gb=ram or 0.0,
         vram_gb=gpu.get("nvidia_vram_gb", 0.0),
         is_apple_silicon=bool(gpu.get("apple_silicon")),
+        free_ram_pct=mp.get("free_ram_pct"),
+        swap_used_mb=mp.get("swap_used_mb"),
     )
     report = {
         "app": "Vyrola Music Video Studio",
@@ -258,6 +266,9 @@ def run_diagnostics(home: str | Path | None = None, *, settings: dict | None = N
         "python_executable": sys.executable,
         "ram_gb": ram,
         "free_ram_gb": free_ram,
+        "memory_architecture": gpu.get("memory_architecture", "shared_cpu"),
+        "unified_memory_gb": ram if gpu.get("apple_silicon") else None,
+        "memory_pressure": mp,
         "disk_free_gb": _disk_free_gb(disk_root),
         "disk_total_gb": total_disk_gb(disk_root),
         "ffmpeg": ff_exe,
@@ -305,11 +316,13 @@ def run_diagnostics(home: str | Path | None = None, *, settings: dict | None = N
         pass
     report["fastmetal"] = fm_info
 
-    # Optional local image CLI (mflux) & mlx_video
+    # Optional local image CLI (mflux), mlx_video & CLI helpers
     report["local_tools"] = {
         "mflux": bool(shutil.which("mflux-generate-flux2") or shutil.which("mflux-generate-z-image-turbo") or shutil.which("mflux-generate")),
+        "mlx_video": bool(shutil.which("mlx_video") or shutil.which("mlx-video")),
         "hf_cli": bool(shutil.which("hf") or shutil.which("huggingface-cli")),
         "uv": bool(shutil.which("uv")),
+        "ollama_cli": bool(shutil.which("ollama")),
     }
 
     report["checks"] = [{"id": cid, "ok": ok, "message_en": msg} for cid, ok, msg in checks]

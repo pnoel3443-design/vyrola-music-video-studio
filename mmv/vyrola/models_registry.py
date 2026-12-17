@@ -147,10 +147,10 @@ MODEL_REGISTRY = [
         "families": ["workstation", "windows_nvidia", "windows_amd"],
         "function_en": "Text/image to video (start frame, 704p/720p-class)",
         "function_fr": "Texte/image vers vidéo (image de départ, classe 704p/720p)",
-        "size_gb": 17, "license": "Apache-2.0",
-        "commercial_status": "ok",
-        "compat_en": "FastVideo (CUDA) or WanGP (NVIDIA/AMD); 8–16 GB VRAM quantized",
-        "compat_fr": "FastVideo (CUDA) ou WanGP (NVIDIA/AMD) ; 8–16 Go VRAM quantifié",
+        "size_gb": 17, "license": "Poids Apache-2.0 · ⚠️ Code WanGP = Community License 2.0 (licence commerciale séparée requise si intégré à un produit payant)",
+        "commercial_status": "verify",
+        "compat_en": "FastVideo (CUDA, Apache-2.0) or external user-installed WanGP (NVIDIA/AMD); 8–16 GB VRAM quantized",
+        "compat_fr": "FastVideo (CUDA, Apache-2.0) ou WanGP externe installé par l'utilisateur (NVIDIA/AMD) ; 8–16 Go VRAM quantifié",
         "memory_gb": 12, "disk_gb": 22,
         "test_status": "not_tested",
     },
@@ -169,17 +169,71 @@ MODEL_REGISTRY = [
         "test_status": "not_tested",
     },
     {
-        "id": "qwen25_3b_ollama",
-        "name": "Qwen 2.5 3B (Ollama)",
+        "id": "qwen3_4b_ollama",
+        "name": "Qwen 3 4B (Ollama)",
         "engine": "ollama",
+        "ollama_tag": "qwen3:4b",
         "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel",
                      "windows_cpu", "linux_amd", "linux_cpu", "workstation"],
-        "function_en": "Free local scenario writing & prompt optimization (Apache-2.0)",
-        "function_fr": "Écriture locale gratuite de scénarios et prompts (Apache-2.0)",
-        "size_gb": 1.9, "license": "Apache-2.0",
+        "function_en": "Free local scenario writing, prompts & copy (Apache-2.0, recommended for commercial use)",
+        "function_fr": "Écriture locale de scénarios, prompts et descriptions (Apache-2.0, recommandé commercial)",
+        "size_gb": 2.5, "license": "Apache-2.0",
         "commercial_status": "ok",
         "compat_en": "Any OS with Ollama and 8 GB+ RAM",
         "compat_fr": "Tout OS avec Ollama et 8 Go+ RAM",
+        "memory_gb": 4, "disk_gb": 4,
+        "test_status": "not_tested",
+        "install_cmd": "ollama pull qwen3:4b",
+    },
+    {
+        "id": "qwen25_7b_ollama",
+        "name": "Qwen 2.5 7B (Ollama)",
+        "engine": "ollama",
+        "ollama_tag": "qwen2.5:7b",
+        "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel",
+                     "windows_cpu", "linux_amd", "linux_cpu", "workstation"],
+        "function_en": "Higher-quality local writing (Apache-2.0; 16 GB+ RAM)",
+        "function_fr": "Écriture locale haute qualité (Apache-2.0 ; 16 Go+ RAM)",
+        "size_gb": 4.7, "license": "Apache-2.0",
+        "commercial_status": "ok",
+        "compat_en": "Any OS with Ollama and 16 GB+ RAM",
+        "compat_fr": "Tout OS avec Ollama et 16 Go+ RAM",
+        "memory_gb": 8, "disk_gb": 6,
+        "test_status": "not_tested",
+        "install_cmd": "ollama pull qwen2.5:7b",
+    },
+    {
+        "id": "qwen25_1_5b_ollama",
+        "name": "Qwen 2.5 1.5B (Ollama)",
+        "engine": "ollama",
+        "ollama_tag": "qwen2.5:1.5b",
+        "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel",
+                     "windows_cpu", "linux_amd", "linux_cpu", "workstation"],
+        "function_en": "Ultra-light local writing for modest PCs/Macs (Apache-2.0)",
+        "function_fr": "Écriture locale ultra-légère pour PC/Mac modestes (Apache-2.0)",
+        "size_gb": 1.0, "license": "Apache-2.0",
+        "commercial_status": "ok",
+        "compat_en": "Any OS with Ollama and 8 GB+ RAM",
+        "compat_fr": "Tout OS avec Ollama et 8 Go+ RAM",
+        "memory_gb": 3, "disk_gb": 2,
+        "test_status": "not_tested",
+        "install_cmd": "ollama pull qwen2.5:1.5b",
+    },
+    {
+        "id": "qwen25_3b_ollama",
+        "name": "Qwen 2.5 3B (Ollama)",
+        "engine": "ollama",
+        "ollama_tag": "qwen2.5:3b",
+        "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel",
+                     "windows_cpu", "linux_amd", "linux_cpu", "workstation"],
+        "function_en": "Local writing (detected if already pulled — ⚠️ Qwen Research License, non-commercial!)",
+        "function_fr": "Écriture locale (détecté si déjà installé — ⚠️ Qwen Research License, non commercial !)",
+        "size_gb": 1.9, "license": "Qwen Research License (non-commercial — 3B/72B exclu d'Apache-2.0)",
+        "commercial_status": "non_commercial",
+        "warning_fr": "Qwen 2.5 3B est sous Qwen Research License (non commercial). Pour un usage commercial, utilisez Qwen 3 4B ou Qwen 2.5 7B/1.5B (Apache-2.0).",
+        "warning_en": "Qwen 2.5 3B uses the Qwen Research License (non-commercial). For commercial use, choose Qwen 3 4B or Qwen 2.5 7B/1.5B (Apache-2.0).",
+        "compat_en": "Any OS with Ollama and 8 GB+ RAM (personal/non-commercial only)",
+        "compat_fr": "Tout OS avec Ollama et 8 Go+ RAM (usage personnel/non commercial uniquement)",
         "memory_gb": 4, "disk_gb": 3,
         "test_status": "not_tested",
         "install_cmd": "ollama pull qwen2.5:3b",
@@ -263,15 +317,33 @@ def _is_present_locally(entry: dict, home: Path | None) -> bool:
 
 
 def list_models(home: Path | None = None, *, include_blocked: bool = True) -> dict:
+    from .video_engines.base import TEST_STATUS_LABELS
+    ollama_models: list[str] = []
+    try:
+        from .ollama import detect as _detect_ollama, has_model as _has_model
+        o_info = _detect_ollama(timeout=0.35)
+        ollama_models = list(o_info.get("models") or [])
+    except Exception:                                         # noqa: BLE001
+        _has_model = None
     entries = []
     for raw in MODEL_REGISTRY:
         if raw.get("blocked") and not include_blocked:
             continue
         entry = dict(raw)
-        entry["downloaded"] = _is_present_locally(entry, home)
+        dl = _is_present_locally(entry, home)
+        if not dl and entry.get("engine") == "ollama" and ollama_models and _has_model:
+            tag = entry.get("ollama_tag") or ((entry.get("install_cmd") or "").split()[-1] if entry.get("install_cmd") else "")
+            if tag and _has_model(ollama_models, tag):
+                dl = True
+        entry["downloaded"] = dl
+        ts = entry.get("test_status", "not_tested")
+        lbl = TEST_STATUS_LABELS.get(ts, {"fr": ts, "en": ts})
+        entry["test_status_label_fr"] = lbl["fr"]
+        entry["test_status_label_en"] = lbl["en"]
         entries.append(entry)
     return {
         "models": entries,
+        "test_status_labels": TEST_STATUS_LABELS,
         "policy_en": ("VYROLA never downloads models automatically. A download needs your explicit "
                       "confirmation and reuses existing files in the shared model folder."),
         "policy_fr": ("VYROLA ne télécharge jamais les modèles automatiquement. Un téléchargement "

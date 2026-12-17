@@ -33,6 +33,9 @@ _NUMERIC_KEYS = (
     "total_seconds",
     "peak_mlx_gib",
     "peak_rss_mb",
+    "peak_swap_mb",
+    "free_ram_pct",
+    "num_frames",
 )
 
 
@@ -58,7 +61,8 @@ def _empty_profile() -> dict[str, Any]:
     }
 
 
-def _bucket_key(engine: str, resolution: str, mode: str, run_kind: str, model_key: str = "") -> str:
+def _bucket_key(engine: str, resolution: str, mode: str, run_kind: str, model_key: str = "",
+                *, frames: int | None = None, rife: bool | None = None, compile_dit: bool | None = None) -> str:
     parts = [
         (engine or "unknown").lower(),
         (model_key or "default").lower(),
@@ -66,6 +70,12 @@ def _bucket_key(engine: str, resolution: str, mode: str, run_kind: str, model_ke
         (mode or "auto").lower(),
         (run_kind or "unknown").lower(),
     ]
+    if frames:
+        parts.append(f"f{int(frames)}")
+    if rife is not None:
+        parts.append("rife1" if rife else "rife0")
+    if compile_dit is not None:
+        parts.append("cmp1" if compile_dit else "cmp0")
     return "|".join(parts)
 
 
@@ -90,7 +100,11 @@ def record_measurement(
         "new_prompt" if measured.get("prompt_cache_hit") is False else "standard"
     ))
     model_key = str(measured.get("model_key") or "")
-    bkey = _bucket_key(engine, resolution or str(measured.get("output_resolution") or ""), mode, run_kind, model_key)
+    frames_val = int(measured["num_frames"]) if isinstance(measured.get("num_frames"), (int, float)) and measured["num_frames"] > 0 else None
+    rife_val = bool(measured["rife_enabled"]) if "rife_enabled" in measured and measured["rife_enabled"] is not None else None
+    cmp_val = bool(measured["compile_enabled"]) if "compile_enabled" in measured and measured["compile_enabled"] is not None else None
+    bkey = _bucket_key(engine, resolution or str(measured.get("output_resolution") or ""), mode, run_kind, model_key,
+                       frames=frames_val, rife=rife_val, compile_dit=cmp_val)
 
     sample: dict[str, Any] = {"ts": round(time.time(), 1)}
     for k in _NUMERIC_KEYS:
@@ -106,6 +120,9 @@ def record_measurement(
         "resolution": resolution or str(measured.get("output_resolution") or ""),
         "mode": mode,
         "run_kind": run_kind,
+        "frames": frames_val,
+        "rife_enabled": rife_val,
+        "compile_enabled": cmp_val,
         "samples": [],
         "summary": {},
     })
@@ -135,11 +152,18 @@ def _summarize(samples: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def get_profile(home: str | Path) -> dict[str, Any]:
+    from .video_engines.base import RUN_KIND_LABELS
     path = _profile_path(home)
     data = read_json(path)
-    if isinstance(data, dict) and data.get("schema_version") == 1:
-        return data
-    return _empty_profile()
+    if not (isinstance(data, dict) and data.get("schema_version") == 1):
+        data = _empty_profile()
+    data["run_kind_labels"] = RUN_KIND_LABELS
+    for b in (data.get("buckets") or {}).values():
+        rk = b.get("run_kind", "unknown")
+        lbl = RUN_KIND_LABELS.get(rk, {"fr": rk, "en": rk})
+        b["run_kind_label_fr"] = lbl["fr"]
+        b["run_kind_label_en"] = lbl["en"]
+    return data
 
 
 def estimate_scene_seconds(
@@ -150,14 +174,31 @@ def estimate_scene_seconds(
     mode: str = "auto",
     run_kind: str = "new_prompt",
     model_key: str = "",
+    frames: int | None = None,
+    rife: bool | None = None,
+    compile_dit: bool | None = None,
 ) -> dict[str, Any]:
     """Return an honest ETA based strictly on recorded samples (never invented)."""
     profile = get_profile(home)
-    bkey = _bucket_key(engine, resolution, mode, run_kind, model_key)
-    bucket = (profile.get("buckets") or {}).get(bkey)
+    buckets = profile.get("buckets") or {}
+    bkey = _bucket_key(engine, resolution, mode, run_kind, model_key,
+                       frames=frames, rife=rife, compile_dit=compile_dit)
+    bucket = buckets.get(bkey)
     if not bucket or not (bucket.get("summary") or {}).get("count"):
-        # Try matching same engine + run_kind across resolutions if exact bucket empty.
-        for b in (profile.get("buckets") or {}).values():
+        # Fallback 1: exact base key (engine|model|res|mode|run_kind)
+        base_key = _bucket_key(engine, resolution, mode, run_kind, model_key)
+        bucket = buckets.get(base_key)
+    if not bucket or not (bucket.get("summary") or {}).get("count"):
+        # Fallback 2: same engine + model_key + run_kind
+        for b in buckets.values():
+            if (b.get("engine") == engine and b.get("run_kind") == run_kind
+                    and (not model_key or b.get("model_key") == model_key)
+                    and (b.get("summary") or {}).get("count")):
+                bucket = b
+                break
+    if not bucket or not (bucket.get("summary") or {}).get("count"):
+        # Fallback 3: same engine + run_kind across resolutions
+        for b in buckets.values():
             if b.get("engine") == engine and b.get("run_kind") == run_kind and (b.get("summary") or {}).get("count"):
                 bucket = b
                 break
@@ -177,13 +218,20 @@ def estimate_scene_seconds(
     med = float(wall["median"])
     lo = max(0.1, round(min(float(wall["min"]), med * 0.75), 1))
     hi = round(max(float(wall["max"]), med * 1.35), 1)
+    count = int(summary["count"])
+    from .video_engines.base import RUN_KIND_LABELS
+    rk_labels = RUN_KIND_LABELS.get(bucket["run_kind"], {"fr": bucket["run_kind"], "en": bucket["run_kind"]})
     return {
         "measured": True,
-        "samples": summary["count"],
+        "samples": count,
+        "enough_samples": count >= 2,
+        "confidence": "high" if count >= 3 else ("medium" if count == 2 else "low"),
         "run_kind": bucket["run_kind"],
+        "run_kind_label_fr": rk_labels["fr"],
+        "run_kind_label_en": rk_labels["en"],
         "resolution": bucket["resolution"],
         "median_seconds": round(med, 1),
         "range_seconds": [lo, hi],
-        "note_fr": f"Basé sur {summary['count']} mesure(s) réelle(s) ({bucket['run_kind']}, {bucket['resolution']}).",
-        "note_en": f"Based on {summary['count']} real sample(s) ({bucket['run_kind']}, {bucket['resolution']}).",
+        "note_fr": f"Basé sur {count} mesure(s) réelle(s) ({rk_labels['fr']}, {bucket['resolution'] or 'auto'}).",
+        "note_en": f"Based on {count} real sample(s) ({rk_labels['en']}, {bucket['resolution'] or 'auto'}).",
     }

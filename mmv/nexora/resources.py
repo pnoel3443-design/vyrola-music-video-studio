@@ -116,6 +116,104 @@ def free_ram_gb() -> float:
     return 0.0
 
 
+def swap_usage_mb() -> tuple[float, float]:
+    """Return ``(used_mb, total_mb)`` of system swap (0.0, 0.0 when unavailable)."""
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.check_output(["sysctl", "-n", "vm.swapusage"], text=True, timeout=5)
+            def _to_mb(match: re.Match | None) -> float:
+                if not match:
+                    return 0.0
+                val = float(match.group(1))
+                unit = match.group(2).upper()
+                if unit == "G":
+                    return val * 1024.0
+                if unit == "K":
+                    return val / 1024.0
+                return val
+            tot = _to_mb(re.search(r"total\s*=\s*([\d.]+)\s*([KMG])", out, re.I))
+            used = _to_mb(re.search(r"used\s*=\s*([\d.]+)\s*([KMG])", out, re.I))
+            return round(used, 1), round(tot, 1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    elif sys.platform.startswith("linux"):
+        try:
+            text = Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore")
+            mt = re.search(r"SwapTotal:\s+(\d+)\s+kB", text)
+            mf = re.search(r"SwapFree:\s+(\d+)\s+kB", text)
+            if mt and mf:
+                tot = int(mt.group(1)) / 1024.0
+                free = int(mf.group(1)) / 1024.0
+                return round(max(0.0, tot - free), 1), round(tot, 1)
+        except OSError:
+            pass
+    elif os.name == "nt":
+        try:
+            class _MEM(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            st = _MEM(dwLength=ctypes.sizeof(_MEM))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                tot = max(0, st.ullTotalPageFile - st.ullTotalPhys) / (1024 ** 2)
+                used = max(0, (st.ullTotalPageFile - st.ullAvailPageFile) - (st.ullTotalPhys - st.ullAvailPhys)) / (1024 ** 2)
+                return round(max(0.0, used), 1), round(max(0.0, tot), 1)
+        except Exception:                                     # noqa: BLE001
+            pass
+    return 0.0, 0.0
+
+
+def classify_memory_pressure(free_ram_pct: float | None, swap_used_mb: float = 0.0) -> str:
+    """Classify real memory pressure into ``normal | warn | critical | unknown``."""
+    if free_ram_pct is None and swap_used_mb <= 0:
+        return "unknown"
+    pct = float(free_ram_pct) if free_ram_pct is not None else 100.0
+    swap = float(swap_used_mb or 0.0)
+    if pct < 25.0 or swap >= 5120.0:
+        return "critical"
+    if pct < 38.0 or swap >= 2048.0:
+        return "warn"
+    return "normal"
+
+
+def memory_pressure() -> dict:
+    """Measure live free RAM percentage, swap usage (MB), and pressure level."""
+    tot = total_ram_gb()
+    avail = free_ram_gb()
+    swap_used, swap_total = swap_usage_mb()
+    free_pct: float | None = None
+    source = "ram_ratio"
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.check_output(["memory_pressure", "-Q"], text=True, timeout=5)
+            m = re.search(r"free percentage:\s*(\d+(?:\.\d+)?)%", out, re.I)
+            if m:
+                free_pct = round(float(m.group(1)), 1)
+                source = "macos_memory_pressure"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    if free_pct is None and tot > 0 and avail > 0:
+        free_pct = round(min(100.0, (avail / tot) * 100.0), 1)
+    level = classify_memory_pressure(free_pct, swap_used)
+    return {
+        "total_ram_gb": tot,
+        "free_ram_gb": avail,
+        "free_ram_pct": free_pct,
+        "swap_used_mb": swap_used,
+        "swap_total_mb": swap_total,
+        "level": level,
+        "source": source,
+    }
+
+
 def free_disk_gb(path: str | Path = ".") -> float:
     """Return free disk space in GiB (cross-platform via ``shutil.disk_usage``)."""
     try:
@@ -190,10 +288,17 @@ def check_memory_budget(needed_gb: float, *, disk_path: str | Path = ".",
 
 
 def smart_ram_recommendation(ram_gb: float | None = None, vram_gb: float = 0.0,
-                             *, is_apple_silicon: bool = False) -> dict:
+                             *, is_apple_silicon: bool = False,
+                             free_ram_pct: float | None = None,
+                             swap_used_mb: float | None = None) -> dict:
     """Auto-adapt resolution, scene duration and auto-unload policy to real memory."""
     ram = float(ram_gb) if ram_gb is not None else total_ram_gb()
     effective = ram if is_apple_silicon else (vram_gb if vram_gb > 0 else ram)
+    if free_ram_pct is None and swap_used_mb is None and ram_gb is None:
+        mp = memory_pressure()
+        free_ram_pct = mp.get("free_ram_pct")
+        swap_used_mb = mp.get("swap_used_mb", 0.0)
+    pressure_level = classify_memory_pressure(free_ram_pct, float(swap_used_mb or 0.0))
     if effective >= 32:
         tier, max_res, max_sec, unload, engines = "high", "1080p", 8, False, ["fastwan", "fastmetal", "phosphene", "wangp"]
         note_fr = f"Mémoire confortable ({effective:.0f} Go) : modèles 5B/14B et 720p/1080p envisageables."
@@ -210,11 +315,26 @@ def smart_ram_recommendation(ram_gb: float | None = None, vram_gb: float = 0.0,
         tier, max_res, max_sec, unload, engines = "minimal", "480p", 4, True, ["ffmpeg_motion"]
         note_fr = f"Mémoire insuffisante pour l'IA vidéo locale ({effective:.1f} Go) : animatique FFmpeg uniquement."
         note_en = f"Insufficient memory for local AI video ({effective:.1f} GB): FFmpeg animatic only."
+    mem_warn_fr = ""
+    mem_warn_en = ""
+    if pressure_level in ("warn", "critical"):
+        pct_str = f"{free_ram_pct:.0f}%" if free_ram_pct is not None else "?"
+        sw_str = f"{swap_used_mb:.0f} Mo" if swap_used_mb else "0 Mo"
+        mem_warn_fr = (f"Pression mémoire { 'critique' if pressure_level == 'critical' else 'élevée' } "
+                       f"({pct_str} libre, swap {sw_str}) : fermez les applications lourdes pour éviter le ralentissement sur disque.")
+        mem_warn_en = (f"{ 'Critical' if pressure_level == 'critical' else 'High' } memory pressure "
+                       f"({pct_str} free, swap {swap_used_mb or 0:.0f} MB): close heavy apps to avoid swap thrashing.")
     return {
         "tier": tier,
         "ram_gb": ram,
         "free_ram_gb": free_ram_gb(),
+        "free_ram_pct": free_ram_pct,
+        "swap_used_mb": round(float(swap_used_mb or 0.0), 1),
+        "memory_pressure": pressure_level,
+        "memory_warning_fr": mem_warn_fr,
+        "memory_warning_en": mem_warn_en,
         "vram_gb": vram_gb,
+        "memory_architecture": "unified" if is_apple_silicon else ("discrete" if vram_gb > 0 else "shared_cpu"),
         "effective_gb": round(effective, 1),
         "recommended_resolution": max_res,
         "max_scene_seconds": max_sec,

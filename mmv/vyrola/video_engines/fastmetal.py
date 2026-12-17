@@ -154,12 +154,33 @@ def align_wan_frames(seconds: float, fps: int, *, min_frames: int = 9, max_frame
     return max(min_frames, int(round((raw - 1) / 4)) * 4 + 1)
 
 
-def resolve_dimensions(request: GenerationRequest, spec: dict, *, ram_gb: float = 0.0) -> tuple[int, int]:
-    """Compute grid-valid (width, height) respecting aspect ratio & hardware tier."""
+def inspect_script_flags(script_path: str | Path | None) -> set[str]:
+    """Scan a FastVideo Python script for declared ``--flag`` arguments (best-effort)."""
+    if not script_path:
+        return set()
+    p = Path(script_path)
+    if not p.is_file():
+        return set()
+    try:
+        src = p.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return set()
+    flags = set(re.findall(r"""['"](--[a-z0-9][a-z0-9_-]*)['"]""", src))
+    # Known upstream helper flags added via add_memory_limit_args()
+    if "add_memory_limit_args" in src:
+        flags.update({"--mlx-memory-limit-gib", "--mlx-cache-limit-gib", "--mlx-wired-limit-gib",
+                      "--mlx-disable-cache"})
+    return flags
+
+
+def resolve_dimensions(request: GenerationRequest, spec: dict, *, ram_gb: float = 0.0,
+                       pressure_level: str = "normal") -> tuple[int, int]:
+    """Compute grid-valid (width, height) respecting aspect ratio, hardware tier & memory pressure."""
     # Always align to 32 (safe for both Wan2.1 16x and Wan2.2 32x).
     mult = max(32, int(spec.get("grid_multiple", 32)))
     aspect = (request.aspect or "").strip()
     mode = (request.mode or "auto").strip().lower()
+    pressure = (pressure_level or "normal").strip().lower()
     if request.width and request.height and not aspect:
         ratio = request.width / max(1, request.height)
         if abs(ratio - 9 / 16) < 0.08:
@@ -171,10 +192,14 @@ def resolve_dimensions(request: GenerationRequest, spec: dict, *, ram_gb: float 
         elif abs(ratio - 16 / 9) < 0.12:
             aspect = "16:9"
 
-    # Decide tier cap: never impose M2 16 GB caps on 24–128+ GB Macs.
+    # Decide tier cap: never impose 16 GB caps on 24–128+ GB Macs.
     is_compact_ram = 0 < ram_gb < 20.0
     res_tag = (request.resolution or "").strip().lower()
-    if request.width and request.height and res_tag not in ("auto", ""):
+    opts = dict(request.engine_options or {})
+    explicit_res = res_tag not in ("auto", "") and not opts.get("allow_auto_downscale")
+    # In `auto` mode on compact RAM, honor target resolution at export time while keeping native
+    # generation resolution fast and free of heavy swap thrashing.
+    if request.width and request.height and explicit_res and res_tag not in ("720p", "704p", "hd", "1080p", "full_hd", "4k", "480p", "360p"):
         w, h = int(request.width), int(request.height)
     elif res_tag and "x" in res_tag:
         parts = res_tag.split("x", 1)
@@ -184,22 +209,34 @@ def resolve_dimensions(request: GenerationRequest, spec: dict, *, ram_gb: float 
             w, h = spec["default_size"]
     else:
         want_hd = res_tag in ("720p", "704p", "hd", "1080p", "full_hd", "4k") or mode in ("premium", "cinema")
-        if is_compact_ram and (mode in ("turbo", "express") or request.quality == "fast"):
-            want_hd = False
+        if is_compact_ram:
+            if mode in ("turbo", "express", "auto") or request.quality == "fast":
+                want_hd = False
+            elif pressure == "critical" and mode != "cinema" and not opts.get("force_native_hd"):
+                want_hd = False
         if spec.get("family") == "wan21":
-            # 1.3B & 14B are trained at 448x832 (480p class)
-            short_side = 352 if (is_compact_ram and mode in ("turbo", "express")) else 480
+            # 1.3B & 14B are trained at 480x832 (480p class)
+            if is_compact_ram and (mode in ("turbo", "express") or pressure == "critical"):
+                short_side = 352
+            else:
+                short_side = 480
         else:
-            short_side = 704 if want_hd else (352 if is_compact_ram else 480)
+            if want_hd:
+                short_side = 704
+            elif is_compact_ram:
+                # 5B on 16 GB: 640x352 in turbo/express or under critical memory pressure; 832x480 in calm auto.
+                short_side = 352 if (mode in ("turbo", "express") or pressure == "critical" or request.quality == "fast") else 480
+            else:
+                short_side = 480
         if aspect == "9:16":
-            w, h = short_side, (1280 if short_side == 704 else (640 if short_side == 352 else round(short_side * 16 / 9)))
+            w, h = short_side, (1280 if short_side == 704 else (640 if short_side == 352 else 832 if short_side == 480 else round(short_side * 16 / 9)))
         elif aspect == "1:1":
             s = round(short_side * 1.15) if short_side < 600 else 768
             w, h = s, s
         elif aspect == "4:5":
             w, h = short_side, round(short_side * 5 / 4)
         else:
-            w, h = (1280 if short_side == 704 else (640 if short_side == 352 else round(short_side * 16 / 9))), short_side
+            w, h = (1280 if short_side == 704 else (640 if short_side == 352 else 832 if short_side == 480 else round(short_side * 16 / 9))), short_side
 
     # Clamp ceiling strictly to validated FastMetal area on 16 GB Macs to avoid OOM.
     if is_compact_ram:
@@ -465,10 +502,16 @@ def prompt_cache_dir() -> Path:
 
 def pick_model_for_ram(ram_gb: float, quality: str = "balanced", *,
                        available_models: list[str] | None = None,
-                       mode: str = "auto") -> str:
-    """Pick the best FastMetal variant that fits RAM AND is actually present when known."""
+                       mode: str = "auto",
+                       pressure_level: str = "normal") -> str:
+    """Pick the best FastMetal variant that fits RAM, mode, pressure AND what is installed."""
     m = (mode or "auto").strip().lower()
+    pressure = (pressure_level or "normal").strip().lower()
+    is_compact = 0 < ram_gb < 20.0
     if m in ("express", "turbo") or quality == "fast":
+        order = ["fastmetal_1_3b", "fastmetal_5b"]
+    elif m == "auto" and is_compact and pressure == "critical":
+        # Under critical memory pressure / heavy swap on 16 GB Macs, prefer 1.3B if installed.
         order = ["fastmetal_1_3b", "fastmetal_5b"]
     elif (m == "cinema" or quality == "ultra") and ram_gb >= 32:
         order = ["fastmetal_14b", "fastmetal_5b", "fastmetal_1_3b"]
@@ -484,6 +527,114 @@ def pick_model_for_ram(ram_gb: float, quality: str = "balanced", *,
             if slug in avail_low or any(slug in a for a in avail_low):
                 return key
     return order[0]
+
+
+def plan_fastmetal_run(
+    request: GenerationRequest,
+    *,
+    ram_gb: float = 0.0,
+    available_models: list[str] | None = None,
+    pressure_level: str = "normal",
+    free_ram_pct: float | None = None,
+    swap_used_mb: float = 0.0,
+    model_key: str = "",
+) -> dict[str, Any]:
+    """Build a transparent, adaptive FastMetal execution plan for any Apple Silicon tier."""
+    mode = (request.mode or "auto").strip().lower()
+    pressure = (pressure_level or "normal").strip().lower()
+    is_compact = 0 < ram_gb < 20.0
+    is_mid = 20.0 <= ram_gb < 34.0
+    opts = dict(request.engine_options or {})
+
+    chosen_key = model_key or pick_model_for_ram(
+        ram_gb, request.quality, available_models=available_models,
+        mode=mode, pressure_level=pressure,
+    )
+    spec = SUPPORTED_MODELS.get(chosen_key, SUPPORTED_MODELS["fastmetal_1_3b"])
+    width, height = resolve_dimensions(request, spec, ram_gb=ram_gb, pressure_level=pressure)
+    fps = int(opts.get("fps") or request.fps or spec["fps"])
+    num_frames = int(opts["num_frames"]) if opts.get("num_frames") else align_wan_frames(
+        float(request.seconds or 5.0), fps
+    )
+    if (num_frames - 1) % 4 != 0:
+        num_frames = max(9, int(round((num_frames - 1) / 4)) * 4 + 1)
+
+    # RIFE 2x (--fast): keep off in premium/cinema, enable in express/turbo, and in auto on <=24 GB Macs.
+    if "fast_rife" in opts:
+        fast_rife = bool(opts["fast_rife"])
+    elif mode in ("express", "turbo") or request.quality == "fast":
+        fast_rife = True
+    elif mode == "auto" and (is_compact or is_mid or pressure in ("warn", "critical")):
+        fast_rife = True
+    else:
+        fast_rife = False
+
+    # --compile / --mlx-compile: disable automatically on compact RAM under real memory pressure
+    # or on 5B when in auto mode on 16 GB with warn/critical pressure to avoid swap spikes.
+    if "compile" in opts:
+        compile_dit = bool(opts["compile"])
+    elif is_compact and pressure in ("warn", "critical"):
+        compile_dit = False
+    elif is_compact and mode == "auto" and spec.get("family") == "wan22" and pressure != "normal":
+        compile_dit = False
+    else:
+        compile_dit = True
+
+    decode_backend = str(opts.get("decode_backend") or ("wan-vae" if (mode == "cinema" and ram_gb >= 32 and opts.get("use_full_vae")) else "taehv"))
+    if decode_backend not in ("taehv", "taehv-torch", "wan-vae"):
+        decode_backend = "taehv"
+
+    adjustments_fr: list[str] = []
+    adjustments_en: list[str] = []
+    req_res = (request.resolution or "auto").strip().lower()
+    if is_compact and req_res in ("720p", "704p", "hd", "1080p", "full_hd", "4k") and height < 700:
+        adjustments_fr.append(
+            f"Rendu natif adapté en {width}×{height} (au lieu de 720p/1280×704) pour votre Mac {ram_gb:.0f} Go ; "
+            "l'export final mettra la vidéo à la résolution cible."
+        )
+        adjustments_en.append(
+            f"Native render adapted to {width}×{height} (instead of 720p/1280×704) for your {ram_gb:.0f} GB Mac; "
+            "final export will scale to your target resolution."
+        )
+    if fast_rife and mode == "auto":
+        adjustments_fr.append("Interpolation RIFE 2× (--fast) activée en mode Auto pour diviser le temps de débruitage.")
+        adjustments_en.append("RIFE 2x interpolation (--fast) enabled in Auto mode to reduce denoising time.")
+    if is_compact and pressure in ("warn", "critical"):
+        pct_s = f"{free_ram_pct:.0f}%" if free_ram_pct is not None else "?"
+        adjustments_fr.append(
+            f"Pression mémoire {'critique' if pressure == 'critical' else 'élevée'} ({pct_s} libre, swap {swap_used_mb:.0f} Mo) : "
+            f"--compile désactivé{', modèle 1.3B privilégié' if chosen_key == 'fastmetal_1_3b' else ''}."
+        )
+        adjustments_en.append(
+            f"{'Critical' if pressure == 'critical' else 'High'} memory pressure ({pct_s} free, swap {swap_used_mb:.0f} MB): "
+            f"--compile disabled{', 1.3B model preferred' if chosen_key == 'fastmetal_1_3b' else ''}."
+        )
+    if not compile_dit and mode in ("premium", "cinema") and is_compact:
+        adjustments_fr.append("Compilation MLX désactivée pour protéger la RAM sur 16 Go sous charge.")
+        adjustments_en.append("MLX compilation disabled to protect RAM on 16 GB under load.")
+    if is_compact and chosen_key == "fastmetal_5b" and width >= 1280:
+        adjustments_fr.append("Mode haute résolution natif (1280×704) sur 16 Go : rendu plus long, fermez les apps inutiles.")
+        adjustments_en.append("Native high resolution (1280×704) on 16 GB: slower render, close unused apps.")
+
+    return {
+        "model_key": chosen_key,
+        "family": spec["family"],
+        "script": spec["script"],
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "num_frames": num_frames,
+        "fast_rife": fast_rife,
+        "fast_factor": max(2, int(opts.get("fast_factor", 2))),
+        "compile_dit": compile_dit,
+        "decode_backend": decode_backend,
+        "fast_spatial": bool(opts.get("fast_spatial") is True),
+        "refine": bool(opts.get("refine") is True),
+        "pressure_level": pressure,
+        "ram_gb": ram_gb,
+        "adjustments_fr": adjustments_fr,
+        "adjustments_en": adjustments_en,
+    }
 
 
 def _model_key_from_path(model_root: str) -> str:
@@ -651,6 +802,9 @@ class FastMetalEngine(VideoEngine):
         decode_backend: str = "taehv",
         compile_dit: bool = True,
         text_encoder_device: str = "",
+        pressure_level: str = "",
+        free_ram_pct: float | None = None,
+        swap_used_mb: float = 0.0,
     ) -> list[str]:
         """Build the exact upstream MLX script invocation (unit-testable on any OS)."""
         if "fastwan" in Path(model_root).name.lower():
@@ -659,26 +813,35 @@ class FastMetalEngine(VideoEngine):
             )
         spec = SUPPORTED_MODELS.get(model_key, SUPPORTED_MODELS["fastmetal_1_3b"])
         opts = dict(request.engine_options or {})
-        width, height = resolve_dimensions(request, spec, ram_gb=ram_gb)
-        fps = int(opts.get("fps") or request.fps or spec["fps"])
-        num_frames = int(opts["num_frames"]) if opts.get("num_frames") else align_wan_frames(
-            float(request.seconds or 5.0), fps
+        effective_pressure = (pressure_level or "normal").strip().lower()
+        plan = plan_fastmetal_run(
+            request, ram_gb=ram_gb, model_key=model_key,
+            pressure_level=effective_pressure, free_ram_pct=free_ram_pct, swap_used_mb=swap_used_mb,
         )
-        # Ensure grid validity (num_frames % 4 == 1)
-        if (num_frames - 1) % 4 != 0:
-            num_frames = max(9, int(round((num_frames - 1) / 4)) * 4 + 1)
+        width, height = plan["width"], plan["height"]
+        fps = plan["fps"]
+        num_frames = plan["num_frames"]
         out_path = str(Path(request.output or "fastmetal-out.mp4").resolve())
         script = script_path or spec["script"]
-        backend = str(opts.get("decode_backend") or decode_backend or "taehv")
+        supported_flags = inspect_script_flags(script)
+        backend = str(opts.get("decode_backend") or decode_backend or plan["decode_backend"] or "taehv")
         if backend not in ("taehv", "taehv-torch", "wan-vae"):
             backend = "taehv"
 
-        mode = (request.mode or "auto").strip().lower()
         if fast_rife is None:
-            if "fast_rife" in opts:
-                fast_rife = bool(opts["fast_rife"])
-            else:
-                fast_rife = mode == "turbo" or request.quality == "fast"
+            fast_rife = bool(plan["fast_rife"])
+        # Respect explicit compile_dit=False, explicit opts['compile'], or pressure-driven disable.
+        if "compile" in opts:
+            use_compile = bool(opts["compile"])
+        elif not compile_dit:
+            use_compile = False
+        elif pressure_level:
+            use_compile = bool(plan["compile_dit"])
+        else:
+            use_compile = True
+
+        def _flag_ok(flag: str) -> bool:
+            return (not supported_flags) or (flag in supported_flags)
 
         if spec["script"] == "mlx_wan22_generate.py":
             if backend == "taehv-torch":
@@ -706,20 +869,20 @@ class FastMetalEngine(VideoEngine):
                 "--prompt-cache",
                 "--output-path", out_path,
             ]
-            if compile_dit and opts.get("compile", True):
+            if use_compile and _flag_ok("--compile"):
                 cmd.append("--compile")
-            if prompt_embeds_cache:
+            if prompt_embeds_cache and _flag_ok("--prompt-embeds-cache"):
                 cmd += ["--prompt-embeds-cache", prompt_embeds_cache]
-            if metrics_json:
+            if metrics_json and _flag_ok("--metrics-json"):
                 cmd += ["--metrics-json", metrics_json]
             if request.seed:
                 cmd += ["--seed", str(int(request.seed))]
-            if fast_rife:
+            if fast_rife and _flag_ok("--fast"):
                 cmd += ["--fast", "--fast-factor", str(max(2, int(opts.get("fast_factor", fast_factor))))]
             # Fast Spatial & REFINE stay OFF unless explicitly requested in expert options.
-            if opts.get("refine") is True:
+            if opts.get("refine") is True and _flag_ok("--refine"):
                 cmd.append("--refine")
-            elif opts.get("fast_spatial") is True:
+            elif opts.get("fast_spatial") is True and _flag_ok("--fast-spatial"):
                 cmd.append("--fast-spatial")
         else:
             backend_21 = "wan-vae" if backend == "wan-vae" else "taehv"
@@ -738,24 +901,26 @@ class FastMetalEngine(VideoEngine):
                 "--prompt-cache",
                 "--output-path", out_path,
             ]
-            if not (compile_dit and opts.get("compile", True)):
+            if not use_compile and _flag_ok("--no-mlx-compile"):
                 cmd.append("--no-mlx-compile")
-            if opts.get("prompt_encode_mode") in ("inline", "subprocess"):
+            if opts.get("prompt_encode_mode") in ("inline", "subprocess") and _flag_ok("--prompt-encode-mode"):
                 cmd += ["--prompt-encode-mode", str(opts["prompt_encode_mode"])]
-            elif 0 < ram_gb < 20.0:
+            elif 0 < ram_gb < 20.0 and _flag_ok("--prompt-encode-mode"):
                 # Subprocess cleanly releases PyTorch/UMT5 memory before loading MLX DiT on 16 GB Macs.
                 cmd += ["--prompt-encode-mode", "subprocess"]
-            if prompt_embeds_cache:
+            if 0 < ram_gb < 20.0 and effective_pressure == "critical" and _flag_ok("--mlx-cache-limit-gib"):
+                cmd += ["--mlx-cache-limit-gib", "1.0"]
+            if prompt_embeds_cache and _flag_ok("--prompt-embeds-cache"):
                 cmd += ["--prompt-embeds-cache", prompt_embeds_cache]
-            if metrics_json:
+            if metrics_json and _flag_ok("--metrics-json"):
                 cmd += ["--metrics-json", metrics_json]
             if request.seed:
                 cmd += ["--seed", str(int(request.seed))]
-            if fast_rife:
+            if fast_rife and _flag_ok("--fast"):
                 cmd += ["--fast", "--fast-factor", str(max(2, int(opts.get("fast_factor", fast_factor))))]
-            if opts.get("refine") is True:
+            if opts.get("refine") is True and _flag_ok("--refine"):
                 cmd.append("--refine")
-            elif opts.get("fast_spatial") is True:
+            elif opts.get("fast_spatial") is True and _flag_ok("--fast-spatial"):
                 cmd.append("--fast-spatial")
         return cmd
 
@@ -773,11 +938,18 @@ class FastMetalEngine(VideoEngine):
                 message_fr=("Les scripts FastMetal MLX officiels ne gèrent que le texte-vers-vidéo. "
                             "Retirez l'image source, ou utilisez Phosphene / FFmpeg pour animer une image."),
             )
-        from mmv.nexora.resources import process_rss_mb, total_ram_gb
+        from mmv.nexora.resources import memory_pressure, process_rss_mb, total_ram_gb
         ram = total_ram_gb()
-        chosen_key = model_key or pick_model_for_ram(
-            ram, request.quality, available_models=status.models, mode=request.mode
+        mp = memory_pressure()
+        pressure_lvl = str(mp.get("level") or "normal")
+        free_pct = mp.get("free_ram_pct")
+        swap_mb = float(mp.get("swap_used_mb") or 0.0)
+        plan = plan_fastmetal_run(
+            request, ram_gb=ram, available_models=status.models,
+            pressure_level=pressure_lvl, free_ram_pct=free_pct,
+            swap_used_mb=swap_mb, model_key=model_key,
         )
+        chosen_key = plan["model_key"]
         model_root = self.resolve_model_root(chosen_key)
         if not model_root:
             return GenerationResult(
@@ -788,6 +960,11 @@ class FastMetalEngine(VideoEngine):
         # Align key/script with the actual checkpoint directory resolved on disk.
         chosen_key = _model_key_from_path(model_root)
         spec = SUPPORTED_MODELS[chosen_key]
+        plan = plan_fastmetal_run(
+            request, ram_gb=ram, available_models=status.models,
+            pressure_level=pressure_lvl, free_ram_pct=free_pct,
+            swap_used_mb=swap_mb, model_key=chosen_key,
+        )
         if ram and ram < spec["min_ram_gb"] - 1.0:
             return GenerationResult(
                 ok=False, engine=self.name,
@@ -806,7 +983,7 @@ class FastMetalEngine(VideoEngine):
         out_path = Path(request.output or (Path.cwd() / f"fastmetal-{uuid.uuid4().hex[:8]}.mp4"))
         out_path.parent.mkdir(parents=True, exist_ok=True)
         request.output = str(out_path)
-        width, height = resolve_dimensions(request, spec, ram_gb=ram)
+        width, height = plan["width"], plan["height"]
 
         metrics_fd, metrics_file = tempfile.mkstemp(prefix="vyrola-fm-metrics-", suffix=".json")
         os.close(metrics_fd)
@@ -814,35 +991,98 @@ class FastMetalEngine(VideoEngine):
             request, model_root=model_root, model_key=chosen_key,
             python_exe=str(py), script_path=str(script),
             fast_rife=fast_rife, metrics_json=metrics_file, ram_gb=ram,
+            pressure_level=pressure_lvl, free_ram_pct=free_pct, swap_used_mb=swap_mb,
         )
         env = dict(os.environ)
         # Never allow silent Hugging Face downloads when running against verified local weights.
         env.setdefault("HF_HUB_OFFLINE", "1")
         env.setdefault("TRANSFORMERS_OFFLINE", "1")
         env.setdefault("TOKENIZERS_PARALLELISM", "false")
+        env["PYTHONUNBUFFERED"] = "1"
 
         job_id = f"fm-{uuid.uuid4().hex[:8]}"
         started = time.monotonic()
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, cwd=str(repo), env=env, start_new_session=True,
+            text=True, bufsize=1, cwd=str(repo), env=env, start_new_session=True,
         )
         with _LOCK:
-            _JOBS[job_id] = {"proc": proc, "state": "running", "started": started, "stage": "running"}
+            _JOBS[job_id] = {
+                "proc": proc, "state": "running", "started": started,
+                "stage": "starting",
+                "phase": "starting",
+                "phase_fr": "Initialisation FastMetal…",
+                "phase_en": "Starting FastMetal…",
+                "pct": 2,
+                "pct_source": "phase_estimate",
+                "step": 0, "steps_total": spec.get("steps", 3),
+                "model_key": chosen_key,
+                "resolution": f"{width}x{height}",
+                "num_frames": plan["num_frames"],
+                "fast_rife": bool(fast_rife if fast_rife is not None else plan["fast_rife"]),
+                "compile_dit": "--compile" in cmd or (spec["family"] == "wan21" and "--no-mlx-compile" not in cmd),
+                "last_log": "",
+                "adjustments_fr": list(plan["adjustments_fr"]),
+                "adjustments_en": list(plan["adjustments_en"]),
+                "memory_pressure": mp,
+            }
+
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+
+        def _read_stdout() -> None:
+            if not proc.stdout:
+                return
+            for raw_line in proc.stdout:
+                line = raw_line.rstrip("\r\n")
+                stdout_lines.append(line)
+                if len(stdout_lines) > 400:
+                    del stdout_lines[:100]
+                parsed = parse_fastmetal_log_line(line)
+                with _LOCK:
+                    entry = _JOBS.get(job_id)
+                    if not entry:
+                        continue
+                    if line.strip():
+                        entry["last_log"] = line.strip()[:200]
+                    if parsed:
+                        entry.update(parsed)
+
+        def _read_stderr() -> None:
+            if not proc.stderr:
+                return
+            for raw_line in proc.stderr:
+                stderr_lines.append(raw_line.rstrip("\r\n"))
+                if len(stderr_lines) > 600:
+                    del stderr_lines[:200]
+
+        t_out = threading.Thread(target=_read_stdout, daemon=True)
+        t_err = threading.Thread(target=_read_stderr, daemon=True)
+        t_out.start()
+        t_err.start()
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
+            proc.wait(timeout=timeout)
+            t_out.join(timeout=5.0)
+            t_err.join(timeout=5.0)
         except subprocess.TimeoutExpired:
             self.stop(job_id)
+            t_out.join(timeout=2.0)
+            t_err.join(timeout=2.0)
             with _LOCK:
                 _JOBS[job_id]["state"] = "failed"
             Path(metrics_file).unlink(missing_ok=True)
             return GenerationResult(ok=False, engine=self.name, job_id=job_id,
                                     message_en=f"FastMetal timed out after {timeout:.0f}s.",
                                     message_fr=f"FastMetal a dépassé le délai de {timeout:.0f} s.")
+        stdout = "\n".join(stdout_lines)
+        stderr = "\n".join(stderr_lines)
         elapsed = round(time.monotonic() - started, 3)
-        clean_err, warnings = filter_stderr_warnings(stderr or "")
+        clean_err, warnings = filter_stderr_warnings(stderr)
+        if plan["adjustments_fr"]:
+            warnings = list(plan["adjustments_fr"]) + warnings
         with _LOCK:
             was_cancelled = _JOBS.get(job_id, {}).get("state") == "cancelled"
+            compile_used = bool(_JOBS.get(job_id, {}).get("compile_dit", False))
         if was_cancelled:
             Path(metrics_file).unlink(missing_ok=True)
             return GenerationResult(ok=False, engine=self.name, job_id=job_id,
@@ -870,9 +1110,21 @@ class FastMetalEngine(VideoEngine):
 
         measured = parse_fastmetal_metrics(raw_metrics, wall_seconds=elapsed,
                                            model_key=chosen_key, rss_mb=process_rss_mb())
+        measured["num_frames"] = int(raw_metrics.get("target_frames") or plan["num_frames"])
+        measured["compile_enabled"] = compile_used
+        measured["output_resolution"] = f"{raw_metrics.get('width', width)}x{raw_metrics.get('height', height)}"
+        measured["peak_swap_mb"] = round(swap_mb, 1)
+        if free_pct is not None:
+            measured["free_ram_pct"] = round(float(free_pct), 1)
+        measured["adjustments_fr"] = list(plan["adjustments_fr"])
+        measured["adjustments_en"] = list(plan["adjustments_en"])
         cache_hit = measured.get("prompt_cache_hit")
         with _LOCK:
             _JOBS[job_id]["state"] = "done"
+            _JOBS[job_id]["phase"] = "done"
+            _JOBS[job_id]["phase_fr"] = "Terminé"
+            _JOBS[job_id]["phase_en"] = "Done"
+            _JOBS[job_id]["pct"] = 100
             _JOBS[job_id]["elapsed_sec"] = elapsed
             _JOBS[job_id]["output"] = str(out_path)
             _JOBS[job_id]["measured"] = measured
@@ -890,14 +1142,8 @@ class FastMetalEngine(VideoEngine):
         with _LOCK:
             entry = _JOBS.get(job_id)
             if not entry:
-                return {"state": "unknown", "job_id": job_id}
-            state = entry["state"]
-            elapsed = round(time.monotonic() - entry["started"], 1) if state == "running" else entry.get("elapsed_sec", 0.0)
-            return {
-                "state": state, "job_id": job_id, "elapsed_sec": elapsed,
-                "pct": None if state == "running" else (100 if state == "done" else None),
-                "note": "FastMetal CLI does not expose step percentage; elapsed time is real.",
-            }
+                return {"active": False, "state": "unknown", "job_id": job_id}
+            return _format_job_snapshot(job_id, entry)
 
     def stop(self, job_id: str) -> bool:
         with _LOCK:
@@ -906,6 +1152,9 @@ class FastMetalEngine(VideoEngine):
                 return False
             proc = entry.get("proc")
             entry["state"] = "cancelled"
+            entry["phase"] = "cancelled"
+            entry["phase_fr"] = "Annulé"
+            entry["phase_en"] = "Cancelled"
         if proc and proc.poll() is None:
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
@@ -917,6 +1166,142 @@ class FastMetalEngine(VideoEngine):
                 except OSError:
                     return False
         return False
+
+
+def stop_all_active() -> int:
+    """Stop every currently running FastMetal subprocess (used on user cancel)."""
+    with _LOCK:
+        running_ids = [jid for jid, e in _JOBS.items() if e.get("state") == "running"]
+    eng = FastMetalEngine()
+    stopped = 0
+    for jid in running_ids:
+        if eng.stop(jid):
+            stopped += 1
+    return stopped
+
+
+def _format_job_snapshot(job_id: str, entry: dict) -> dict:
+    state = entry.get("state", "unknown")
+    elapsed = round(time.monotonic() - entry["started"], 1) if state == "running" else float(entry.get("elapsed_sec", 0.0))
+    return {
+        "active": state == "running",
+        "engine": "fastmetal",
+        "job_id": job_id,
+        "state": state,
+        "phase": entry.get("phase", state),
+        "phase_fr": entry.get("phase_fr", "En cours…"),
+        "phase_en": entry.get("phase_en", "Running…"),
+        "pct": entry.get("pct"),
+        "pct_source": entry.get("pct_source", "phase_estimate"),
+        "step": entry.get("step", 0),
+        "steps_total": entry.get("steps_total", 3),
+        "elapsed_sec": elapsed,
+        "model_key": entry.get("model_key", ""),
+        "resolution": entry.get("resolution", ""),
+        "num_frames": entry.get("num_frames"),
+        "fast_rife": entry.get("fast_rife", False),
+        "compile_dit": entry.get("compile_dit", False),
+        "cache_hit": entry.get("cache_hit"),
+        "last_log": entry.get("last_log", ""),
+        "adjustments_fr": list(entry.get("adjustments_fr") or []),
+        "adjustments_en": list(entry.get("adjustments_en") or []),
+        "memory_pressure": entry.get("memory_pressure") or {},
+    }
+
+
+def active_job() -> dict | None:
+    """Return the most recent running FastMetal job snapshot, or ``None`` when idle."""
+    with _LOCK:
+        running = [(jid, e) for jid, e in _JOBS.items() if e.get("state") == "running"]
+        if not running:
+            return None
+        jid, entry = max(running, key=lambda pair: pair[1].get("started", 0.0))
+        return _format_job_snapshot(jid, entry)
+
+
+def parse_fastmetal_log_line(line: str) -> dict[str, Any] | None:
+    """Parse real flushed stdout lines from FastVideo's MLX scripts into phase updates."""
+    s = (line or "").strip()
+    if not s:
+        return None
+    m_fast = re.search(r"generating\s+(\d+)\s+frames,\s*RIFE\s+(\d+)x\s*->\s*(\d+)", s, re.I)
+    if m_fast:
+        return {
+            "phase": "fast_plan",
+            "phase_fr": f"Plan RIFE {m_fast.group(2)}× ({m_fast.group(1)} → {m_fast.group(3)} images)…",
+            "phase_en": f"RIFE {m_fast.group(2)}x plan ({m_fast.group(1)} → {m_fast.group(3)} frames)…",
+            "pct": 6, "pct_source": "phase_estimate",
+        }
+    m_pe = re.search(r"prompt encoded.*?in\s+([\d.]+)s|Prompt encode time:\s*([\d.]+)s", s, re.I)
+    if m_pe:
+        dt = float(m_pe.group(1) or m_pe.group(2))
+        hit = dt < 1.5
+        return {
+            "phase": "prompt_encoded",
+            "cache_hit": hit,
+            "phase_fr": f"Prompt chargé depuis le cache ({dt:.1f} s)" if hit else f"Prompt encodé ({dt:.1f} s) — chargement DiT…",
+            "phase_en": f"Prompt loaded from cache ({dt:.1f}s)" if hit else f"Prompt encoded ({dt:.1f}s) — loading DiT…",
+            "pct": 20, "pct_source": "phase_estimate",
+        }
+    if re.search(r"encoding prompt|loading text encoder", s, re.I):
+        return {
+            "phase": "prompt_encode",
+            "phase_fr": "Encodage du prompt (UMT5)…",
+            "phase_en": "Encoding prompt (UMT5)…",
+            "pct": 10, "pct_source": "phase_estimate",
+        }
+    m_dit = re.search(r"DiT loaded in\s+([\d.]+)s|MLX DiT load time:\s*([\d.]+)s", s, re.I)
+    if m_dit:
+        dt = float(m_dit.group(1) or m_dit.group(2))
+        return {
+            "phase": "denoise",
+            "phase_fr": f"Modèle DiT chargé ({dt:.1f} s) — débruitage MLX…",
+            "phase_en": f"DiT loaded ({dt:.1f}s) — MLX denoising…",
+            "pct": 30, "pct_source": "phase_estimate",
+        }
+    m_step = re.search(r"denoise step\s+(\d+)\s*/\s*(\d+)", s, re.I)
+    if m_step:
+        cur, tot = int(m_step.group(1)), max(1, int(m_step.group(2)))
+        return {
+            "phase": "denoise", "step": cur, "steps_total": tot,
+            "phase_fr": f"Débruitage étape {cur}/{tot}…",
+            "phase_en": f"Denoising step {cur}/{tot}…",
+            "pct": min(80, 30 + round(50 * cur / tot)),
+            "pct_source": "step_exact",
+        }
+    if re.search(r"stage-2 steps|refine", s, re.I) and "5B" in s:
+        return {
+            "phase": "refine",
+            "phase_fr": "Passe de raffinement stage 2…",
+            "phase_en": "Stage-2 refinement pass…",
+            "pct": 74, "pct_source": "phase_estimate",
+        }
+    m_den = re.search(r"denoise\s+\d+\s+steps in\s+([\d.]+)s|MLX denoise time:\s*([\d.]+)s", s, re.I)
+    if m_den:
+        dt = float(m_den.group(1) or m_den.group(2))
+        return {
+            "phase": "decode",
+            "phase_fr": f"Débruitage terminé ({dt:.1f} s) — décodage vidéo…",
+            "phase_en": f"Denoising done ({dt:.1f}s) — decoding video…",
+            "pct": 82, "pct_source": "phase_estimate",
+        }
+    m_dec = re.search(r"decoded via\s+\S+\s+in\s+([\d.]+)s|Decode/export time:\s*([\d.]+)s", s, re.I)
+    if m_dec:
+        dt = float(m_dec.group(1) or m_dec.group(2))
+        return {
+            "phase": "post",
+            "phase_fr": f"Décodage terminé ({dt:.1f} s) — post-traitement / RIFE…",
+            "phase_en": f"Decoded ({dt:.1f}s) — post-process / RIFE…",
+            "pct": 92, "pct_source": "phase_estimate",
+        }
+    if re.search(r"Post-decode|RIFE.*time:", s, re.I):
+        return {
+            "phase": "finalizing",
+            "phase_fr": "Finalisation du fichier MP4…",
+            "phase_en": "Finalizing MP4 file…",
+            "pct": 97, "pct_source": "phase_estimate",
+        }
+    return None
 
 
 def parse_fastmetal_metrics(raw: dict[str, Any], *, wall_seconds: float,

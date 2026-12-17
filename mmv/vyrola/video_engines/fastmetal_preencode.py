@@ -67,7 +67,7 @@ from fastvideo.mlx_runtime.prompt_cache import (
     text_encoder_fingerprint,
 )
 
-te_fp = text_encoder_fingerprint(str(model_root))
+te_fp = text_encoder_fingerprint(model_root)
 dtype_name = "fp16" if family == "wan22" else "bf16"
 
 def cache_file_for(prompt: str):
@@ -119,18 +119,16 @@ if pending:
     else:
         device_used = device_pref
     torch_dtype = torch.float16 if dtype_name == "fp16" else torch.bfloat16
-    if device_used == "cpu" and torch_dtype == torch.bfloat16:
-        # PyTorch CPU supports bf16 for UMT5, kept identical to upstream default.
-        pass
 
     t0 = time.monotonic()
-    tokenizer = AutoTokenizer.from_pretrained(str(model_root / "tokenizer"), local_files_only=True)
+    tokenizer = AutoTokenizer.from_pretrained(model_root / "tokenizer", local_files_only=True)
     encoder = UMT5EncoderModel.from_pretrained(
-        str(model_root / "text_encoder"),
+        model_root / "text_encoder",
         torch_dtype=torch_dtype,
+        low_cpu_mem_usage=True,
         local_files_only=True,
-    )
-    encoder.eval().to(device_used)
+    ).to(device_used)
+    encoder.eval()
     load_s = round(time.monotonic() - t0, 3)
 
     for p_clean, cpath, fp in pending:
@@ -141,23 +139,29 @@ if pending:
             max_length=max_seq,
             truncation=True,
             add_special_tokens=True,
+            return_attention_mask=True,
             return_tensors="pt",
         )
         ids = tokens.input_ids.to(device_used)
         mask = tokens.attention_mask.to(device_used)
+        seq_lens = mask.gt(0).sum(dim=1).long()
         with torch.no_grad():
-            hidden = encoder(ids, attention_mask=mask).last_hidden_state
-        arr_t = hidden[0].detach().to("cpu")
-        if dtype_name == "bf16":
-            arr = arr_t.to(torch.float32).numpy()
-        else:
-            arr = arr_t.to(torch.float16).numpy()
-        seq_len = int(mask[0].sum().item())
-        save_prompt_cache(cpath, arr, fp, extra={"seq_len": seq_len})
+            hidden = encoder(ids, mask).last_hidden_state
+        hidden = hidden.to(dtype=torch_dtype)
+        # Match upstream mlx_wan_prompt_to_video.encode_prompt exact zero-padding & (1, max_seq, dim) shape.
+        trimmed = [u[:v] for u, v in zip(hidden, seq_lens)]
+        padded = torch.stack(
+            [torch.cat([u, u.new_zeros(max_seq - u.size(0), u.size(1))], dim=0) for u in trimmed],
+            dim=0,
+        )
+        if padded.dtype == torch.bfloat16:
+            padded = padded.float()
+        arr = padded.detach().cpu().contiguous().numpy()
+        save_prompt_cache(cpath, arr, fp)
         dt = round(time.monotonic() - te0, 3)
         encode_s += dt
         encoded += 1
-        entries.append({"prompt": p_clean[:80], "status": "encoded", "seconds": dt, "path": str(cpath)})
+        entries.append({"prompt": p_clean[:80], "status": "encoded", "seconds": dt, "shape": list(arr.shape), "path": str(cpath)})
 
     del encoder, tokenizer
     gc.collect()
@@ -214,6 +218,7 @@ def preencode_prompts(
     model_key: str = "",
     model_root: str = "",
     device: str = "",
+    mode: str = "auto",
     cache_dir: str | Path | None = None,
     timeout: float = 1800.0,
 ) -> dict[str, Any]:
@@ -221,6 +226,9 @@ def preencode_prompts(
 
     Deduplicates prompts while keeping order. Always runs with
     ``HF_HUB_OFFLINE=1`` so it never initiates a silent download.
+    When ``model_key`` is empty, selects the exact same model as
+    ``pick_model_for_ram`` using current RAM and memory pressure so cache keys
+    always match the subsequent generation run.
     """
     unique: list[str] = []
     seen: set[str] = set()
@@ -236,14 +244,28 @@ def preencode_prompts(
     eng = FastMetalEngine()
     repo = find_repo()
     py = find_venv_python(repo)
-    resolved_root = model_root or eng.resolve_model_root(model_key or "fastmetal_5b")
+    chosen_key = model_key
+    if not chosen_key and not model_root:
+        try:
+            from mmv.nexora import resources as nx_res
+            from .fastmetal import find_local_models, pick_model_for_ram
+            mp = nx_res.memory_pressure()
+            chosen_key = pick_model_for_ram(
+                nx_res.total_ram_gb(),
+                available_models=find_local_models(),
+                mode=mode,
+                pressure_level=str(mp.get("level") or "normal"),
+            )
+        except Exception:                                     # noqa: BLE001
+            chosen_key = "fastmetal_5b"
+    resolved_root = model_root or eng.resolve_model_root(chosen_key or "fastmetal_5b")
     if not repo or not py or not resolved_root:
         return {
             "ok": False, "skipped": True,
             "message_fr": "Pré-encodage indisponible : dépôt FastVideo, venv MLX ou checkpoint FastMetal introuvable.",
             "message_en": "Pre-encode unavailable: FastVideo repo, MLX venv, or verified FastMetal checkpoint not found.",
         }
-    key = model_key or _model_key_from_path(resolved_root)
+    key = _model_key_from_path(resolved_root) if resolved_root else (chosen_key or "fastmetal_5b")
     spec = SUPPORTED_MODELS.get(key, SUPPORTED_MODELS["fastmetal_5b"])
     family = spec["family"]
     cdir = Path(cache_dir).expanduser() if cache_dir else prompt_cache_dir()

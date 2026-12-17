@@ -800,6 +800,7 @@ class _SceneRender(BaseModel):
     fps: int = 24
     width: int = 1280
     height: int = 720
+    resolution: str = "auto"
     aspect: str = ""
     mode: str = "auto"
     quality: str = "balanced"
@@ -968,6 +969,7 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
                 fps=int(pl.get("fps", 24) or 24),
                 width=int(pl.get("width", 1280) or 1280),
                 height=int(pl.get("height", 720) or 720),
+                resolution=str(pl.get("resolution", "auto") or "auto"),
                 aspect=str(pl.get("aspect", "")),
                 mode=str(pl.get("mode", "auto")),
                 quality=str(pl.get("quality", "balanced")),
@@ -1005,10 +1007,12 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
                 from mmv.vyrola.video_engines import fastmetal as _fm, fastmetal_preencode
                 st = _fm.FastMetalEngine().detect()
                 if st.installed:
+                    mp = nx_res.memory_pressure()
                     mkey = _fm.pick_model_for_ram(
-                        nx_res.total_ram_gb(), available_models=st.models, mode=mode_hint
+                        nx_res.total_ram_gb(), available_models=st.models,
+                        mode=mode_hint, pressure_level=str(mp.get("level") or "normal"),
                     )
-                    fastmetal_preencode.preencode_prompts(fm_prompts, model_key=mkey)
+                    fastmetal_preencode.preencode_prompts(fm_prompts, model_key=mkey, mode=mode_hint)
 
         started = queue.start_worker(pid, _run_job, before_start=_before_start)
         view = queue.view(pid)
@@ -1026,6 +1030,39 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             [str(p) for p in prompts],
             model_key=str(value.get("model_key") or ""),
             device=str(value.get("device") or ""),
+            mode=str(value.get("mode") or "auto"),
+        )
+
+    @app.get("/api/vyrola/engines/active-progress")
+    def engines_active_progress_route() -> dict:
+        """Real-time progress snapshot of the currently running local video engine (if any)."""
+        from mmv.vyrola.video_engines import active_engine_progress
+        return active_engine_progress()
+
+    @app.post("/api/vyrola/engines/fastmetal/plan")
+    def fastmetal_plan_route(value: dict | None = None) -> dict:
+        """Preview the adaptive FastMetal execution plan for the current hardware & memory pressure."""
+        from mmv.nexora import resources as nx_res
+        from mmv.vyrola.video_engines import fastmetal as _fm
+        body = value or {}
+        ram = float(body.get("ram_gb") or nx_res.total_ram_gb() or 0.0)
+        mp = nx_res.memory_pressure()
+        pressure = str(body.get("pressure_level") or mp.get("level") or "normal")
+        req = GenerationRequest(
+            prompt=str(body.get("prompt") or "preview"),
+            seconds=float(body.get("seconds") or 2.5),
+            aspect=str(body.get("aspect") or "16:9"),
+            resolution=str(body.get("resolution") or "auto"),
+            mode=str(body.get("mode") or "auto"),
+            quality=str(body.get("quality") or "balanced"),
+            engine_options=dict(body.get("engine_options") or {}),
+        )
+        return _fm.plan_fastmetal_run(
+            req, ram_gb=ram, available_models=_fm.find_local_models(),
+            pressure_level=pressure,
+            free_ram_pct=body.get("free_ram_pct", mp.get("free_ram_pct")),
+            swap_used_mb=float(body.get("swap_used_mb", mp.get("swap_used_mb") or 0.0)),
+            model_key=str(body.get("model_key") or ""),
         )
 
     @app.get("/api/vyrola/engines/fastmetal/cache")
@@ -1046,7 +1083,16 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         queue = render_queue.RenderQueue(store.home)
         idx = (value or {}).get("scene_index")
         if idx is None:
-            return queue.stop_worker(pid, cancel_pending=True)
+            view = queue.stop_worker(pid, cancel_pending=True)
+            stopped = 0
+            try:
+                from mmv.vyrola.video_engines.fastmetal import stop_all_active
+                stopped = stop_all_active()
+            except Exception:                                 # noqa: BLE001
+                pass
+            if isinstance(view, dict):
+                view["stopped_engine_processes"] = stopped
+            return view
         queue.cancel(pid, int(idx))
         return queue.view(pid)
 
@@ -1115,11 +1161,16 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             try:
                 start_img = str(image_direct.resolve_image(store.home, value.image_file)) if has_image else ""
                 out_path = render_dir() / f"{pid}-scene{value.scene_index:03d}.mp4"
+                # Preserve `resolution="auto"` (or tag like "720p"/"480p") so FastMetal can adapt
+                # native render dimensions to RAM & memory pressure instead of forcing 1280x704.
+                req_res = (value.resolution or "auto").strip()
+                if not req_res:
+                    req_res = "auto"
                 req = GenerationRequest(
                     prompt=value.prompt or value.motion or value.title or "cinematic scene",
                     start_image=start_img,
                     seconds=value.seconds,
-                    resolution=f"{value.width}x{value.height}" if (value.width and value.height) else "auto",
+                    resolution=req_res,
                     aspect=value.aspect,
                     width=value.width,
                     height=value.height,

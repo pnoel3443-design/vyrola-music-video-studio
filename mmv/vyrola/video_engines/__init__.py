@@ -4,7 +4,7 @@ from __future__ import annotations
 import platform
 import time
 
-from .base import STATUS_LABELS, EngineStatus, GenerationRequest, GenerationResult, VideoEngine
+from .base import RUN_KIND_LABELS, STATUS_LABELS, TEST_STATUS_LABELS, EngineStatus, GenerationRequest, GenerationResult, VideoEngine
 from .ffmpeg_motion import FFmpegMotionEngine, MOTIONS, motion_from_description
 from .phosphene import PhospheneEngine
 from .wangp import WanGPEngine
@@ -236,4 +236,79 @@ def select_video_engine(profile: dict | None = None, *, statuses_list: list[dict
         "production_modes": PRODUCTION_MODES,
         "creation_modes": CREATION_MODES,
         "status_labels": STATUS_LABELS,
+        "run_kind_labels": RUN_KIND_LABELS,
+        "test_status_labels": TEST_STATUS_LABELS,
+        "universal_profiles": universal_hardware_profiles(),
     }
+
+
+def universal_hardware_profiles() -> list[dict]:
+    """Document honest adaptive profiles across modest, intermediate and pro machines (§21)."""
+    return [
+        {
+            "id": "mac_silicon_8gb", "family": "mac_apple_silicon", "memory": "8 Go unifiés",
+            "recommended_modes": ["express"], "ai_video": False,
+            "note_fr": "Mémoire unifiée trop juste pour FastMetal 1.3B/5B (16 Go+ requis) : animatique FFmpeg + narration + montage.",
+            "note_en": "Unified memory too tight for FastMetal 1.3B/5B (16 GB+ required): FFmpeg camera animation + montage.",
+        },
+        {
+            "id": "mac_silicon_16gb", "family": "mac_apple_silicon", "memory": "16 Go unifiés (ex. Air M1/M2/M3)",
+            "recommended_modes": ["express", "turbo", "auto"], "ai_video": True,
+            "note_fr": "FastMetal 1.3B/5B QAD avec TAEHV + RIFE 2× (--fast). En mode Auto ou sous pression mémoire, VYROLA réduit la résolution native et désactive --compile pour éviter le swap.",
+            "note_en": "FastMetal 1.3B/5B QAD with TAEHV + RIFE 2x (--fast). In Auto or under memory pressure, VYROLA lowers native resolution and disables --compile to avoid swap thrashing.",
+        },
+        {
+            "id": "mac_silicon_24_32gb", "family": "mac_apple_silicon", "memory": "24–32 Go unifiés",
+            "recommended_modes": ["express", "turbo", "auto", "premium"], "ai_video": True,
+            "note_fr": "FastMetal 5B 704p fluide avec TAEHV + --compile (+ RIFE 2× optionnel), mflux FLUX.2-klein-4B / Z-Image-Turbo 4-bit.",
+            "note_en": "Smooth FastMetal 5B 704p with TAEHV + --compile (optional RIFE 2x), mflux FLUX.2-klein-4B / Z-Image-Turbo 4-bit.",
+        },
+        {
+            "id": "mac_silicon_36_plus", "family": "mac_apple_silicon", "memory": "36–128+ Go unifiés (Pro/Max/Ultra)",
+            "recommended_modes": ["express", "turbo", "auto", "premium", "cinema"], "ai_video": True,
+            "note_fr": "FastMetal 5B 704p natif sans RIFE en Premium/Cinéma, FastMetal 14B possible (expérimental, voir FastVideo #2016), mflux 8-bit/BF16.",
+            "note_en": "Native FastMetal 5B 704p without RIFE in Premium/Cinema, FastMetal 14B feasible (experimental, see FastVideo #2016), mflux 8-bit/BF16.",
+        },
+        {
+            "id": "win_nvidia_6_8gb", "family": "windows_nvidia", "memory": "6–8 Go VRAM NVIDIA",
+            "recommended_modes": ["express", "turbo"], "ai_video": True,
+            "note_fr": "480p quantifié (ex. Wan 2.1/2.2 via installation externe utilisateur). FastWan CUDA demande 12 Go+ VRAM.",
+            "note_en": "Quantized 480p (e.g. Wan 2.1/2.2 via external user install). FastWan CUDA requires 12 GB+ VRAM.",
+        },
+        {
+            "id": "win_nvidia_12_16gb", "family": "windows_nvidia", "memory": "12–16 Go VRAM NVIDIA (RTX 30/40/50)",
+            "recommended_modes": ["express", "turbo", "auto", "premium"], "ai_video": True,
+            "note_fr": "FastWan-QAD (Linux/WSL2, Apache-2.0) en 480p/704p, Wan 2.2 TI2V-5B I2V sur CUDA.",
+            "note_en": "FastWan-QAD (Linux/WSL2, Apache-2.0) at 480p/704p, Wan 2.2 TI2V-5B I2V on CUDA.",
+        },
+        {
+            "id": "nvidia_24_plus", "family": "workstation", "memory": "24 Go+ VRAM NVIDIA (RTX 3090/4090/5090/Pro)",
+            "recommended_modes": ["express", "turbo", "auto", "premium", "cinema"], "ai_video": True,
+            "note_fr": "FastWan-QAD FP8/BF16, Wan 2.2 TI2V-5B I2V, modèles 14B/LTX-2.x et Z-Image-Turbo/FLUX.2-klein-4B haute vitesse.",
+            "note_en": "FastWan-QAD FP8/BF16, Wan 2.2 TI2V-5B I2V, 14B/LTX-2.x and full-speed Z-Image-Turbo/FLUX.2-klein-4B.",
+        },
+        {
+            "id": "amd_intel_gpu", "family": "windows_amd", "memory": "AMD Radeon / Intel Arc",
+            "recommended_modes": ["express"], "ai_video": False,
+            "note_fr": "Montage FFmpeg garanti ; accélération IA vidéo dépendante de ROCm/DirectML et d'une installation externe (compatibilité théorique non validée ici).",
+            "note_en": "FFmpeg montage guaranteed; AI video depends on ROCm/DirectML and external install (theoretical compatibility, not validated here).",
+        },
+        {
+            "id": "cpu_only", "family": "linux_cpu", "memory": "CPU uniquement (8–64 Go RAM)",
+            "recommended_modes": ["express"], "ai_video": False,
+            "note_fr": "Animatique FFmpeg, montage multi-pistes, narration, sous-titres et export multi-format. La diffusion vidéo IA sur CPU seul est impraticablement lente.",
+            "note_en": "FFmpeg camera animation, multi-track montage, narration, subtitles and multi-format export. CPU-only video diffusion is impractically slow.",
+        },
+    ]
+
+
+def active_engine_progress() -> dict:
+    """Return real-time live progress from whichever local engine is currently executing."""
+    try:
+        from .fastmetal import active_job
+        job = active_job()
+        if job:
+            return job
+    except Exception:                                         # noqa: BLE001
+        pass
+    return {"active": False, "state": "idle", "engine": "", "phase": "idle", "pct": None}

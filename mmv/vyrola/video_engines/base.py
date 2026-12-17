@@ -15,15 +15,37 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-# The 7 honest status labels (Phase 2) reused everywhere.
+# The honest status labels reused everywhere (legacy 7 keys + §20 user-facing taxonomy).
 STATUS_LABELS = {
-    "installed_tested": {"en": "installed & tested", "fr": "installé et testé"},
-    "installed_untested": {"en": "installed, not tested", "fr": "installé mais non testé"},
-    "theoretical": {"en": "compatible in theory", "fr": "compatible en théorie"},
-    "not_installed": {"en": "not installed", "fr": "non installé"},
-    "not_recommended": {"en": "not recommended", "fr": "non recommandé"},
-    "incompatible": {"en": "incompatible", "fr": "incompatible"},
-    "paid_external": {"en": "external paid service", "fr": "service externe payant"},
+    "installed_tested": {"en": "Installed & tested", "fr": "Installé et testé"},
+    "installed_untested": {"en": "Installed (not tested)", "fr": "Installé (non testé)"},
+    "theoretical": {"en": "Compatible in theory", "fr": "Compatible en théorie"},
+    "not_installed": {"en": "To install", "fr": "À installer"},
+    "not_recommended": {"en": "Not recommended", "fr": "Non recommandé"},
+    "incompatible": {"en": "Incompatible", "fr": "Incompatible"},
+    "paid_external": {"en": "External paid service", "fr": "Service externe payant"},
+    # §20 normalized taxonomy
+    "detected": {"en": "Detected", "fr": "Détecté"},
+    "installed": {"en": "Installed", "fr": "Installé"},
+    "tested": {"en": "Tested", "fr": "Testé"},
+    "operational": {"en": "Operational", "fr": "Opérationnel"},
+    "to_install": {"en": "To install", "fr": "À installer"},
+    "unverified": {"en": "Unverified", "fr": "Non vérifié"},
+}
+
+RUN_KIND_LABELS = {
+    "new_prompt": {"en": "New prompt (cold cache)", "fr": "Nouveau prompt (cache froid)"},
+    "cached_prompt": {"en": "Cached prompt (warm cache)", "fr": "Prompt en cache (chaud)"},
+    "standard": {"en": "Standard", "fr": "Standard"},
+    "unknown": {"en": "Unknown", "fr": "Inconnu"},
+}
+
+TEST_STATUS_LABELS = {
+    "cli_tested_mac_m2": {"en": "CLI tested (Mac M2)", "fr": "Testé en CLI (Mac M2)"},
+    "tested_local": {"en": "Tested locally", "fr": "Testé localement"},
+    "operational": {"en": "Operational", "fr": "Opérationnel"},
+    "not_tested": {"en": "Unverified", "fr": "Non vérifié"},
+    "blocked": {"en": "Excluded (license)", "fr": "Exclu (licence)"},
 }
 
 

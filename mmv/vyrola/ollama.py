@@ -2,7 +2,9 @@
 
 Probes the local Ollama server through its **OpenAI-compatible API** first
 (``/v1/models``, ``/v1/chat/completions`` — the endpoint served at
-``http://127.0.0.1:11434/v1``) and falls back to the native ``/api/*`` API.
+``http://127.0.0.1:11434/v1``) and falls back to the native ``/api/*`` API,
+plus optional ``ollama list`` CLI discovery so installed models are still
+detected accurately when the daemon is stopped.
 No key, no cost, no cloud: if the server is not running, detection reports it
 and the pipeline falls back to its deterministic modes. Override the endpoint
 with ``MMV_OLLAMA_URL`` or ``OLLAMA_HOST``.
@@ -11,14 +13,110 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 
 DEFAULT_URL = "http://127.0.0.1:11434"
 
-# Preference order for creative writing on a 16 GB machine: small first.
-PREFERRED_MODELS = ("llama3.2:3b", "llama3.2", "qwen2.5:3b", "qwen2.5", "phi3:mini",
-                    "mistral", "llama3.1", "llama3.2:1b", "gemma2:2b")
+# Preference order for local writing: Apache-2.0 commercial-safe models first,
+# keeping legacy installed models (e.g. llama3.2:3b, qwen2.5:3b) selectable when present.
+PREFERRED_MODELS = (
+    "qwen3:4b", "qwen2.5:7b", "qwen3:1.7b", "qwen2.5:1.5b",
+    "llama3.2:3b", "llama3.2", "qwen2.5:3b", "qwen2.5",
+    "phi3:mini", "mistral", "llama3.1", "llama3.2:1b", "gemma2:2b",
+)
+
+
+def normalize_model_tag(name: str) -> str:
+    """Normalize an Ollama model tag (strip registry prefix, lowercase)."""
+    s = (name or "").strip().lower()
+    if s.startswith("registry.ollama.ai/"):
+        s = s[len("registry.ollama.ai/"):]
+    if s.startswith("library/"):
+        s = s[len("library/"):]
+    return s
+
+
+def has_model(models: list[str] | set[str], target: str) -> bool:
+    """Return True when ``target`` matches any installed Ollama tag.
+
+    Handles quantization suffixes (e.g. ``qwen2.5:3b-instruct-q4_K_M`` matches
+    ``qwen2.5:3b``), ``library/`` prefixes, and case differences, while never
+    confusing ``qwen2.5:3b`` with ``qwen2.5:7b`` or ``qwen2.5:32b``.
+    """
+    t = normalize_model_tag(target)
+    if not t:
+        return False
+    t_base, _, t_tag = t.partition(":")
+    for raw in models or []:
+        m = normalize_model_tag(raw)
+        if not m:
+            continue
+        if m == t:
+            return True
+        m_base, _, m_tag = m.partition(":")
+        if m_base != t_base:
+            continue
+        if not t_tag:
+            return True
+        if m_tag == t_tag:
+            return True
+        # Match tag prefix followed by separator (-instruct, -q4_K_M, _fp16) — NOT another digit (3b vs 32b).
+        if m_tag.startswith(t_tag) and len(m_tag) > len(t_tag) and m_tag[len(t_tag)] in ("-", "_", "."):
+            return True
+        if t_tag == "latest" and not m_tag:
+            return True
+    return False
+
+
+def model_license_info(name: str) -> dict:
+    """Return honest commercial license summary for common Ollama model families."""
+    m = normalize_model_tag(name)
+    base, _, tag = m.partition(":")
+    if base == "qwen2.5" and (re.match(r"^(3b|72b)(?:$|-|_)", tag)):
+        return {
+            "license": "Qwen Research License (non-commercial)",
+            "commercial_status": "non_commercial",
+            "note_fr": "Attention : Qwen 2.5 3B et 72B sont sous Qwen Research License (non commercial). Pour un produit commercial, privilégiez Qwen 3 4B ou Qwen 2.5 7B/1.5B (Apache-2.0).",
+            "note_en": "Warning: Qwen 2.5 3B and 72B use the Qwen Research License (non-commercial). Prefer Qwen 3 4B or Qwen 2.5 7B/1.5B (Apache-2.0) for commercial use.",
+        }
+    if base in ("qwen3", "qwen2.5", "mistral", "ministral"):
+        return {"license": "Apache-2.0", "commercial_status": "ok", "note_fr": "", "note_en": ""}
+    if base in ("phi3", "phi4"):
+        return {"license": "MIT", "commercial_status": "ok", "note_fr": "", "note_en": ""}
+    if base.startswith("llama3"):
+        return {
+            "license": "Meta Llama 3 Community License",
+            "commercial_status": "verify",
+            "note_fr": "Vérifiez la licence Meta Llama 3 Community avant redistribution (restriction UE sur certaines variantes multimodales).",
+            "note_en": "Review Meta Llama 3 Community License before redistribution (EU restriction on certain multimodal variants).",
+        }
+    return {"license": "Voir fiche modèle", "commercial_status": "verify", "note_fr": "", "note_en": ""}
+
+
+def list_cli_models(timeout: float = 2.0) -> list[str]:
+    """Read locally pulled models via ``ollama list`` even if the HTTP server is stopped."""
+    exe = shutil.which("ollama")
+    if not exe:
+        return []
+    try:
+        res = subprocess.run([exe, "list"], capture_output=True, text=True, timeout=timeout)
+        if res.returncode != 0:
+            return []
+        found: list[str] = []
+        for idx, line in enumerate(res.stdout.splitlines()):
+            line = line.strip()
+            if not line or (idx == 0 and line.lower().startswith("name")):
+                continue
+            tag = line.split()[0].strip()
+            if tag and tag not in found:
+                found.append(tag)
+        return sorted(found)
+    except (OSError, subprocess.SubprocessError):
+        return []
 
 
 def base_url() -> str:
@@ -52,38 +150,68 @@ def _post(path: str, body: dict, timeout: float) -> dict:
 
 
 def detect(timeout: float = 0.8) -> dict:
-    """Probe the local Ollama server (OpenAI-compatible first). Reports versions and models."""
+    """Probe the local Ollama server (OpenAI-compatible first) + optional CLI binary.
+
+    Clearly distinguishes ``running`` (daemon reachable over HTTP) from
+    ``binary_installed`` (``ollama`` on PATH) so already-pulled models are
+    still detected when Ollama is installed but not currently running.
+    """
+    binary = shutil.which("ollama")
     version = _get("/api/version", timeout)
     tags = _get("/api/tags", timeout) if version is not None else _get("/api/tags", timeout)
     openai_models = _get("/v1/models", timeout)
 
     models: list[str] = []
     if isinstance(tags, dict):
-        models = [m.get("name", "") for m in tags.get("models", []) if m.get("name")]
-    if not models and isinstance(openai_models, dict):
-        models = [m.get("id", "") for m in openai_models.get("data", []) if m.get("id")]
+        for m in tags.get("models", []):
+            name = (m.get("name") or m.get("model") or "").strip()
+            if name and name not in models:
+                models.append(name)
+    if isinstance(openai_models, dict):
+        for m in openai_models.get("data", []):
+            mid = (m.get("id") or "").strip()
+            if mid and mid not in models:
+                models.append(mid)
 
     available = bool(version or tags or openai_models)
+    cli_models: list[str] = []
+    if binary and not models:
+        cli_models = list_cli_models(timeout=min(2.0, max(1.0, timeout)))
+        for cm in cli_models:
+            if cm not in models:
+                models.append(cm)
+
+    sorted_models = sorted(models)
+    model_details = [
+        {"name": m, "normalized": normalize_model_tag(m), **model_license_info(m)}
+        for m in sorted_models
+    ]
     return {
         "available": available,
+        "running": available,
         "installed": available,
+        "binary": binary or "",
+        "binary_installed": bool(binary),
         "url": base_url(),
         "openai_url": _openai_url(),
         "openai_compatible": bool(openai_models),
         "version": (version or {}).get("version", ""),
-        "models": sorted(models),
-        "suggested_model": best_model(models),
+        "models": sorted_models,
+        "cli_models": cli_models,
+        "model_details": model_details,
+        "suggested_model": best_model(sorted_models),
     }
 
 
 def best_model(models: list[str]) -> str | None:
-    """Pick the smallest suitable local writer model from what is installed."""
-    lowered = [m.lower() for m in models]
+    """Pick the best suitable local writer model from what is installed (Apache-2.0 preferred)."""
+    if not models:
+        return None
     for preferred in PREFERRED_MODELS:
-        for index, name in enumerate(lowered):
-            if name == preferred or name.startswith(preferred + ":") or preferred.startswith(name):
-                return models[index]
-    return models[0] if models else None
+        for name in models:
+            if has_model([name], preferred):
+                return name
+    return models[0]
 
 
 def generate(model: str, prompt: str, *, system: str | None = None,
