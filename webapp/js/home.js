@@ -1,32 +1,46 @@
-// VYROLA ULTIMATE — Ultra Premium Home (red & black interface).
-// Every control is wired to real VYROLA/NEXORA/Mondo endpoints; statuses come
-// from real local detections, never fake green indicators.
+// VYROLA ULTIMATE — Official Premium Home Controller
+// Connects the faithful obsidian-and-crimson UI directly to real VYROLA,
+// NEXORA and Mondo endpoints. Never fakes engine readiness, progress, ETAs,
+// social stats or export completion.
 
-import { $, api, notice, upload } from "./core.js";
+import { $, api, copyToClipboard, notice as coreNotice, upload } from "./core.js";
 import { loadLanguage } from "./i18n.js";
 
 const PROJECT_STORAGE_KEY = "vyrola-nx-project";
 
 const state = {
   step: 1,
-  type: "pub",
+  type: "tiktok",
+  style: "cinematic",
+  fitMode: "contain",
+  safeZone: "none",
+  projectId: "",
+  projectTitle: "Nouveau projet",
+  saveState: "new", // new | dirty | saving | saved | error
   scenarioId: "",
   scenario: null,
-  projectId: "",
   song: "",
   songLabel: "",
+  uploadedVideos: [], // { name, file, url }
   images: [],
   narrationFile: "",
+  subtitlesUrl: "",
   lastExport: "",
-  sceneOutputs: {},
+  lastExportBytes: 0,
+  exportDirHandle: null,
+  sceneOutputs: {}, // { [idx]: { url, isAi, resolution } }
   hybridPlan: null,
+  enginesSnapshot: null, // last /api/vyrola/engines payload
   renderStartedAt: 0,
   elapsedTimer: null,
   busy: false,
+  rendering: false,
   paused: false,
   cancelled: false,
-  queuePoll: null,
-  lastContentPack: null,
+  notifications: [],
+  unreadNotifs: 0,
+  demoMeta: null,
+  currentPreviewKind: "empty", // empty | image | video
 };
 
 const TYPE_ALIASES = {
@@ -34,21 +48,41 @@ const TYPE_ALIASES = {
   humoristic: "humour",
   short_film: "cinema",
   documentary: "doc",
+  reels: "instagram",
 };
 
 const TYPE_PRESETS = {
-  cuisine: { fr: "Recette de cuisine", en: "Cooking recipe", direction: "cooking recipe video, modern kitchen, appetizing close-ups, ingredients on screen", music: false },
-  music: { fr: "Clip musical", en: "Music video", direction: "cinematic music video, stage lights, rhythmic editing", music: true },
-  pub: { fr: "Publicité", en: "Advertisement", direction: "polished product advertisement, premium commercial look", music: false },
-  humour: { fr: "Vidéo humoristique", en: "Humoristic video", direction: "comedy sketch, funny timing, expressive faces", music: false },
-  cinema: { fr: "Court-métrage", en: "Short film", direction: "cinematic short film, narrative storytelling, film stills", music: false },
-  doc: { fr: "Documentaire", en: "Documentary", direction: "nature documentary, majestic wildlife, cinematic narration", music: false },
-  tiktok: { fr: "TikTok", en: "TikTok", direction: "punchy vertical social video, fast hook, bold framing", music: false },
-  youtube: { fr: "YouTube", en: "YouTube", direction: "engaging YouTube video, clear narration, structured pacing", music: false },
-  shorts: { fr: "YouTube Shorts", en: "YouTube Shorts", direction: "vertical short-form highlight, rapid storytelling", music: false },
-  instagram: { fr: "Instagram Reels", en: "Instagram Reels", direction: "stylish aesthetic reel, smooth transitions", music: false },
-  facebook: { fr: "Facebook", en: "Facebook", direction: "accessible shareable social video, clear captions", music: false },
-  travel: { fr: "Voyage", en: "Travel", direction: "cinematic travelogue, sweeping landscapes, golden hour", music: false },
+  tiktok:    { fr: "TikTok", en: "TikTok", direction: "punchy vertical social video, crisp hook, dynamic framing", music: false },
+  instagram: { fr: "Reels", en: "Reels", direction: "polished aesthetic vertical reel, clean smooth transitions", music: false },
+  youtube:   { fr: "YouTube", en: "YouTube", direction: "engaging widescreen YouTube video, structured pacing, clear visuals", music: false },
+  pub:       { fr: "Publicité", en: "Advertisement", direction: "high-end commercial product advertisement, sleek lighting, refined look", music: false },
+  product:   { fr: "Produit", en: "Product showcase", direction: "premium studio product showcase, crisp reflections, clean macro details", music: false },
+  story:     { fr: "Story", en: "Story", direction: "fast vertical story highlight, direct framing, immediate clarity", music: false },
+  music:     { fr: "Clip musical", en: "Music video", direction: "cinematic music video, expressive stage lights, rhythmic editing", music: true },
+  cuisine:   { fr: "Recette de cuisine", en: "Cooking recipe", direction: "appetizing cooking video, modern kitchen, tactile close-ups", music: false },
+  cinema:    { fr: "Court-métrage", en: "Short film", direction: "narrative cinematic short film, atmospheric storytelling, filmic depth", music: false },
+  doc:       { fr: "Documentaire", en: "Documentary", direction: "authentic documentary cinematography, natural light, composed frames", music: false },
+  humour:    { fr: "Vidéo humour", en: "Comedy video", direction: "bright crisp comedy sketch, sharp timing, expressive staging", music: false },
+};
+
+const STYLES = [
+  { id: "cinematic", opt: "cinematic", fr: "Cinématographique", en: "Cinematic", descFr: "Éclairage soigné et mouvements fluides", descEn: "Refined lighting and smooth motion", thumb: "/assets/vyrola/cat-cinema.webp", grad: "linear-gradient(135deg,#7a1d24,#1c0a0d)" },
+  { id: "photorealistic", opt: "photorealistic", fr: "Photoréaliste", en: "Photorealistic", descFr: "Rendu naturel et textures fidèles", descEn: "Natural look and crisp textures", thumb: "", grad: "linear-gradient(135deg,#334155,#0f172a)" },
+  { id: "pub", opt: "pub", fr: "Publicitaire", en: "Commercial", descFr: "Esthétique studio et contraste maîtrisé", descEn: "Studio aesthetic and crisp contrast", thumb: "/assets/vyrola/cat-pub.webp", grad: "linear-gradient(135deg,#991b1b,#18181b)" },
+  { id: "doc", opt: "doc", fr: "Documentaire", en: "Documentary", descFr: "Cadres posés et lumière authentique", descEn: "Composed frames and authentic light", thumb: "/assets/vyrola/cat-doc.webp", grad: "linear-gradient(135deg,#3f6212,#14200c)" },
+  { id: "fantasy", opt: "fantasy", fr: "Fantastique", en: "Fantasy", descFr: "Atmosphère onirique et lumières dramatiques", descEn: "Dreamlike mood and dramatic rays", thumb: "", grad: "linear-gradient(135deg,#581c87,#1e1b4b)" },
+  { id: "animation", opt: "cartoon", fr: "Animation", en: "Animation", descFr: "Visuels stylisés et couleurs expressives", descEn: "Stylized visuals and bold palette", thumb: "/assets/vyrola/cat-humour.webp", grad: "linear-gradient(135deg,#b45309,#451a03)" },
+  { id: "music", opt: "cinematic", fr: "Musical", en: "Musical", descFr: "Énergie scénique et montage rythmé", descEn: "Stage energy and rhythmic pacing", thumb: "/assets/vyrola/cat-music.webp", grad: "linear-gradient(135deg,#be123c,#1e0b16)" },
+  { id: "christmas", opt: "cinematic", fr: "Noël", en: "Christmas", descFr: "Ambiance festive, chaleureuse et dorée", descEn: "Warm, festive golden lighting", thumb: "", grad: "linear-gradient(135deg,#9f1239,#78350f)" },
+  { id: "custom", opt: "cinematic", fr: "Personnalisé", en: "Custom", descFr: "Décrivez librement votre direction visuelle", descEn: "Describe your own visual direction", thumb: "", grad: "linear-gradient(135deg,#27272a,#09090b)" },
+];
+
+const MODE_HINTS = {
+  auto:    { fr: "Automatique choisit le meilleur réglage réellement disponible sur votre machine.", en: "Automatic picks the best setting actually available on your machine." },
+  express: { fr: "Express : animation caméra rapide via FFmpeg sur vos images ou cartes (pas de vidéo IA).", en: "Express: fast FFmpeg camera animation on images or cards (not AI video)." },
+  turbo:   { fr: "Turbo : vidéo IA accélérée (nécessite un moteur vidéo IA local installé).", en: "Turbo: accelerated AI video (requires an installed local AI video engine)." },
+  premium: { fr: "Premium : vidéo IA équilibrée pour un meilleur niveau de détail.", en: "Premium: balanced AI video for higher detail." },
+  cinema:  { fr: "Cinéma : qualité maximale supportée par votre matériel (temps plus long).", en: "Cinema: maximum quality supported by your hardware (longer runtime)." },
 };
 
 const DIMENSIONS = {
@@ -58,37 +92,183 @@ const DIMENSIONS = {
   "4:5":  { "480p": [480, 600], "720p": [720, 900],  "1080p": [1080, 1350], "4k": [2160, 2700] },
 };
 
-function normType(raw) {
-  const key = String(raw || "cuisine").toLowerCase();
-  return TYPE_ALIASES[key] || (TYPE_PRESETS[key] ? key : "cuisine");
-}
+const UI_STRINGS = {
+  fr: {
+    "nav.home": "Accueil", "nav.create": "Nouvelle création", "nav.projects": "Mes projets",
+    "nav.storyboards": "Storyboards", "nav.media": "Médias", "nav.templates": "Modèles et styles",
+    "nav.timeline": "Montage Timeline", "nav.history": "Historique", "nav.settings": "Paramètres",
+    "nav.help": "Aide et ressources", "sys.local": "Système local",
+    "sys.license": "Licence définitive", "sys.license_sub": "Achat unique · 100 % local",
+    "step.1": "Votre idée", "step.2": "Storyboard", "step.3": "Validation", "step.4": "Création",
+    "hero.eyebrow": "NOUVELLE CRÉATION",
+    "hero.sub": "Décrivez votre idée. VYROLA imagine votre storyboard et vous accompagne jusqu'à la vidéo finale.",
+    "tool.text": "Texte", "tool.images": "Images", "tool.video": "Vidéo", "tool.audio": "Audio",
+    "ideas.label": "Idées populaires", "ideas.demo": "Charger l'exemple SITEVORYX",
+    "set.duration": "Durée", "set.duration_sub": "Longueur de votre vidéo",
+    "set.format": "Format", "set.format_sub": "Optimisé pour vos canaux",
+    "set.style": "Style", "set.style_sub": "L'univers visuel",
+    "set.quality": "Qualité", "set.quality_sub": "Équilibre vitesse / détail",
+    "set.resolution": "Résolution", "set.resolution_sub": "Export final compatible",
+    "set.audio": "Son & texte", "set.audio_sub": "Narration, sous-titres, musique",
+    "expert.title": "Options avancées", "expert.sub": "VYROLA choisit les meilleurs paramètres pour vous.",
+    "cta.step1": "Générer mon storyboard", "cta.step2": "Valider mon storyboard",
+    "cta.step3": "Créer ma vidéo", "cta.step4": "Exporter ma vidéo",
+    "preview.eyebrow": "APERÇU DU FORMAT",
+  },
+  en: {
+    "nav.home": "Home", "nav.create": "New creation", "nav.projects": "My projects",
+    "nav.storyboards": "Storyboards", "nav.media": "Media", "nav.templates": "Templates & styles",
+    "nav.timeline": "Timeline editor", "nav.history": "History", "nav.settings": "Settings",
+    "nav.help": "Help & resources", "sys.local": "Local system",
+    "sys.license": "Lifetime license", "sys.license_sub": "One-time purchase · Local",
+    "step.1": "Your idea", "step.2": "Storyboard", "step.3": "Validation", "step.4": "Creation",
+    "hero.eyebrow": "NEW CREATION",
+    "hero.sub": "Describe your idea. VYROLA builds your storyboard and guides you to the final video.",
+    "tool.text": "Text", "tool.images": "Images", "tool.video": "Video", "tool.audio": "Audio",
+    "ideas.label": "Popular ideas", "ideas.demo": "Load SITEVORYX example",
+    "set.duration": "Duration", "set.duration_sub": "Length of your video",
+    "set.format": "Format", "set.format_sub": "Optimized for your channels",
+    "set.style": "Style", "set.style_sub": "Visual universe",
+    "set.quality": "Quality", "set.quality_sub": "Speed vs detail balance",
+    "set.resolution": "Resolution", "set.resolution_sub": "Compatible final export",
+    "set.audio": "Sound & text", "set.audio_sub": "Narration, subtitles, music",
+    "expert.title": "Advanced options", "expert.sub": "VYROLA picks the best parameters for you.",
+    "cta.step1": "Generate my storyboard", "cta.step2": "Validate my storyboard",
+    "cta.step3": "Create my video", "cta.step4": "Export my video",
+    "preview.eyebrow": "FORMAT PREVIEW",
+  },
+};
 
-function lang() { return (document.documentElement.lang || "fr") === "fr" ? "fr" : "en"; }
+function lang() { return (document.documentElement.lang || "fr").toLowerCase().startsWith("en") ? "en" : "fr"; }
 function fr() { return lang() === "fr"; }
+
+function normType(raw) {
+  const key = String(raw || "tiktok").toLowerCase();
+  return TYPE_ALIASES[key] || (TYPE_PRESETS[key] ? key : "tiktok");
+}
 
 function esc(value) {
   return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-function basename(pathStr) {
-  return String(pathStr || "").split(/[/\\]/).pop() || "";
+function basename(pathStr) { return String(pathStr || "").split(/[/\\]/).pop() || ""; }
+
+function fmtClock(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60);
+  return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function currentDimensions() {
-  const fmt = $("#nx-format")?.value || "16:9";
-  const res = $("#nx-resolution")?.value || "720p";
-  const pair = (DIMENSIONS[fmt] || DIMENSIONS["16:9"])[res] || [1280, 720];
-  return { width: pair[0], height: pair[1], format: fmt, resolution: res };
+function fmtBytes(bytes) {
+  const b = Number(bytes || 0);
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} Mo`;
+  if (b >= 1024) return `${(b / 1024).toFixed(1)} Ko`;
+  return `${b} o`;
+}
+
+function notify(message, { toast = true } = {}) {
+  if (!message) return;
+  const text = String(message).trim();
+  state.notifications.unshift({ time: new Date().toLocaleTimeString(), text });
+  if (state.notifications.length > 40) state.notifications.pop();
+  state.unreadNotifs++;
+  const dot = $("#nx-notif-dot");
+  if (dot) dot.hidden = false;
+  if (toast) coreNotice(text);
 }
 
 function status(message, step = 1) {
-  const box = $(step === 3 ? "#nx-status-3" : "#nx-status");
-  if (box) box.textContent = message;
+  const box = $(step === 4 || step === 3 ? "#nx-status-3" : "#nx-status");
+  if (box) box.textContent = message || "";
+}
+
+function setSaveState(kind) {
+  state.saveState = kind;
+  const wrap = $("#nx-save-state");
+  const label = $("#nx-save-label");
+  if (!wrap || !label) return;
+  wrap.className = `nx-save-state is-${kind}`;
+  const map = {
+    new:    fr() ? "Nouveau projet" : "New project",
+    dirty:  fr() ? "Non enregistré" : "Unsaved changes",
+    saving: fr() ? "Sauvegarde…" : "Saving…",
+    saved:  fr() ? "Projet sauvegardé" : "Project saved",
+    error:  fr() ? "Sauvegarde impossible" : "Save failed",
+  };
+  label.textContent = map[kind] || "";
+}
+
+function markDirty() {
+  if (state.saveState !== "saving") setSaveState("dirty");
+}
+
+function setProjectTitle(title) {
+  const clean = (title || "").trim() || (fr() ? "Nouveau projet" : "New project");
+  state.projectTitle = clean;
+  const el = $("#nx-project-title");
+  if (el) el.textContent = clean;
+}
+
+function setProjectId(id) {
+  state.projectId = id;
+  window.vyrolaProjectId = id;
+  try { localStorage.setItem(PROJECT_STORAGE_KEY, id); } catch {}
+}
+
+function newProjectId() {
+  return `nx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function currentDuration() {
+  const val = Number($("#nx-duration")?.value || 15);
+  return Math.max(5, Math.min(3600, Number.isFinite(val) ? val : 15));
+}
+
+function currentDimensions() {
+  const fmt = $("#nx-format")?.value || "9:16";
+  const res = $("#nx-resolution")?.value || "720p";
+  const pair = (DIMENSIONS[fmt] || DIMENSIONS["9:16"])[res] || [720, 1280];
+  return { width: pair[0], height: pair[1], format: fmt, resolution: res };
+}
+
+function currentStyleObj() {
+  return STYLES.find(s => s.id === state.style) || STYLES[0];
+}
+
+function styleDirectionText() {
+  const preset = TYPE_PRESETS[state.type] || TYPE_PRESETS.tiktok;
+  if (state.style === "custom") {
+    const c = ($("#nx-style-custom")?.value || "").trim();
+    return c ? `${c}; ${preset.direction}` : preset.direction;
+  }
+  const st = currentStyleObj();
+  return `${st.en} style (${st.descEn}); ${preset.direction}`;
+}
+
+function collectEngineOptions() {
+  const opts = {};
+  const modelKey = ($("#nx-model-key")?.value || "").trim();
+  const steps = Number($("#nx-steps")?.value || 0);
+  const encoder = $("#nx-encoder")?.value || "auto";
+  const decoder = $("#nx-decoder")?.value || "auto";
+  const interp = $("#nx-interpolation")?.value || "auto";
+  const quant = $("#nx-quantization")?.value || "auto";
+  const mem = $("#nx-memory-mode")?.value || "auto";
+  if (modelKey) opts.model_key = modelKey;
+  if (steps > 0) opts.steps = steps;
+  if (encoder !== "auto") opts.encoder = encoder;
+  if (decoder !== "auto") opts.decoder = decoder;
+  if (interp !== "auto") opts.interpolation = interp;
+  if (quant !== "auto") opts.quantization = quant;
+  if (mem !== "auto") opts.memory_mode = mem;
+  const rawExtra = ($("#nx-engine-extra")?.value || "").trim();
+  if (rawExtra) {
+    try { Object.assign(opts, JSON.parse(rawExtra)); }
+    catch { /* validated when user launches */ }
+  }
+  return opts;
 }
 
 function imageRecordFor(scene) {
@@ -97,177 +277,530 @@ function imageRecordFor(scene) {
   return state.images.find(img => img.id === target || img.file === target || img.file.replace(/\.[^.]+$/, "") === target) || null;
 }
 
-function setProjectId(id) {
-  state.projectId = id;
-  try { localStorage.setItem(PROJECT_STORAGE_KEY, id); } catch {}
+function updatePreviewSpec() {
+  const fmt = $("#nx-format")?.value || "9:16";
+  const dur = currentDuration();
+  const mode = $("#nx-mode")?.value || "auto";
+  const res = $("#nx-resolution")?.value || "720p";
+  const modeLabels = {
+    auto: fr() ? "Automatique" : "Auto",
+    express: "Express", turbo: "Turbo", premium: "Premium",
+    cinema: fr() ? "Cinéma" : "Cinema",
+  };
+  const resLabels = { "480p": "480p", "720p": "HD 720p", "1080p": "Full HD 1080p", "4k": "4K" };
+  const line = `${fmt} · ${dur} sec · ${modeLabels[mode] || mode} · ${resLabels[res] || res}`;
+  const note = $("#nx-play-note");
+  if (note) note.textContent = line;
+  const sub = $("#nx-poster-sub");
+  if (sub) sub.textContent = fr()
+    ? `${fmt} · ${dur} sec · Aucun contenu généré pour le moment.`
+    : `${fmt} · ${dur} sec · No content generated yet.`;
 }
 
-function newProjectId() {
-  return `nx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+function setActiveSidebar(key) {
+  document.querySelectorAll(".nx-side-nav .nx-side-item").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.side === key);
+  });
 }
 
-// ------------------------------------------------------------------ steppers
+function closeDrawer() {
+  $("#nx-app")?.classList.remove("is-drawer-open");
+}
+
+function applyUiLang() {
+  const dict = UI_STRINGS[lang()] || UI_STRINGS.fr;
+  document.querySelectorAll("[data-ui]").forEach(el => {
+    const val = dict[el.dataset.ui];
+    if (val) el.textContent = val;
+  });
+  const h1 = $("#nx-hero-title");
+  if (h1) {
+    h1.innerHTML = fr()
+      ? 'Que voulez-vous <span class="nx-accent">créer</span> ?'
+      : 'What do you want to <span class="nx-accent">create</span>?';
+  }
+  if (state.currentPreviewKind === "empty") {
+    const pt = $("#nx-preview-title");
+    if (pt) pt.textContent = fr() ? "Votre création apparaîtra ici." : "Your creation will appear here.";
+  }
+  const toggle = $("#nx-lang-toggle");
+  if (toggle) toggle.textContent = fr() ? "EN" : "FR";
+  renderStyleMenu();
+  updateStyleTrigger();
+  updateModeHint();
+  updateResolutionHint();
+  updateSystemPill();
+  updatePreviewSpec();
+  setSaveState(state.saveState);
+}
+
+// ------------------------------------------------------------------ stepper (4 steps: Idée / Storyboard / Validation / Création)
 function showStep(step) {
   if (step > 1 && !state.scenario) {
-    notice(fr() ? "Créez d'abord votre storyboard (étape 1)." : "Create your storyboard first (step 1).");
+    notify(fr() ? "Générez d'abord votre storyboard à l'étape 1." : "Generate your storyboard first at step 1.");
     return;
   }
   state.step = step;
-  for (const index of [1, 2, 3, 4]) {
-    const pane = $(`#nx-pane-${index}`);
-    if (pane) pane.hidden = index !== step;
+  for (const i of [1, 2, 3, 4]) {
+    const pane = $(`#nx-pane-${i}`);
+    if (pane) pane.hidden = i !== step;
   }
-  document.querySelectorAll(".nx-step").forEach(button => {
-    const num = Number(button.dataset.step);
-    button.classList.toggle("active", num === step);
-    button.classList.toggle("disabled", num > 1 && !state.scenario);
+  document.querySelectorAll(".nx-step").forEach(btn => {
+    const n = Number(btn.dataset.step);
+    const unlocked = n === 1 || Boolean(state.scenario);
+    btn.classList.toggle("active", n === step);
+    btn.classList.toggle("done", unlocked && n < step);
+    btn.classList.toggle("disabled", !unlocked);
+    const numEl = btn.querySelector(".num");
+    if (numEl) numEl.textContent = (unlocked && n < step) ? "✓" : String(n);
   });
-  if (step === 2) { renderScenes(); refreshHybridBanner(); }
-  if (step === 3) {
+  document.querySelectorAll(".nx-step-line").forEach(line => {
+    const n = Number(line.dataset.line);
+    line.classList.toggle("done", n < step && Boolean(state.scenario));
+  });
+
+  if (step === 1) setActiveSidebar("home");
+  if (step === 2) { setActiveSidebar("storyboards"); renderScenes(); refreshHybridBanner(); }
+  if (step === 3) { refreshValidationPane(); }
+  if (step === 4) {
     renderRenders();
     refreshQueueStatus();
+    refreshLivePills();
+    syncExportDefaults();
+    syncPublishFields();
   }
-  if (step === 4) {
-    const fmt = $("#nx-format")?.value || "9:16";
-    document.querySelectorAll('input[name="nx-exp-fmt"]').forEach(cb => {
-      if (cb.value === fmt) cb.checked = true;
-    });
-  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-function setPreviewAspect(aspect, { syncSelect = false } = {}) {
-  const valid = ["9:16", "16:9", "4:5", "1:1"].includes(aspect) ? aspect : "9:16";
+// ------------------------------------------------------------------ preview (grand smartphone)
+function setPreviewAspect(aspect, { syncFormat = false } = {}) {
+  const valid = ["9:16", "16:9", "1:1", "4:5"].includes(aspect) ? aspect : "9:16";
   const stage = $("#nx-device-stage");
   if (stage) stage.dataset.aspect = valid;
   document.querySelectorAll("[data-preview-aspect]").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.previewAspect === valid);
   });
-  if (syncSelect && $("#nx-format")) $("#nx-format").value = valid;
+  if (syncFormat) selectFormat(valid, { syncPreview: false });
+  updatePreviewSpec();
 }
 
-function fmtClock(sec) {
-  const s = Math.max(0, Math.floor(sec || 0));
-  const m = Math.floor(s / 60);
-  return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+function setPreviewFit(fit) {
+  state.fitMode = ["contain", "crop", "fill"].includes(fit) ? fit : "contain";
+  const box = $("#nx-player-box");
+  if (box) {
+    box.classList.toggle("fit-crop", state.fitMode === "crop");
+    box.classList.toggle("fit-fill", state.fitMode === "fill");
+  }
+  document.querySelectorAll("#nx-fit-pills button").forEach(b => {
+    b.classList.toggle("active", b.dataset.fit === state.fitMode);
+  });
+  const expFit = $("#nx-export-fit");
+  if (expFit) expFit.value = state.fitMode === "contain" ? "pad" : state.fitMode;
 }
 
-function loadPreviewVideo(url, badgeText = "", noteText = "") {
-  const video = $("#nx-video"), poster = $("#nx-poster");
+function setSafeZone(zone) {
+  state.safeZone = zone;
+  const el = $("#nx-safezone");
+  const tag = $("#nx-safezone-tag");
+  if (el) el.hidden = zone === "none";
+  const labels = { tiktok: "Simulation · Zones TikTok", reels: "Simulation · Zones Reels", shorts: "Simulation · Zones Shorts" };
+  if (tag && labels[zone]) tag.textContent = labels[zone];
+  document.querySelectorAll("#nx-safe-pills button").forEach(b => {
+    b.classList.toggle("active", b.dataset.safe === zone);
+  });
+}
+
+function setTransportEnabled(enabled) {
+  const play = $("#nx-tr-play"), stop = $("#nx-tr-stop");
+  if (play) play.disabled = !enabled;
+  if (stop) stop.disabled = !enabled;
+  if (!enabled) {
+    if ($("#nx-play-bar")) $("#nx-play-bar").style.width = "0%";
+    if ($("#nx-play-time")) $("#nx-play-time").textContent = "00:00 / 00:00";
+    updatePlayIcon(false);
+  }
+}
+
+function updatePlayIcon(playing) {
+  const ico = $("#nx-tr-play-ico");
+  if (!ico) return;
+  ico.innerHTML = playing
+    ? '<rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>'
+    : '<path d="M7 5l12 7-12 7V5z" fill="currentColor" stroke="none"/>';
+}
+
+function resetPreview() {
+  state.currentPreviewKind = "empty";
+  const video = $("#nx-video"), img = $("#nx-preview-img"), poster = $("#nx-poster");
+  if (video) { video.pause(); video.removeAttribute("src"); video.load(); video.hidden = true; }
+  if (img) { img.removeAttribute("src"); img.hidden = true; }
+  if (poster) poster.hidden = false;
+  const badge = $("#nx-res-badge");
+  if (badge) { badge.className = "badge"; badge.textContent = fr() ? "EN ATTENTE" : "WAITING"; }
+  const title = $("#nx-preview-title");
+  if (title) title.textContent = fr() ? "Votre création apparaîtra ici." : "Your creation will appear here.";
+  setTransportEnabled(false);
+  updatePreviewSpec();
+}
+
+function loadPreviewImage(url, badgeText = "", titleText = "") {
+  if (!url) return;
+  state.currentPreviewKind = "image";
+  const video = $("#nx-video"), img = $("#nx-preview-img"), poster = $("#nx-poster");
+  if (video) { video.pause(); video.hidden = true; }
+  if (poster) poster.hidden = true;
+  if (img) { img.src = url; img.hidden = false; }
+  const badge = $("#nx-res-badge");
+  if (badge) { badge.className = "badge"; badge.textContent = badgeText || (fr() ? "IMAGE" : "IMAGE"); }
+  const title = $("#nx-preview-title");
+  if (title && titleText) title.textContent = titleText;
+  setTransportEnabled(false);
+}
+
+function loadPreviewVideo(url, badgeText = "", titleText = "", { isAi = false, isFinal = false } = {}) {
+  const video = $("#nx-video"), img = $("#nx-preview-img"), poster = $("#nx-poster");
   if (!video || !url) return;
+  state.currentPreviewKind = "video";
+  if (img) img.hidden = true;
+  if (poster) poster.hidden = true;
   video.hidden = false;
   video.src = url;
-  if (poster) poster.hidden = true;
-  if (badgeText && $("#nx-res-badge")) $("#nx-res-badge").textContent = badgeText;
-  if (noteText && $("#nx-play-note")) $("#nx-play-note").textContent = noteText;
+  const badge = $("#nx-res-badge");
+  if (badge) {
+    badge.className = `badge${isFinal ? " is-final" : isAi ? " is-ai" : ""}`;
+    badge.textContent = badgeText || (isFinal ? "FINAL" : isAi ? "VIDÉO IA" : "CAMÉRA · PAS IA");
+  }
+  const title = $("#nx-preview-title");
+  if (title && titleText) title.textContent = titleText;
+  setTransportEnabled(true);
   video.onloadedmetadata = () => {
-    if ($("#nx-res-badge") && video.videoWidth) {
-      $("#nx-res-badge").textContent = `${video.videoWidth}×${video.videoHeight}${badgeText ? ` · ${badgeText}` : ""}`;
+    if (badge && video.videoWidth) {
+      badge.textContent = `${video.videoWidth}×${video.videoHeight} · ${badgeText || (isFinal ? "FINAL" : isAi ? "VIDÉO IA" : "CAMÉRA")}`;
     }
     if ($("#nx-play-time")) $("#nx-play-time").textContent = `00:00 / ${fmtClock(video.duration)}`;
   };
   video.ontimeupdate = () => {
-    const bar = $("#nx-play-bar");
-    if (bar && video.duration) bar.style.width = `${(video.currentTime / video.duration) * 100}%`;
+    const pct = video.duration ? (video.currentTime / video.duration) * 100 : 0;
+    if ($("#nx-play-bar")) $("#nx-play-bar").style.width = `${pct}%`;
+    const scrub = $("#nx-scrub");
+    if (scrub) scrub.setAttribute("aria-valuenow", String(Math.round(pct)));
     if ($("#nx-play-time")) $("#nx-play-time").textContent = `${fmtClock(video.currentTime)} / ${fmtClock(video.duration)}`;
   };
+  video.onplay = () => updatePlayIcon(true);
+  video.onpause = () => updatePlayIcon(false);
+  video.onended = () => updatePlayIcon(false);
 }
 
 function refreshSceneSwitcher(activeKey = "") {
   const box = $("#nx-scene-switcher");
   if (!box) return;
-  const entries = Object.entries(state.sceneOutputs || {}).sort((a, b) => Number(a[0]) - Number(b[0]));
-  const buttons = entries.map(([idx, info]) =>
-    `<button type="button" class="${activeKey === idx ? "active" : ""}" data-sw-scene="${esc(idx)}">S${Number(idx) + 1}${info.isAi ? " ✨" : ""}</button>`
-  );
+  const scenes = state.scenario?.scenes || [];
+  const buttons = [];
+  for (const s of scenes) {
+    const k = String(s.index);
+    const out = state.sceneOutputs[k];
+    const imgRec = imageRecordFor(s);
+    if (!out && !imgRec) continue;
+    buttons.push(`<button type="button" class="${activeKey === k ? "active" : ""}" data-sw-scene="${esc(k)}">S${s.index + 1}${out ? (out.isAi ? " · IA" : " · ▶") : ""}</button>`);
+  }
   if (state.lastExport) {
-    buttons.push(`<button type="button" class="${activeKey === "final" ? "active" : ""}" data-sw-scene="final">🎬 Final</button>`);
+    buttons.push(`<button type="button" class="${activeKey === "final" ? "active" : ""}" data-sw-scene="final">${fr() ? "Montage final" : "Final cut"}</button>`);
   }
   box.innerHTML = buttons.join("");
   box.querySelectorAll("[data-sw-scene]").forEach(btn => {
     btn.onclick = () => {
       const k = btn.dataset.swScene;
       if (k === "final" && state.lastExport) {
-        loadPreviewVideo(`/api/vyrola/exports/${encodeURIComponent(state.lastExport)}`, "FINAL", state.lastExport);
+        loadPreviewVideo(`/api/vyrola/exports/${encodeURIComponent(state.lastExport)}`, "FINAL", fr() ? "Montage final" : "Final montage", { isFinal: true });
         refreshSceneSwitcher("final");
-      } else if (state.sceneOutputs[k]) {
-        const it = state.sceneOutputs[k];
-        loadPreviewVideo(it.url, it.isAi ? "VIDÉO IA" : "CAMÉRA (PAS IA)", `Scène ${Number(k) + 1}`);
+        return;
+      }
+      const out = state.sceneOutputs[k];
+      const sc = (state.scenario?.scenes || []).find(x => String(x.index) === k);
+      if (out) {
+        loadPreviewVideo(out.url, out.isAi ? "VIDÉO IA" : "CAMÉRA · PAS IA", sc?.title || `${fr() ? "Scène" : "Scene"} ${Number(k) + 1}`, { isAi: out.isAi });
         refreshSceneSwitcher(k);
+      } else if (sc) {
+        const imgRec = imageRecordFor(sc);
+        if (imgRec) {
+          loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(imgRec.file)}`, fr() ? "IMAGE SCÈNE" : "SCENE IMAGE", sc.title || `Scène ${Number(k) + 1}`);
+          refreshSceneSwitcher(k);
+        }
       }
     };
   });
 }
 
-async function refreshHybridBanner() {
-  const banner = $("#nx-hybrid-banner");
-  const scenes = state.scenario?.scenes || [];
-  if (!banner || !scenes.length) return;
-  try {
-    const plan = await (await api("/api/vyrola/hybrid/plan", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scenes, mode: $("#nx-mode")?.value || "auto" }),
-    })).json();
-    state.hybridPlan = plan;
-    banner.hidden = false;
-    banner.innerHTML = `🔀 <b>Chaîne hybride (${esc(plan.project_strategy)})</b> : ` +
-      `${plan.ai_video_scenes} scène(s) vidéo IA · ${plan.non_ai_scenes} scène(s) animation caméra / montage (pas IA).`;
-  } catch { banner.hidden = true; }
+// ------------------------------------------------------------------ form controls (step 1)
+function selectCategory(typeKey, { adapt = false, button = null } = {}) {
+  state.type = normType(typeKey);
+  document.querySelectorAll(".nx-cat-pill").forEach(pill => {
+    const match = button ? pill === button : normType(pill.dataset.type) === state.type;
+    pill.classList.toggle("selected", match);
+  });
+  if (adapt && button) {
+    if (button.dataset.format) selectFormat(button.dataset.format);
+    if (button.dataset.duration) selectDuration(button.dataset.duration);
+    if (button.dataset.style) selectStyle(button.dataset.style);
+  }
+  markDirty();
 }
 
-// ------------------------------------------------------------------ media bar
+function selectDuration(val) {
+  const isCustom = val === "custom" || !["5", "10", "15", "30", "60"].includes(String(val));
+  document.querySelectorAll("[data-duration-val]").forEach(btn => {
+    btn.classList.toggle("active", isCustom ? btn.dataset.durationVal === "custom" : btn.dataset.durationVal === String(val));
+  });
+  const wrap = $("#nx-duration-custom-wrap");
+  if (wrap) wrap.hidden = !isCustom;
+  if (isCustom) {
+    const inp = $("#nx-duration-custom");
+    if (inp && val !== "custom") inp.value = String(Math.max(5, Math.min(3600, Number(val) || 45)));
+    if ($("#nx-duration") && inp) $("#nx-duration").value = inp.value;
+  } else if ($("#nx-duration")) {
+    $("#nx-duration").value = String(val);
+  }
+  updatePreviewSpec();
+  markDirty();
+}
+
+function selectFormat(fmt, { syncPreview = true } = {}) {
+  const valid = ["9:16", "16:9", "1:1", "4:5"].includes(fmt) ? fmt : "9:16";
+  if ($("#nx-format")) $("#nx-format").value = valid;
+  document.querySelectorAll("[data-format-val]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.formatVal === valid);
+  });
+  if (syncPreview) setPreviewAspect(valid, { syncFormat: false });
+  updateResolutionHint();
+  updatePreviewSpec();
+  markDirty();
+}
+
+function renderStyleMenu() {
+  const menu = $("#nx-style-menu");
+  if (!menu) return;
+  menu.innerHTML = STYLES.map(s => {
+    const swatch = s.thumb
+      ? `<span class="nx-style-swatch"><img src="${s.thumb}" alt=""></span>`
+      : `<span class="nx-style-swatch" style="background:${s.grad}"></span>`;
+    return `<button type="button" class="nx-style-opt ${s.id === state.style ? "active" : ""}" role="option" data-style-id="${s.id}">
+      ${swatch}
+      <span class="nx-style-meta"><b>${esc(fr() ? s.fr : s.en)}</b><small>${esc(fr() ? s.descFr : s.descEn)}</small></span>
+    </button>`;
+  }).join("");
+  menu.querySelectorAll("[data-style-id]").forEach(btn => {
+    btn.onclick = () => {
+      selectStyle(btn.dataset.styleId);
+      menu.hidden = true;
+      $("#nx-style-trigger")?.setAttribute("aria-expanded", "false");
+    };
+  });
+}
+
+function updateStyleTrigger() {
+  const s = currentStyleObj();
+  const sw = $("#nx-style-swatch");
+  if (sw) {
+    sw.style.background = s.grad;
+    sw.innerHTML = s.thumb ? `<img src="${s.thumb}" alt="">` : "";
+  }
+  if ($("#nx-style-name")) $("#nx-style-name").textContent = fr() ? s.fr : s.en;
+  if ($("#nx-style-desc")) $("#nx-style-desc").textContent = fr() ? s.descFr : s.descEn;
+  const cw = $("#nx-style-custom-wrap");
+  if (cw) cw.hidden = s.id !== "custom";
+}
+
+function selectStyle(styleId) {
+  state.style = STYLES.some(s => s.id === styleId) ? styleId : "cinematic";
+  if ($("#nx-style")) $("#nx-style").value = state.style;
+  updateStyleTrigger();
+  document.querySelectorAll(".nx-style-opt").forEach(o => o.classList.toggle("active", o.dataset.styleId === state.style));
+  markDirty();
+}
+
+function updateModeHint() {
+  const mode = $("#nx-mode")?.value || "auto";
+  const el = $("#nx-mode-hint");
+  if (el) el.textContent = (MODE_HINTS[mode] || MODE_HINTS.auto)[lang()];
+}
+
+function selectMode(modeVal) {
+  const valid = ["auto", "express", "turbo", "premium", "cinema"].includes(modeVal) ? modeVal : "auto";
+  if ($("#nx-mode")) $("#nx-mode").value = valid;
+  document.querySelectorAll("#nx-mode-group [data-mode]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.mode === valid);
+  });
+  if (valid === "turbo" && $("#nx-quality")) $("#nx-quality").value = "fast";
+  else if (valid === "premium" && $("#nx-quality")) $("#nx-quality").value = "balanced";
+  else if (valid === "cinema" && $("#nx-quality")) $("#nx-quality").value = "ultra";
+  updateModeHint();
+  updateResolutionHint();
+  updateSystemPill();
+  updatePreviewSpec();
+  markDirty();
+}
+
+function selectResolution(resVal) {
+  const valid = ["480p", "720p", "1080p", "4k"].includes(resVal) ? resVal : "720p";
+  if ($("#nx-resolution")) $("#nx-resolution").value = valid;
+  document.querySelectorAll("[data-res-val]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.resVal === valid);
+  });
+  const expQ = $("#nx-export-quality");
+  if (expQ) expQ.value = valid === "1080p" ? "full_hd" : valid;
+  updateResolutionHint();
+  updatePreviewSpec();
+  markDirty();
+}
+
+function updateResolutionHint() {
+  const el = $("#nx-res-hint");
+  if (!el) return;
+  const { width, height, format, resolution } = currentDimensions();
+  const mode = $("#nx-mode")?.value || "auto";
+  const eng = $("#nx-engine")?.value || "auto";
+  const hasAi = (state.enginesSnapshot?.engines || []).some(e =>
+    e.name !== "ffmpeg_motion" && ["installed_tested", "installed_untested"].includes(e.status)
+  );
+  const usingAi = (eng !== "ffmpeg_motion" && eng !== "auto") || (eng === "auto" && mode !== "express" && hasAi);
+  const scaled = resolution === "1080p" || resolution === "4k";
+  if (usingAi) {
+    const nativeNote = mode === "turbo" ? "640×352 / 352×640" : "1280×704 / 704×1280";
+    el.innerHTML = fr()
+      ? `Génération native IA typique : <strong>${nativeNote}</strong> (${format}) · Export final : <strong>${width}×${height}</strong>${scaled ? " (redimensionné)" : ""}.`
+      : `Typical native AI generation: <strong>${nativeNote}</strong> (${format}) · Final export: <strong>${width}×${height}</strong>${scaled ? " (resized)" : ""}.`;
+  } else {
+    el.innerHTML = fr()
+      ? `Animation caméra FFmpeg : rendu direct <strong>${width}×${height}</strong> (natif sur vos images/cartes, pas de vidéo IA).`
+      : `FFmpeg camera animation: rendered directly at <strong>${width}×${height}</strong> (native on images/cards, not AI video).`;
+  }
+}
+
+// ------------------------------------------------------------------ honest system status (§7 — no technical names in topbar!)
+function isEngineReady(e) {
+  return Boolean(e && ["installed_tested", "installed_untested"].includes(e.status));
+}
+
+function evaluateReadiness() {
+  if (state.rendering) return { kind: "busy", labelFr: "Génération en cours", labelEn: "Generating…" };
+  if (state.busy) return { kind: "busy", labelFr: "Préparation en cours", labelEn: "Preparing…" };
+  const snap = state.enginesSnapshot;
+  if (!snap) return { kind: "checking", labelFr: "Vérification…", labelEn: "Checking…" };
+  const engines = snap.engines || [];
+  const byName = Object.fromEntries(engines.map(e => [e.name, e]));
+  const ffmpegOk = isEngineReady(byName.ffmpeg_motion);
+  if (!ffmpegOk) {
+    return { kind: "action", labelFr: "Action nécessaire", labelEn: "Action required", reasonFr: "FFmpeg est requis pour le montage et l'export." };
+  }
+  const chosenEng = $("#nx-engine")?.value || "auto";
+  const mode = $("#nx-mode")?.value || "auto";
+  if (chosenEng !== "auto" && chosenEng !== "ffmpeg_motion" && !isEngineReady(byName[chosenEng])) {
+    return { kind: "action", labelFr: "Action nécessaire", labelEn: "Action required", reasonFr: "Le moteur IA sélectionné dans les options avancées n'est pas installé." };
+  }
+  const anyAi = engines.some(e => e.name !== "ffmpeg_motion" && isEngineReady(e));
+  if (["turbo", "premium", "cinema"].includes(mode) && !anyAi && chosenEng !== "ffmpeg_motion") {
+    return { kind: "action", labelFr: "Action nécessaire", labelEn: "Action required", reasonFr: "Ce mode nécessite un moteur vidéo IA local installé (ouvrez l'assistant ou choisissez Express / Automatique)." };
+  }
+  return { kind: "ready", labelFr: "Système prêt", labelEn: "System ready" };
+}
+
+function updateSystemPill() {
+  const pill = $("#nx-engine-pill");
+  const label = $("#nx-engine-state");
+  const sideLabel = $("#nx-side-sys-label");
+  const sideDot = $("#nx-side-sys-dot");
+  const st = evaluateReadiness();
+  const txt = fr() ? st.labelFr : st.labelEn;
+  if (label) label.textContent = txt;
+  if (pill) {
+    pill.classList.remove("is-ready", "is-busy", "is-action", "missing");
+    if (st.kind === "ready") pill.classList.add("is-ready");
+    else if (st.kind === "busy") pill.classList.add("is-busy");
+    else if (st.kind === "action") { pill.classList.add("is-action", "missing"); }
+    if (st.reasonFr) pill.title = st.reasonFr;
+  }
+  if (sideLabel) sideLabel.textContent = txt;
+  if (sideDot) {
+    sideDot.classList.toggle("is-ok", st.kind === "ready");
+    sideDot.classList.toggle("is-warn", st.kind === "action" || st.kind === "busy");
+  }
+}
+
+async function refreshEngines() {
+  try {
+    state.enginesSnapshot = await api("/api/vyrola/engines").then(r => r.json());
+  } catch {
+    state.enginesSnapshot = { engines: [] };
+  }
+  updateSystemPill();
+  updateResolutionHint();
+}
+
+// ------------------------------------------------------------------ media & text import (§9)
 async function refreshImageLibrary() {
   try {
-    const data = await (await api("/api/vyrola/images")).json();
+    const data = await api("/api/vyrola/images").then(r => r.json());
     state.images = data.images || [];
-  } catch { /* keep cached */ }
+  } catch {}
   renderMediaBar();
 }
 
 function renderMediaBar() {
   const chips = $("#nx-media-chips");
-  const summary = $("#nx-media-summary");
   if (!chips) return;
   const parts = [];
   if (state.song) {
-    parts.push(`<span class="nx-media-chip">🎵 ${esc(state.songLabel || state.song)}</span>`);
+    parts.push(`<span class="nx-media-chip">Audio : ${esc(state.songLabel || state.song)}</span>`);
   }
-  for (const img of state.images.slice(0, 8)) {
+  for (const v of state.uploadedVideos) {
+    parts.push(`<span class="nx-media-chip">Vidéo : ${esc(v.name)}</span>`);
+  }
+  for (const img of state.images.slice(0, 6)) {
     const thumb = img.thumbnail || img.file;
     parts.push(`<span class="nx-media-chip"><img src="/api/vyrola/images/file/${encodeURIComponent(thumb)}" alt="">${esc(img.file)}</span>`);
   }
-  if (state.images.length > 8) {
-    parts.push(`<span class="nx-media-chip">+${state.images.length - 8}</span>`);
+  if (state.images.length > 6) {
+    parts.push(`<span class="nx-media-chip">+${state.images.length - 6}</span>`);
   }
   chips.innerHTML = parts.join("");
-  if (summary) {
-    if (!state.images.length && !state.song) {
-      summary.textContent = fr()
-        ? "Originaux conservés — assignés automatiquement ou scène par scène."
-        : "Originals kept untouched — assigned automatically or scene by scene.";
-    } else {
-      summary.textContent = fr()
-        ? `${state.images.length} image(s) prête(s)${state.song ? ` · Audio : ${state.songLabel || state.song}` : ""}`
-        : `${state.images.length} image(s) ready${state.song ? ` · Audio: ${state.songLabel || state.song}` : ""}`;
-    }
-  }
 }
 
 async function importImages(fileList) {
   const files = [...(fileList || [])];
   if (!files.length) return;
   const form = new FormData();
-  for (const file of files) form.append("files", file);
+  for (const f of files) form.append("files", f);
   try {
     status(fr() ? "Importation des images…" : "Importing images…");
-    const res = await (await api("/api/vyrola/images", { method: "POST", body: form })).json();
+    const res = await api("/api/vyrola/images", { method: "POST", body: form }).then(r => r.json());
     await refreshImageLibrary();
-    notice(fr()
-      ? `✓ ${(res.added || []).length} image(s) importée(s) (originaux conservés).`
-      : `✓ ${(res.added || []).length} image(s) imported (originals preserved).`);
+    const first = (res.added || [])[0];
+    if (first && state.currentPreviewKind === "empty") {
+      loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(first.file)}`, fr() ? "IMAGE IMPORTÉE" : "IMPORTED IMAGE", first.file);
+    }
+    notify(fr() ? `${(res.added || []).length} image(s) importée(s) (originaux conservés).` : `${(res.added || []).length} image(s) imported.`);
     status("");
     if (state.step === 2) renderScenes();
-  } catch (error) {
-    notice(String(error?.message || error));
+    markDirty();
+  } catch (err) {
+    notify(String(err?.message || err));
+  }
+}
+
+async function importVideo(file) {
+  if (!file) return;
+  try {
+    status(fr() ? "Importation de la vidéo…" : "Importing video…");
+    const filename = await upload(file, "video");
+    const objUrl = URL.createObjectURL(file);
+    state.uploadedVideos.push({ name: file.name, file: filename, url: objUrl });
+    loadPreviewVideo(objUrl, fr() ? "VIDÉO IMPORTÉE" : "IMPORTED VIDEO", file.name);
+    renderMediaBar();
+    notify(fr() ? `Vidéo importée : ${file.name}` : `Imported video: ${file.name}`);
+    status("");
+    markDirty();
+  } catch (err) {
+    notify(String(err?.message || err));
   }
 }
 
@@ -278,390 +811,340 @@ async function importAudio(file) {
     const filename = await upload(file, "song");
     state.song = filename;
     state.songLabel = file.name;
-    const musicSel = $("#nx-music");
-    if (musicSel) musicSel.value = "auto";
+    if ($("#nx-music")) $("#nx-music").value = "auto";
     renderMediaBar();
-    saveProject();
-    notice(`✓ ${file.name}`);
+    saveProject(false);
+    notify(fr() ? `Audio importé : ${file.name}` : `Imported audio: ${file.name}`);
     status("");
-  } catch (error) {
-    notice(String(error?.message || error));
+  } catch (err) {
+    notify(String(err?.message || err));
   }
 }
 
-// ------------------------------------------------------------------ engine panel
-async function refreshEngines() {
-  const box = $("#nx-engine-lines");
-  if (!box) return;
+function importTextFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const area = $("#nx-prompt-text");
+    if (!area) return;
+    area.value = String(reader.result || "").slice(0, 4000);
+    area.dispatchEvent(new Event("input"));
+    notify(fr() ? `Texte importé : ${file.name}` : `Imported text: ${file.name}`);
+  };
+  reader.readAsText(file, "utf-8");
+}
+
+// ------------------------------------------------------------------ MAGIC PROMPT (§9 — preserves brand names!)
+async function runMagicPrompt() {
+  const area = $("#nx-prompt-text");
+  const raw = (area?.value || "").trim();
+  if (!raw) {
+    notify(fr() ? "Saisissez d'abord une idée à améliorer." : "Enter an idea first to enhance.");
+    return;
+  }
+  const btn = $("#nx-magic-prompt-btn");
   try {
-    const [engRes, ollamaRes, voiceRes] = await Promise.all([
-      api("/api/vyrola/engines").then(r => r.json()),
-      api("/api/vyrola/ollama").then(r => r.json()).catch(() => ({})),
-      api("/api/vyrola/voice").then(r => r.json()).catch(() => ({ available: false })),
-    ]);
-    const engines = engRes.engines || [];
-    const byName = Object.fromEntries(engines.map(engine => [engine.name, engine]));
-    const row = (label, ok, detail, warn = false) =>
-      `<div class="nx-engine-line ${ok ? "ok" : warn ? "warn" : "off"}">` +
-      `<span class="dot">${ok ? "✓" : warn ? "△" : "·"}</span>` +
-      `<span>${esc(label)} <small>— ${esc(detail)}</small></span></div>`;
+    if (btn) btn.disabled = true;
+    status(fr() ? "Amélioration MAGIC PROMPT en cours…" : "Enhancing with MAGIC PROMPT…");
+    const userTerms = ($("#nx-brand-terms")?.value || "").split(",").map(s => s.trim()).filter(Boolean);
+    const rawQuotes = [...raw.matchAll(/[«"]([^»"]{2,80})[»"]/g)].map(m => m[1].trim());
+    const rawCaps = [...raw.matchAll(/\b[A-Z][A-Z0-9-]{2,}\b/g)].map(m => m[0]);
+    const protectedTerms = [...new Set([...userTerms, ...rawQuotes, ...rawCaps])];
+    const st = currentStyleObj();
+    const eng = $("#nx-engine")?.value || "fastmetal";
+    const res = await api("/api/vyrola/prompts/optimize", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        description: raw,
+        engine: eng === "auto" ? "fastmetal" : eng,
+        style: st.opt,
+        mood: st.en.toLowerCase(),
+        decor: (TYPE_PRESETS[state.type] || TYPE_PRESETS.tiktok).direction,
+        use_ollama: true,
+      }),
+    }).then(r => r.json());
+    let nextPrompt = (res.prompt || "").trim();
+    if (!nextPrompt) throw new Error("Réponse vide.");
 
-    const isReady = e => e && ["installed_tested", "installed_untested"].includes(e.status);
-    const desc = e => !e ? (fr() ? "non détecté" : "not detected")
-      : (fr() ? (e.detail_fr || e.status) : (e.detail_en || e.status));
+    // Guard brand accuracy against terms extracted from the ORIGINAL raw text
+    if (protectedTerms.length) {
+      const check = await api("/api/vyrola/brand-text/check", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: nextPrompt, terms: protectedTerms }),
+      }).then(r => r.json()).catch(() => null);
+      if (check && check.corrected) nextPrompt = check.corrected;
+      const dropped = protectedTerms.filter(t => raw.includes(t) && !nextPrompt.includes(t));
+      if (dropped.length) nextPrompt = `${nextPrompt} — ${dropped.join(" · ")}`;
+    }
 
-    const lines = [
-      row(fr() ? "Ollama — Scénarios & prompts" : "Ollama — Scripts & prompts",
-        Boolean(ollamaRes.available),
-        (ollamaRes.models || []).length
-          ? `${ollamaRes.models.length} ${fr() ? "modèle(s)" : "model(s)"}`
-          : (fr() ? "non détecté" : "not detected")),
-    ];
-    for (const [key, label] of [
-      ["fastmetal", "FastMetal-QAD (Mac MLX)"],
-      ["fastwan", "FastWan-QAD (CUDA/WSL)"],
-      ["phosphene", "Phosphene / LTX (Mac)"],
-      ["wangp", "WanGP (Windows)"],
-    ]) {
-      const e = byName[key];
-      if (!e || e.status === "incompatible") continue;
-      lines.push(row(label, isReady(e), desc(e), e.status === "theoretical"));
-    }
-    const comfy = byName.comfyui;
-    if (comfy) {
-      lines.push(row("ComfyUI", isReady(comfy), desc(comfy), comfy.status === "theoretical"));
-    }
-    lines.push(row(fr() ? "Voix locale — Narration" : "Local voice — Narration",
-      Boolean(voiceRes.available),
-      fr() ? (voiceRes.detail_fr || voiceRes.status || "non détecté")
-        : (voiceRes.detail_en || voiceRes.status || "not detected")));
-    const ffmpeg = byName.ffmpeg_motion || {};
-    lines.push(row(fr() ? "FFmpeg — Montage & caméra" : "FFmpeg — Montage & camera",
-      isReady(ffmpeg), desc(ffmpeg)));
-
-    box.innerHTML = lines.join("");
-    const pill = $("#nx-engine-state");
-    const ready = engines.filter(isReady).length;
-    if (pill) {
-      pill.textContent = ready
-        ? `✓ ${ready} ${fr() ? "prêt(s)" : "ready"}`
-        : (fr() ? "— indisponible" : "— unavailable");
-    }
-    $("#nx-engine-pill")?.classList.toggle("missing", !ready);
-  } catch {
-    box.innerHTML = `<div class="nx-engine-line off"><span class="dot">·</span><span>${fr() ? "Statuts indisponibles" : "Statuses unavailable"}</span></div>`;
+    area.value = nextPrompt.slice(0, 4000);
+    area.dispatchEvent(new Event("input"));
+    status("");
+    notify(fr()
+      ? `Prompt amélioré (${res.generator || "local"}) — vos marques ont été préservées.`
+      : `Prompt enhanced (${res.generator || "local"}) — brand names preserved.`);
+  } catch (err) {
+    status("");
+    notify(String(err?.message || err));
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
-// ------------------------------------------------------------------ projects
+// ------------------------------------------------------------------ projects & persistence
 async function refreshProjects() {
+  const wrap = $("#nx-recent-wrap");
   const box = $("#nx-projects");
   if (!box) return;
   try {
-    const data = await (await api("/api/vyrola/projects")).json();
+    const data = await api("/api/vyrola/projects").then(r => r.json());
     const items = (data.projects || []).slice(0, 3);
-    box.innerHTML = items.map((project, index) => `<div class="nx-project" data-project="${esc(project.id)}">
-      <img src="${["/assets/vyrola/cat-cuisine.webp", "/assets/vyrola/cat-music.webp", "/assets/vyrola/cat-pub.webp"][index % 3]}" alt="">
-      <div class="meta"><b>${esc(project.title || project.id)}</b><small>${esc(project.step || "")} · ${esc(project.mode || "")}</small></div>
-      <div class="go">▶</div></div>`).join("") ||
-      `<div style="padding:12px 15px;color:var(--muted);font-size:12px">${fr() ? "Aucun projet pour l'instant." : "No projects yet."}</div>`;
-    box.querySelectorAll(".nx-project").forEach(row => {
-      row.onclick = () => resumeProject(row.dataset.project);
+    if (wrap) wrap.hidden = items.length === 0;
+    box.innerHTML = items.map(p => `<button type="button" class="nx-recent-item" data-project="${esc(p.id)}">
+      <span class="meta"><b>${esc(p.title || p.id)}</b><small>${esc(p.step || "")}${p.settings?.format ? ` · ${esc(p.settings.format)}` : ""}</small></span>
+      <svg class="nx-ico nx-ico-xs" style="color:var(--nx-muted)" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+    </button>`).join("");
+    box.querySelectorAll("[data-project]").forEach(btn => {
+      btn.onclick = () => resumeProject(btn.dataset.project);
     });
-  } catch { /* keep last view */ }
-}
-
-async function resumeProject(projectId) {
-  if (!projectId) return;
-  try {
-    const data = await (await api(`/api/vyrola/projects/${encodeURIComponent(projectId)}/resume`)).json();
-    const project = data.project || {};
-    setProjectId(project.id || projectId);
-    state.scenarioId = project.scenario_id || "";
-    state.scenario = project.scenario || null;
-    state.song = project.song || "";
-    state.songLabel = project.song || "";
-    const s = project.settings || {};
-    if (s.type) selectCategory(normType(s.type));
-    if (s.duration && $("#nx-duration")) $("#nx-duration").value = s.duration;
-    if (s.format && $("#nx-format")) $("#nx-format").value = s.format;
-    if (s.engine && $("#nx-engine")) $("#nx-engine").value = s.engine;
-    if (s.mode && $("#nx-mode")) $("#nx-mode").value = s.mode;
-    if (s.quality && $("#nx-quality")) $("#nx-quality").value = s.quality;
-    if (s.resolution && $("#nx-resolution")) $("#nx-resolution").value = s.resolution;
-    if (s.narration && $("#nx-narration")) $("#nx-narration").value = s.narration;
-    if (s.music && $("#nx-music")) $("#nx-music").value = s.music;
-    if (s.subtitles && $("#nx-subtitles")) $("#nx-subtitles").value = s.subtitles;
-    if (s.description && $("#nx-prompt-text")) {
-      $("#nx-prompt-text").value = s.description;
-      $("#nx-prompt-text").dispatchEvent(new Event("input"));
-    }
-    await refreshImageLibrary();
-    renderMediaBar();
-    const stepNum = data.step === "video" ? 3 : data.step === "storyboard" ? 2 : 1;
-    showHome();
-    showStep(state.scenario ? stepNum : 1);
-    notice(fr() ? `✓ Projet repris : ${project.title || projectId}` : `✓ Resumed project: ${project.title || projectId}`);
-  } catch (error) {
-    notice(String(error?.message || error));
-  }
-}
-
-async function deleteProject(projectId) {
-  try {
-    await api(`/api/vyrola/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
-    if (state.projectId === projectId) {
-      setProjectId(newProjectId());
-      state.scenario = null;
-      state.scenarioId = "";
-      showStep(1);
-    }
-    await refreshProjects();
-    notice(fr() ? "Projet supprimé." : "Project deleted.");
-  } catch (error) {
-    notice(String(error?.message || error));
-  }
+  } catch {}
 }
 
 function saveProject(pushHistory = true) {
   if (!state.projectId) setProjectId(newProjectId());
-  const stepName = state.step === 1 ? "configuration" : state.step === 2 ? "storyboard" : "video";
-  api("/api/vyrola/projects", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+  const stepNames = { 1: "configuration", 2: "storyboard", 3: "validation", 4: "video" };
+  setSaveState("saving");
+  return api("/api/vyrola/projects", {
+    method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       id: state.projectId,
-      title: state.scenario?.title || "VYROLA",
+      title: state.projectTitle || state.scenario?.title || "Nouveau projet",
       mode: "magic",
-      step: stepName,
+      step: stepNames[state.step] || "configuration",
       scenario_id: state.scenarioId,
       scenario: state.scenario,
       song: state.song,
       push_history: pushHistory,
       settings: {
         type: state.type,
+        style: state.style,
+        style_custom: ($("#nx-style-custom")?.value || "").trim(),
         description: ($("#nx-prompt-text")?.value || "").trim(),
-        mode: $("#nx-mode")?.value,
-        duration: $("#nx-duration")?.value,
-        format: $("#nx-format")?.value,
-        engine: $("#nx-engine")?.value,
-        quality: $("#nx-quality")?.value,
-        resolution: $("#nx-resolution")?.value,
-        narration: $("#nx-narration")?.value,
-        music: $("#nx-music")?.value,
-        subtitles: $("#nx-subtitles")?.value,
+        mode: $("#nx-mode")?.value || "auto",
+        duration: String(currentDuration()),
+        format: $("#nx-format")?.value || "9:16",
+        engine: $("#nx-engine")?.value || "auto",
+        quality: $("#nx-quality")?.value || "balanced",
+        resolution: $("#nx-resolution")?.value || "720p",
+        narration: $("#nx-narration")?.value || "none",
+        music: $("#nx-music")?.value || "auto",
+        subtitles: $("#nx-subtitles")?.value || "on",
+        brand_terms: ($("#nx-brand-terms")?.value || "").trim(),
+        fps: $("#nx-fps")?.value || "24",
+        seed: $("#nx-seed")?.value || "0",
+        steps: $("#nx-steps")?.value || "0",
         last_export: state.lastExport,
       },
     }),
-  }).then(() => refreshProjects()).catch(() => {});
+  })
+    .then(() => { setSaveState("saved"); refreshProjects(); })
+    .catch(() => setSaveState("error"));
 }
 
-// ------------------------------------------------------------------ create flow
-function collectDescription() {
-  const typed = ($("#nx-prompt-text")?.value || "").trim();
-  const preset = TYPE_PRESETS[state.type] || TYPE_PRESETS.cuisine;
-  return typed || (fr()
-    ? `Une belle vidéo : ${preset.fr.toLowerCase()}, ambiance cinématographique.`
-    : `A beautiful video: ${preset.en.toLowerCase()}, cinematic mood.`);
+async function resumeProject(projectId) {
+  if (!projectId) return;
+  try {
+    const data = await api(`/api/vyrola/projects/${encodeURIComponent(projectId)}/resume`).then(r => r.json());
+    const project = data.project || {};
+    setProjectId(project.id || projectId);
+    setProjectTitle(project.title || projectId);
+    state.scenarioId = project.scenario_id || "";
+    state.scenario = project.scenario || null;
+    state.song = project.song || "";
+    state.songLabel = project.song || "";
+    state.sceneOutputs = {};
+    const s = project.settings || {};
+    if (s.type) selectCategory(normType(s.type));
+    if (s.style) selectStyle(s.style);
+    if (s.style_custom && $("#nx-style-custom")) $("#nx-style-custom").value = s.style_custom;
+    if (s.duration) selectDuration(s.duration);
+    if (s.format) selectFormat(s.format);
+    if (s.mode) selectMode(s.mode);
+    if (s.resolution) selectResolution(s.resolution);
+    if (s.engine && $("#nx-engine")) $("#nx-engine").value = s.engine;
+    if (s.quality && $("#nx-quality")) $("#nx-quality").value = s.quality;
+    if (s.narration && $("#nx-narration")) $("#nx-narration").value = s.narration;
+    if (s.music && $("#nx-music")) $("#nx-music").value = s.music;
+    if (s.subtitles && $("#nx-subtitles")) $("#nx-subtitles").value = s.subtitles;
+    if (s.brand_terms && $("#nx-brand-terms")) $("#nx-brand-terms").value = s.brand_terms;
+    if (s.fps && $("#nx-fps")) $("#nx-fps").value = s.fps;
+    if (s.seed && $("#nx-seed")) $("#nx-seed").value = s.seed;
+    if (s.steps && $("#nx-steps")) $("#nx-steps").value = s.steps;
+    if ($("#nx-prompt-text")) {
+      $("#nx-prompt-text").value = s.description || "";
+      $("#nx-prompt-count").textContent = `${(s.description || "").length} / 4000`;
+    }
+    await refreshImageLibrary();
+    renderMediaBar();
+    state.lastExport = s.last_export || "";
+    if (state.lastExport) {
+      loadPreviewVideo(`/api/vyrola/exports/${encodeURIComponent(state.lastExport)}`, "FINAL", project.title || state.lastExport, { isFinal: true });
+    } else {
+      resetPreview();
+    }
+    setSaveState("saved");
+    const stepMap = { configuration: 1, storyboard: 2, validation: 3, video: 4 };
+    const stepNum = stepMap[data.step] || 1;
+    showHome();
+    showStep(state.scenario ? stepNum : 1);
+    refreshSceneSwitcher(state.lastExport ? "final" : "");
+    notify(fr() ? `Projet repris : ${project.title || projectId}` : `Resumed project: ${project.title || projectId}`);
+  } catch (err) {
+    notify(String(err?.message || err));
+  }
 }
 
+function startFreshProject({ confirmIfDirty = true } = {}) {
+  if (confirmIfDirty && (state.scenario || ($("#nx-prompt-text")?.value || "").trim())) {
+    if (!confirm(fr() ? "Commencer un nouveau projet ? Les modifications non enregistrées seront remplacées." : "Start a new project? Unsaved edits will be cleared.")) return;
+  }
+  setProjectId(newProjectId());
+  setProjectTitle(fr() ? "Nouveau projet" : "New project");
+  state.scenario = null; state.scenarioId = ""; state.song = ""; state.songLabel = "";
+  state.uploadedVideos = []; state.sceneOutputs = {}; state.lastExport = "";
+  state.narrationFile = ""; state.subtitlesUrl = ""; state.hybridPlan = null; state.demoMeta = null;
+  if ($("#nx-prompt-text")) { $("#nx-prompt-text").value = ""; $("#nx-prompt-count").textContent = "0 / 4000"; }
+  if ($("#nx-brand-terms")) $("#nx-brand-terms").value = "";
+  if ($("#nx-export-results")) $("#nx-export-results").innerHTML = "";
+  if ($("#nx-download-mp4")) $("#nx-download-mp4").hidden = true;
+  renderMediaBar();
+  resetPreview();
+  refreshSceneSwitcher();
+  setSaveState("new");
+  showHome();
+  showStep(1);
+}
+
+async function deleteProject(projectId) {
+  try {
+    await api(`/api/vyrola/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+    if (state.projectId === projectId) startFreshProject({ confirmIfDirty: false });
+    await refreshProjects();
+    notify(fr() ? "Projet supprimé." : "Project deleted.");
+  } catch (err) {
+    notify(String(err?.message || err));
+  }
+}
+
+// ------------------------------------------------------------------ Step 1 -> Step 2 (create storyboard)
 async function createStoryboard() {
-  if (state.busy) return;
-  const button = $("#nx-create");
+  if (state.busy || state.rendering) return;
+  const btn = $("#nx-create");
   try {
     state.busy = true;
     state.lastExport = "";
-    button?.classList.add("busy");
-    status(fr() ? "Analyse de votre demande et création du storyboard…" : "Reading your request and building the storyboard…");
+    state.sceneOutputs = {};
+    state.hybridPlan = null;
+    btn?.classList.add("busy");
+    updateSystemPill();
+    status(fr() ? "Analyse de votre demande et création du storyboard…" : "Building your storyboard…");
 
-    const preset = TYPE_PRESETS[state.type] || TYPE_PRESETS.cuisine;
-    const duration = Number($("#nx-duration")?.value) || 30;
-    const description = collectDescription();
+    const preset = TYPE_PRESETS[state.type] || TYPE_PRESETS.tiktok;
+    const duration = currentDuration();
+    const typed = ($("#nx-prompt-text")?.value || "").trim();
+    const description = typed || (fr()
+      ? `Une vidéo ${preset.fr.toLowerCase()} de ${duration} secondes, ambiance ${currentStyleObj().fr.toLowerCase()}.`
+      : `A ${duration}-second ${preset.en.toLowerCase()} video, ${currentStyleObj().en.toLowerCase()} look.`);
+    const direction = styleDirectionText();
     const useMusic = Boolean(state.song) && ($("#nx-music")?.value !== "none") && preset.music;
+
+    if (state.projectTitle === "Nouveau projet" || state.projectTitle === "New project") {
+      const autoTitle = typed ? typed.split(/[.!?\n]/)[0].trim().slice(0, 48) : `${preset[lang()]} · ${duration}s`;
+      setProjectTitle(autoTitle || preset[lang()]);
+    }
 
     let result;
     if (useMusic) {
-      const analysis = await (await api("/api/vyrola/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const analysis = await api("/api/vyrola/analyze", {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ song: state.song, beats_per_bar: 4 }),
-      })).json();
-      result = await (await api("/api/vyrola/scenario", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      }).then(r => r.json());
+      result = await api("/api/vyrola/scenario", {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          analysis_id: analysis.id,
-          title: `${preset[lang()]} — ${new Date().toLocaleDateString()}`,
-          style_direction: `${preset.direction}; ${description}`,
-          decor: preset.direction,
-          use_ollama: true,
-          target_scene_seconds: Math.max(4, Math.min(10, Math.round(duration / 5))),
+          analysis_id: analysis.id, title: state.projectTitle,
+          style_direction: `${direction}; ${description}`, decor: direction,
+          use_ollama: true, target_scene_seconds: Math.max(4, Math.min(10, Math.round(duration / 5))),
         }),
-      })).json();
+      }).then(r => r.json());
     } else {
-      result = await (await api("/api/vyrola/scenario/simple", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const targetScenes = Math.max(2, Math.min(12, Math.round(duration / 5)));
+      result = await api("/api/vyrola/scenario/simple", {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: `${preset[lang()]} — ${new Date().toLocaleDateString()}`,
-          description,
-          project_type: state.type,
-          style_direction: `${preset.direction}; cinematic look`,
-          duration_seconds: duration,
-          scene_seconds: Math.max(4, Math.min(10, Math.round(duration / Math.max(2, Math.round(duration / 6))))),
-          decor: preset.direction,
-          language: lang(),
-          use_ollama: true,
+          title: state.projectTitle, description,
+          project_type: state.type === "product" ? "pub" : state.type === "story" ? "tiktok" : state.type,
+          style_direction: direction, duration_seconds: duration,
+          scene_seconds: Math.max(3, Math.min(10, Math.round(duration / targetScenes))),
+          decor: direction, language: lang(), use_ollama: true,
         }),
-      })).json();
+      }).then(r => r.json());
     }
 
     state.scenarioId = result.id;
     state.scenario = result.scenario;
-    state.lastContentPack = result.content_pack || null;
-
-    // Auto-assign uploaded images in order if the user already imported some.
     if (state.images.length && state.scenario?.scenes?.length) {
-      for (const scene of state.scenario.scenes) {
-        if (!scene.image_id) {
-          const img = state.images[scene.index % state.images.length];
-          scene.image_id = img.id;
-          scene.image_source = "personal";
+      for (const sc of state.scenario.scenes) {
+        if (!sc.image_id) {
+          const img = state.images[sc.index % state.images.length];
+          sc.image_id = img.id;
+          sc.image_source = "personal";
         }
+      }
+      const firstImg = imageRecordFor(state.scenario.scenes[0]);
+      if (firstImg && state.currentPreviewKind === "empty") {
+        loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(firstImg.file)}`, fr() ? "SCÈNE 1" : "SCENE 1", state.scenario.scenes[0].title || "Scène 1");
       }
     }
 
     if (!state.projectId) setProjectId(newProjectId());
     await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}/sync`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ scenes: state.scenario?.scenes || [] }),
     }).catch(() => {});
 
-    status(fr() ? "Storyboard prêt — examinez vos scènes." : "Storyboard ready — review your scenes.");
-    saveProject(true);
+    status("");
+    await saveProject(true);
+    refreshSceneSwitcher();
     showStep(2);
     document.dispatchEvent(new CustomEvent("vyrola:scenario-updated", { detail: { scenario: state.scenario, scenarioId: state.scenarioId, projectId: state.projectId } }));
-  } catch (error) {
-    const msg = String(error?.message || error);
-    notice(msg);
+  } catch (err) {
+    const msg = String(err?.message || err);
     status(msg);
+    notify(msg);
   } finally {
     state.busy = false;
-    button?.classList.remove("busy");
+    btn?.classList.remove("busy");
+    updateSystemPill();
   }
 }
 
-// ------------------------------------------------------------------ storyboard cards
-function renderScenes() {
-  const box = $("#nx-scenes");
-  if (!box) return;
+// ------------------------------------------------------------------ Step 2 — Storyboard (§16)
+async function refreshHybridBanner() {
+  const banner = $("#nx-hybrid-banner");
   const scenes = state.scenario?.scenes || [];
-  box.innerHTML = "";
-  if (!scenes.length) {
-    box.innerHTML = `<div style="color:var(--muted)">${fr() ? "Aucune scène pour l'instant." : "No scenes yet."}</div>`;
-    return;
-  }
-  for (const scene of scenes) {
-    const card = document.createElement("div");
-    card.className = "nx-scene";
-    const imgRec = imageRecordFor(scene);
-    const imgSrc = imgRec ? `/api/vyrola/images/file/${encodeURIComponent(imgRec.thumbnail || imgRec.file)}` : "";
-    const imageBox = imgSrc
-      ? `<div class="imgbox"><img src="${imgSrc}" alt=""></div>`
-      : `<div class="imgbox">${fr() ? "Aucune image assignée (importez ou générez via IA)" : "No image assigned (import or generate via AI)"}</div>`;
-
-    card.innerHTML = `<div class="head"><b>${esc(scene.number ?? scene.index + 1)}</b>
-        <span>${Math.round(scene.start_second || 0)}s → ${Math.round(scene.end_second || 0)}s</span>
-        ${scene.locked ? "🔒" : ""}</div>
-      ${imageBox}
-      <p>${esc(scene.action || "")}</p>
-      <p style="color:var(--muted)"><small>${esc(scene.shot_scale || "")} · ${esc(scene.camera || "")}</small></p>`;
-
-    // Per-scene image picker
-    const select = document.createElement("select");
-    select.className = "nx-scene-select";
-    select.innerHTML = `<option value="">${fr() ? "— Choisir une image —" : "— Pick an image —"}</option>` +
-      state.images.map(img => `<option value="${esc(img.id)}" ${imgRec?.id === img.id ? "selected" : ""}>${esc(img.file)}</option>`).join("");
-    select.onchange = () => {
-      if (state.scenarioId) {
-        sceneAction("/api/vyrola/scenario/scene/edit", {
-          scenario_id: state.scenarioId, index: scene.index, image_id: select.value,
-        });
-      } else {
-        scene.image_id = select.value;
-        renderScenes();
-        saveProject(true);
-      }
-    };
-    card.append(select);
-
-    const edit = document.createElement("button");
-    edit.textContent = fr() ? "✏ Modifier" : "✏ Edit";
-    edit.onclick = () => {
-      const text = prompt(fr() ? "Description / action de la scène :" : "Scene description / action:", scene.action || "");
-      if (text === null || !text.trim()) return;
-      sceneAction("/api/vyrola/scenario/scene/edit", {
-        scenario_id: state.scenarioId,
-        index: scene.index,
-        action: text.trim(),
-        prompt: text.trim(),
-      });
-    };
-    const lock = document.createElement("button");
-    lock.textContent = scene.locked ? (fr() ? "🔓 Déverrouiller" : "🔓 Unlock") : (fr() ? "🔒 Verrouiller" : "🔒 Lock");
-    lock.onclick = () => sceneAction("/api/vyrola/scenario/scene/lock", {
-      scenario_id: state.scenarioId, index: scene.index, locked: !scene.locked,
-    });
-    const regen = document.createElement("button");
-    regen.textContent = fr() ? "↻ Régénérer" : "↻ Regenerate";
-    regen.onclick = () => sceneAction("/api/vyrola/scenario/scene", {
-      scenario_id: state.scenarioId, index: scene.index,
-    });
-    const up = document.createElement("button");
-    up.textContent = "↑"; up.title = fr() ? "Monter la scène" : "Move up";
-    up.disabled = scene.index === 0;
-    up.onclick = () => moveScene(scene.index, scene.index - 1);
-    const down = document.createElement("button");
-    down.textContent = "↓"; down.title = fr() ? "Descendre la scène" : "Move down";
-    down.disabled = scene.index >= scenes.length - 1;
-    down.onclick = () => moveScene(scene.index, scene.index + 1);
-    const durBtn = document.createElement("button");
-    durBtn.textContent = `⏱ ${Math.round(scene.duration || 4)}s`;
-    durBtn.title = fr() ? "Modifier la durée" : "Edit duration";
-    durBtn.onclick = () => {
-      const val = prompt(fr() ? "Durée de la scène (secondes, 1–30) :" : "Scene duration (seconds, 1–30):", String(scene.duration || 4));
-      const num = Number(val);
-      if (!Number.isFinite(num) || num <= 0 || num > 30) return;
-      scene.duration = num;
-      if (state.scenarioId) {
-        sceneAction("/api/vyrola/scenario/scene/edit", { scenario_id: state.scenarioId, index: scene.index, duration: num });
-      } else {
-        recomputeSceneTimes(); renderScenes(); saveProject(true);
-      }
-    };
-    const del = document.createElement("button");
-    del.textContent = "🗑"; del.title = fr() ? "Supprimer la scène" : "Delete scene";
-    del.onclick = () => {
-      if (!confirm(fr() ? `Supprimer la scène ${scene.number ?? scene.index + 1} ?` : `Delete scene ${scene.number ?? scene.index + 1}?`)) return;
-      if (state.scenarioId) {
-        sceneAction("/api/vyrola/scenario/scene/delete", { scenario_id: state.scenarioId, index: scene.index });
-      } else if (state.scenario?.scenes) {
-        state.scenario.scenes.splice(scene.index, 1);
-        recomputeSceneTimes(); renderScenes(); saveProject(true);
-      }
-    };
-    const genImg = document.createElement("button");
-    genImg.textContent = "🎨"; genImg.title = fr() ? "Générer une image IA locale" : "Generate local AI image";
-    genImg.onclick = () => openModal("imagegen", { prompt: scene.prompt || scene.action || "", sceneIndex: scene.index });
-    card.append(edit, durBtn, up, down, lock, regen, genImg, del);
-    box.append(card);
-  }
-  const meta = $("#nx-storyboard-meta");
-  if (meta) {
-    const tot = scenes.reduce((a, s) => a + Number(s.duration || 0), 0);
-    meta.textContent = `${scenes.length} scène(s) · ${Math.round(tot)} s au total · descriptions complètes`;
-  }
+  if (!banner || !scenes.length) { if (banner) banner.hidden = true; return; }
+  try {
+    const plan = await api("/api/vyrola/hybrid/plan", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scenes, mode: $("#nx-mode")?.value || "auto" }),
+    }).then(r => r.json());
+    state.hybridPlan = plan;
+    banner.hidden = false;
+    banner.innerHTML = fr()
+      ? `<b>Stratégie hybride</b> : ${plan.ai_video_scenes} scène(s) vidéo IA · ${plan.non_ai_scenes} scène(s) animation caméra / montage (pas de vidéo IA).`
+      : `<b>Hybrid strategy</b>: ${plan.ai_video_scenes} AI video scene(s) · ${plan.non_ai_scenes} camera animation / montage scene(s) (not AI video).`;
+  } catch { banner.hidden = true; }
 }
 
 function recomputeSceneTimes() {
@@ -669,88 +1152,261 @@ function recomputeSceneTimes() {
   let t = 0;
   scenes.forEach((s, i) => {
     s.index = i; s.number = i + 1;
-    const d = Number(s.duration || 4);
-    s.start_second = t; s.end_second = t + d;
+    const d = Number(s.duration || Math.max(1, (s.end_second || 0) - (s.start_second || 0)) || 4);
+    s.duration = d; s.start_second = t; s.end_second = t + d;
     t += d;
   });
 }
 
-function moveScene(fromIdx, toIdx) {
-  const scenes = state.scenario?.scenes || [];
-  if (toIdx < 0 || toIdx >= scenes.length) return;
-  if (state.scenarioId) {
-    sceneAction("/api/vyrola/scenario/scene/move", { scenario_id: state.scenarioId, from_index: fromIdx, to_index: toIdx });
-  } else {
-    const [item] = scenes.splice(fromIdx, 1);
-    scenes.splice(toIdx, 0, item);
-    recomputeSceneTimes(); renderScenes(); saveProject(true);
-  }
-}
-
 async function sceneAction(endpoint, payload) {
   try {
-    const data = await (await api(endpoint, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-    })).json();
+    const data = await api(endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(r => r.json());
     state.scenario = data.scenario;
     renderScenes();
-    if (state.step === 3) renderRenders();
+    if (state.step === 4) renderRenders();
+    refreshSceneSwitcher();
     saveProject(true);
     document.dispatchEvent(new CustomEvent("vyrola:scenario-updated", { detail: { scenario: state.scenario, scenarioId: state.scenarioId, projectId: state.projectId } }));
-  } catch (error) {
-    notice(String(error?.message || error));
+  } catch (err) {
+    notify(String(err?.message || err));
   }
 }
 
-async function undoRedo(kind) {
-  if (!state.projectId) return;
-  try {
-    const data = await (await api(`/api/vyrola/projects/${encodeURIComponent(state.projectId)}/${kind}`, { method: "POST" })).json();
-    if (data.scenario) {
-      state.scenario = data.scenario;
-      renderScenes();
-      if (state.step === 3) renderRenders();
+function renderScenes() {
+  const box = $("#nx-scenes");
+  if (!box) return;
+  const scenes = state.scenario?.scenes || [];
+  box.innerHTML = "";
+  if (!scenes.length) {
+    box.innerHTML = `<p class="nx-muted">${fr() ? "Aucune scène pour l'instant." : "No scenes yet."}</p>`;
+    return;
+  }
+  for (const sc of scenes) {
+    const card = document.createElement("div");
+    card.className = "nx-scene";
+    const imgRec = imageRecordFor(sc);
+    const out = state.sceneOutputs[String(sc.index)];
+    const dur = Number(sc.duration || Math.max(1, (sc.end_second || 0) - (sc.start_second || 0)) || 4);
+    const imgSrc = imgRec ? `/api/vyrola/images/file/${encodeURIComponent(imgRec.thumbnail || imgRec.file)}` : "";
+    const statusLabel = out
+      ? (fr() ? (out.isAi ? "Générée (IA)" : "Générée (caméra)") : (out.isAi ? "Done (AI)" : "Done (camera)"))
+      : sc.locked ? (fr() ? "Verrouillée" : "Locked")
+      : (fr() ? "Prête" : "Ready");
+
+    card.innerHTML = `
+      <div class="head">
+        <div class="head-l"><b>${esc(sc.number ?? sc.index + 1)}</b><span>${Math.round(sc.start_second || 0)}s → ${Math.round(sc.end_second || dur)}s (${dur.toFixed(dur % 1 ? 1 : 0)}s)</span></div>
+        <span>${esc(statusLabel)}</span>
+      </div>
+      ${imgSrc
+        ? `<div class="imgbox"><img src="${imgSrc}" alt=""></div>`
+        : `<div class="imgbox">${fr() ? "Aucune image assignée" : "No image assigned"}</div>`}
+      <div class="desc">${esc(sc.action || sc.title || "")}</div>
+      ${sc.narration ? `<div class="meta-line"><b>${fr() ? "Voix" : "Voice"} :</b> ${esc(sc.narration)}</div>` : ""}
+      <div class="meta-line">${esc([sc.shot_scale, sc.camera].filter(Boolean).join(" · "))}</div>
+    `;
+
+    const sel = document.createElement("select");
+    sel.className = "nx-scene-select";
+    sel.innerHTML = `<option value="">${fr() ? "— Média assigné (optionnel) —" : "— Assigned image (optional) —"}</option>` +
+      state.images.map(img => `<option value="${esc(img.id)}" ${imgRec?.id === img.id ? "selected" : ""}>${esc(img.file)}</option>`).join("");
+    sel.onchange = () => {
+      if (state.scenarioId) {
+        sceneAction("/api/vyrola/scenario/scene/edit", { scenario_id: state.scenarioId, index: sc.index, image_id: sel.value });
+      } else {
+        sc.image_id = sel.value;
+        renderScenes();
+        refreshSceneSwitcher();
+        saveProject(true);
+      }
+    };
+    card.append(sel);
+
+    const btns = document.createElement("div");
+    btns.className = "nx-scene-btns";
+    const mkBtn = (label, fn, { disabled = false, danger = false, title = "" } = {}) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label; b.disabled = disabled;
+      if (danger) b.className = "is-danger";
+      if (title) b.title = title;
+      b.onclick = fn;
+      btns.append(b);
+    };
+    mkBtn(fr() ? "Aperçu" : "Preview", () => {
+      if (out) loadPreviewVideo(out.url, out.isAi ? "VIDÉO IA" : "CAMÉRA · PAS IA", sc.title || `Scène ${sc.index + 1}`, { isAi: out.isAi });
+      else if (imgRec) loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(imgRec.file)}`, `SCÈNE ${sc.index + 1}`, sc.title || `Scène ${sc.index + 1}`);
+      else notify(fr() ? "Assignez une image ou générez la scène pour l'aperçu." : "Assign an image or render this scene to preview.");
+    });
+    mkBtn(fr() ? "Modifier" : "Edit", () => {
+      const txt = prompt(fr() ? "Description de la scène :" : "Scene description:", sc.action || "");
+      if (txt === null || !txt.trim()) return;
+      if (state.scenarioId) {
+        sceneAction("/api/vyrola/scenario/scene/edit", { scenario_id: state.scenarioId, index: sc.index, action: txt.trim(), prompt: txt.trim() });
+      } else {
+        sc.action = txt.trim(); sc.prompt = txt.trim(); renderScenes(); saveProject(true);
+      }
+    });
+    mkBtn(fr() ? "Durée" : "Duration", () => {
+      const v = prompt(fr() ? "Durée (0.5 à 30 s) :" : "Duration (0.5–30 s):", String(dur));
+      const num = Number(v);
+      if (!Number.isFinite(num) || num < 0.5 || num > 30) return;
+      if (state.scenarioId) {
+        sceneAction("/api/vyrola/scenario/scene/edit", { scenario_id: state.scenarioId, index: sc.index, duration: num });
+      } else {
+        sc.duration = num; recomputeSceneTimes(); renderScenes(); saveProject(true);
+      }
+    });
+    mkBtn("↑", () => {
+      if (state.scenarioId) sceneAction("/api/vyrola/scenario/scene/move", { scenario_id: state.scenarioId, index: sc.index, offset: -1 });
+      else { const [it] = scenes.splice(sc.index, 1); scenes.splice(sc.index - 1, 0, it); recomputeSceneTimes(); renderScenes(); saveProject(true); }
+    }, { disabled: sc.index === 0 || sc.locked, title: fr() ? "Monter" : "Move up" });
+    mkBtn("↓", () => {
+      if (state.scenarioId) sceneAction("/api/vyrola/scenario/scene/move", { scenario_id: state.scenarioId, index: sc.index, offset: 1 });
+      else { const [it] = scenes.splice(sc.index, 1); scenes.splice(sc.index + 1, 0, it); recomputeSceneTimes(); renderScenes(); saveProject(true); }
+    }, { disabled: sc.index >= scenes.length - 1 || sc.locked, title: fr() ? "Descendre" : "Move down" });
+    if (state.scenarioId) {
+      mkBtn(fr() ? "Régénérer" : "Regen", () => sceneAction("/api/vyrola/scenario/scene", { scenario_id: state.scenarioId, index: sc.index }), { disabled: sc.locked });
+      mkBtn(fr() ? "Dupliquer" : "Duplicate", () => sceneAction("/api/vyrola/scenario/scene/duplicate", { scenario_id: state.scenarioId, index: sc.index, offset: 0 }), { disabled: sc.locked });
     }
-    notice(kind === "undo" ? (fr() ? "↩ Annulé." : "↩ Undone.") : (fr() ? "↪ Rétabli." : "↪ Redone."));
-  } catch (error) {
-    notice(String(error?.message || error));
+    mkBtn(sc.locked ? (fr() ? "Déverrouiller" : "Unlock") : (fr() ? "Verrouiller" : "Lock"), () => {
+      if (state.scenarioId) sceneAction("/api/vyrola/scenario/scene/lock", { scenario_id: state.scenarioId, index: sc.index, locked: !sc.locked });
+      else { sc.locked = !sc.locked; renderScenes(); saveProject(true); }
+    });
+    mkBtn(fr() ? "Image IA" : "AI image", () => openModal("imagegen", { prompt: sc.prompt || sc.action || "", sceneIndex: sc.index }));
+    mkBtn(fr() ? "Supprimer" : "Delete", () => {
+      if (!confirm(fr() ? `Supprimer la scène ${sc.number ?? sc.index + 1} ?` : `Delete scene ${sc.number ?? sc.index + 1}?`)) return;
+      if (state.scenarioId) sceneAction("/api/vyrola/scenario/scene/delete", { scenario_id: state.scenarioId, index: sc.index, offset: 0 });
+      else { scenes.splice(sc.index, 1); recomputeSceneTimes(); renderScenes(); saveProject(true); }
+    }, { danger: true, disabled: sc.locked || scenes.length <= 1 });
+    card.append(btns);
+    box.append(card);
+  }
+  const meta = $("#nx-storyboard-meta");
+  if (meta) {
+    const tot = scenes.reduce((a, s) => a + Number(s.duration || (s.end_second - s.start_second) || 0), 0);
+    meta.textContent = fr()
+      ? `${scenes.length} scène(s) · ${Math.round(tot)} s au total · descriptions complètes`
+      : `${scenes.length} scene(s) · ${Math.round(tot)} s total · full descriptions`;
   }
 }
 
-// ------------------------------------------------------------------ video step (real renders)
+// ------------------------------------------------------------------ Step 3 — Validation (§8)
+async function refreshValidationPane() {
+  const scenes = state.scenario?.scenes || [];
+  const totalDur = scenes.reduce((a, s) => a + Number(s.duration || (s.end_second - s.start_second) || 0), 0);
+  const { width, height, format, resolution } = currentDimensions();
+  const mode = $("#nx-mode")?.value || "auto";
+  const st = currentStyleObj();
+
+  const stats = $("#nx-val-stats");
+  if (stats) {
+    stats.innerHTML = `
+      <div class="nx-val-stat"><small>${fr() ? "Format" : "Format"}</small><b>${esc(format)} · ${width}×${height}</b></div>
+      <div class="nx-val-stat"><small>${fr() ? "Durée" : "Duration"}</small><b>${Math.round(totalDur)} sec (${scenes.length} ${fr() ? "scènes" : "scenes"})</b></div>
+      <div class="nx-val-stat"><small>${fr() ? "Style" : "Style"}</small><b>${esc(fr() ? st.fr : st.en)}</b></div>
+      <div class="nx-val-stat"><small>${fr() ? "Qualité" : "Quality"}</small><b>${esc(mode.toUpperCase())} · ${esc(resolution.toUpperCase())}</b></div>
+    `;
+  }
+
+  const list = $("#nx-val-scenes");
+  if (list) {
+    list.innerHTML = scenes.map(s => `<div class="nx-val-item">
+      <b>S${s.number ?? s.index + 1} (${Math.round(s.duration || 4)}s)</b>
+      <span>${esc(s.action || s.title || "")}</span>
+    </div>`).join("");
+  }
+
+  const resBox = $("#nx-val-resources");
+  if (!resBox) return;
+  resBox.innerHTML = `<h3>${fr() ? "Ressources & estimation" : "Resources & estimation"}</h3><p class="nx-muted">${fr() ? "Vérification locale…" : "Checking local hardware…"}</p>`;
+  try {
+    const [hw, prof, plan] = await Promise.all([
+      api("/api/vyrola/hardware").then(r => r.json()).catch(() => ({})),
+      api("/api/vyrola/performance/profile").then(r => r.json()).catch(() => ({ buckets: {} })),
+      api("/api/vyrola/hybrid/plan", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenes, mode }),
+      }).then(r => r.json()).catch(() => null),
+    ]);
+    state.hybridPlan = plan;
+    const eng = $("#nx-engine")?.value || "auto";
+    const buckets = Object.values(prof.buckets || {});
+    const match = buckets.find(b => b.engine === eng || (eng === "auto" && b.summary?.wall_clock_seconds?.median));
+    const etaText = match?.summary?.wall_clock_seconds?.median
+      ? `~${fmtClock(Number(match.summary.wall_clock_seconds.median) * scenes.length)} (${fr() ? `basé sur ${match.summary.count} mesure(s) réelle(s)` : `based on ${match.summary.count} real sample(s)`})`
+      : (fr() ? "Non mesuré sur cette machine (la première génération servira de référence)." : "Not yet measured on this machine.");
+    const readiness = evaluateReadiness();
+    resBox.innerHTML = `
+      <h3>${fr() ? "Ressources & estimation" : "Resources & estimation"}</h3>
+      <p><b>${fr() ? "Matériel détecté" : "Detected hardware"} :</b> RAM ${esc(hw.ram_gb ?? "—")} Go (${fr() ? "libre" : "free"} : ${esc(hw.free_ram_gb ?? "—")} Go) · ${fr() ? "Disque libre" : "Free disk"} : ${esc(hw.disk_free_gb ?? "—")} Go</p>
+      <p><b>${fr() ? "Répartition" : "Breakdown"} :</b> ${plan ? `${plan.ai_video_scenes} ${fr() ? "scène(s) vidéo IA" : "AI video scene(s)"} · ${plan.non_ai_scenes} ${fr() ? "animation caméra / montage (pas IA)" : "camera animation (not AI)"}` : "—"}</p>
+      <p><b>${fr() ? "Temps estimé" : "Estimated time"} :</b> ${esc(etaText)}</p>
+      <p><b>${fr() ? "État" : "Status"} :</b> ${esc(fr() ? readiness.labelFr : readiness.labelEn)}${readiness.reasonFr ? ` — ${esc(readiness.reasonFr)}` : ""}</p>
+    `;
+  } catch (err) {
+    resBox.innerHTML = `<h3>${fr() ? "Ressources & estimation" : "Resources & estimation"}</h3><p class="nx-muted">${esc(err?.message || err)}</p>`;
+  }
+}
+
+// ------------------------------------------------------------------ Step 4 — Création, Magic Live Preview & Export (§15, §18)
+function refreshLivePills() {
+  const scenes = state.scenario?.scenes || [];
+  const doneCount = Object.keys(state.sceneOutputs || {}).length;
+  const flags = {
+    scenario: Boolean(state.scenario),
+    storyboard: scenes.length > 0,
+    scenes: scenes.length > 0 && doneCount >= scenes.length,
+    narration: Boolean(state.narrationFile),
+    subtitles: Boolean(state.subtitlesUrl || state.demoMeta?.subtitles_srt),
+    montage: Boolean(state.lastExport),
+  };
+  document.querySelectorAll("[data-live]").forEach(el => {
+    el.classList.toggle("done", Boolean(flags[el.dataset.live]));
+  });
+}
+
 function renderRenders() {
   const box = $("#nx-renders");
   if (!box) return;
   const scenes = state.scenario?.scenes || [];
   const planMap = Object.fromEntries((state.hybridPlan?.scenes || []).map(p => [p.scene_index, p]));
   box.innerHTML = "";
-  for (const scene of scenes) {
+  for (const sc of scenes) {
     const card = document.createElement("div");
     card.className = "nx-scene";
-    card.id = `nx-render-${scene.index}`;
-    const pinfo = planMap[scene.index];
-    const stratTag = pinfo ? `<div style="font-size:10px;color:#ff9db0;margin-bottom:4px">${esc(fr() ? pinfo.label_fr : pinfo.label_en)}</div>` : "";
-    const existing = state.sceneOutputs[String(scene.index)];
-    const stateTxt = existing
-      ? `✅ ${fr() ? "terminée" : "done"}${existing.isAi ? " (IA)" : " (caméra)"}`
-      : `⏳ ${fr() ? "en attente" : "pending"}`;
-    // Full non-truncated scene description (no character cutoff).
-    card.innerHTML = `<div class="head"><b>${esc(scene.number ?? scene.index + 1)}</b><span data-state>${stateTxt}</span></div>
-      ${stratTag}
-      <p>${esc(scene.action || scene.title || "")}</p>`;
-    if (existing) {
-      const playBtn = document.createElement("button");
-      playBtn.textContent = fr() ? "▶ Aperçu live" : "▶ Live preview";
-      playBtn.onclick = () => {
-        loadPreviewVideo(existing.url, existing.isAi ? "VIDÉO IA" : "CAMÉRA (PAS IA)", `Scène ${scene.index + 1}`);
-        refreshSceneSwitcher(String(scene.index));
+    card.id = `nx-render-${sc.index}`;
+    const pinfo = planMap[sc.index];
+    const out = state.sceneOutputs[String(sc.index)];
+    const stTxt = out
+      ? (fr() ? `Terminée (${out.isAi ? "IA" : "caméra"})` : `Done (${out.isAi ? "AI" : "camera"})`)
+      : (fr() ? "En attente" : "Pending");
+    card.innerHTML = `
+      <div class="head">
+        <div class="head-l"><b>${esc(sc.number ?? sc.index + 1)}</b><span>${Math.round(sc.duration || 4)}s</span></div>
+        <span data-state>${esc(stTxt)}</span>
+      </div>
+      ${pinfo ? `<span class="strat-tag">${esc(fr() ? pinfo.label_fr : pinfo.label_en)}</span>` : ""}
+      <div class="desc">${esc(sc.action || sc.title || "")}</div>
+    `;
+    const btns = document.createElement("div");
+    btns.className = "nx-scene-btns";
+    if (out) {
+      const play = document.createElement("button");
+      play.type = "button"; play.textContent = fr() ? "Voir dans l'aperçu" : "Preview";
+      play.onclick = () => {
+        loadPreviewVideo(out.url, out.isAi ? "VIDÉO IA" : "CAMÉRA · PAS IA", sc.title || `Scène ${sc.index + 1}`, { isAi: out.isAi });
+        refreshSceneSwitcher(String(sc.index));
       };
-      card.append(playBtn);
+      btns.append(play);
     }
-    const oneBtn = document.createElement("button");
-    oneBtn.textContent = fr() ? "↻ Rendre cette scène" : "↻ Render scene";
-    oneBtn.onclick = () => renderSingleScene(scene);
-    card.append(oneBtn);
+    const rerun = document.createElement("button");
+    rerun.type = "button"; rerun.textContent = fr() ? "Relancer cette scène" : "Render scene";
+    rerun.onclick = () => renderSingleScene(sc);
+    btns.append(rerun);
+    card.append(btns);
     box.append(card);
   }
 }
@@ -758,110 +1414,132 @@ function renderRenders() {
 async function refreshQueueStatus() {
   if (!state.projectId) return null;
   try {
-    const q = await (await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}`)).json();
+    const q = await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}`).then(r => r.json());
+    const done = q.done_count ?? 0;
+    const total = q.total ?? 0;
     const summary = $("#nx-queue-summary");
-    if (summary) {
-      summary.textContent = `${q.done_count ?? 0}/${q.total ?? 0} ${fr() ? "scènes" : "scenes"} · ` +
-        `${Math.round((q.progress || 0) * 100)}%${q.paused ? " · ⏸" : ""}${q.worker_running ? " · ⚙" : ""}`;
-    }
+    if (summary) summary.textContent = `${done}/${total} ${fr() ? "scènes" : "scenes"}${q.paused ? " · pause" : ""}`;
+    const fill = $("#nx-prog-fill");
+    if (fill) fill.style.width = total > 0 ? `${Math.round((done / total) * 100)}%` : "0%";
     for (const job of q.jobs || []) {
       const label = $(`#nx-render-${job.scene_index} [data-state]`);
       if (!label) continue;
-      if (job.state === "done") label.textContent = `✅ ${fr() ? "terminée" : "done"}`;
-      else if (job.state === "running") label.textContent = `⏳ ${fr() ? "en cours…" : "running…"}`;
-      else if (job.state === "failed") label.textContent = `❌ ${job.error || "erreur"}`;
-      else if (job.state === "cancelled") label.textContent = `⏹ ${fr() ? "annulée" : "cancelled"}`;
-      else label.textContent = `• ${fr() ? "en attente" : "pending"}`;
+      if (job.state === "done") label.textContent = fr() ? "Terminée" : "Done";
+      else if (job.state === "running") label.textContent = fr() ? "Traitement en cours…" : "Processing…";
+      else if (job.state === "failed") label.textContent = `${fr() ? "Erreur" : "Error"} : ${job.error || ""}`;
+      else if (job.state === "cancelled") label.textContent = fr() ? "Annulée" : "Cancelled";
+      else label.textContent = fr() ? "En attente" : "Pending";
     }
     return q;
   } catch { return null; }
 }
 
-async function renderSingleScene(scene) {
+async function renderSingleScene(sc) {
   await refreshImageLibrary();
   const { width, height, format } = currentDimensions();
   const engine = $("#nx-engine")?.value || "auto";
   const quality = $("#nx-quality")?.value || "balanced";
   const mode = $("#nx-mode")?.value || "auto";
-  const imgRec = imageRecordFor(scene) || (state.images.length ? state.images[scene.index % state.images.length] : null);
-  const label = $(`#nx-render-${scene.index} [data-state]`);
-  if (label) label.textContent = `⏳ ${fr() ? "génération…" : "rendering…"}`;
+  const fps = Number($("#nx-fps")?.value || 24);
+  const seed = Number($("#nx-seed")?.value || 0);
+  const engineOptions = collectEngineOptions();
+  const imgRec = imageRecordFor(sc) || (state.images.length ? state.images[sc.index % state.images.length] : null);
+  const label = $(`#nx-render-${sc.index} [data-state]`);
+  if (label) label.textContent = fr() ? "Traitement en cours…" : "Processing…";
   try {
-    const result = await (await api("/api/vyrola/scene/render", {
+    const result = await api("/api/vyrola/scene/render", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         project_id: state.projectId,
-        scene_index: scene.index,
+        scene_index: sc.index,
         image_file: imgRec ? imgRec.file : "",
-        prompt: scene.prompt || scene.action || "",
-        motion: scene.motion || scene.camera || "gentle drift",
-        seconds: Math.max(1, Math.min(30, Number(scene.duration || 4))),
-        fps: 24, width, height, aspect: format, engine, quality, mode,
-        title: scene.title || scene.action || `Scène ${scene.number || scene.index + 1}`,
+        prompt: sc.prompt || sc.action || "",
+        motion: sc.motion || sc.camera || "gentle drift",
+        seconds: Math.max(0.5, Math.min(30, Number(sc.duration || 4))),
+        fps, width, height, aspect: format, engine, quality, mode, seed,
+        engine_options: engineOptions,
+        title: sc.title || sc.action || `Scène ${sc.number || sc.index + 1}`,
       }),
-    })).json();
+    }).then(r => r.json());
     const url = result.preview_url || (result.relative_output ? `/api/vyrola/renders/${encodeURIComponent(basename(result.relative_output))}` : "");
     const isAi = Boolean(result.is_ai_video);
     if (url) {
-      state.sceneOutputs[String(scene.index)] = { url, isAi, resolution: result.resolution || `${width}x${height}` };
-      loadPreviewVideo(url, isAi ? "VIDÉO IA" : "CAMÉRA (PAS IA)", `Scène ${scene.index + 1} (${result.resolution || `${width}x${height}`})`);
-      refreshSceneSwitcher(String(scene.index));
+      state.sceneOutputs[String(sc.index)] = { url, isAi, resolution: result.resolution || `${width}x${height}` };
+      loadPreviewVideo(url, isAi ? "VIDÉO IA" : "CAMÉRA · PAS IA", sc.title || `${fr() ? "Scène" : "Scene"} ${sc.index + 1}`, { isAi });
+      refreshSceneSwitcher(String(sc.index));
     }
     renderRenders();
+    refreshLivePills();
     await refreshQueueStatus();
     return result;
-  } catch (error) {
-    if (label) label.textContent = `❌ ${String(error?.message || error)}`;
-    throw error;
+  } catch (err) {
+    if (label) label.textContent = `${fr() ? "Erreur" : "Error"} : ${String(err?.message || err)}`;
+    throw err;
   }
 }
 
 async function renderAllScenes() {
+  if (state.rendering) return;
   const scenes = state.scenario?.scenes || [];
-  if (!scenes.length) { notice(fr() ? "Aucune scène à générer." : "No scenes to render."); return; }
+  if (!scenes.length) { notify(fr() ? "Aucune scène à générer." : "No scenes to render."); return; }
+
+  const rawExtra = ($("#nx-engine-extra")?.value || "").trim();
+  if (rawExtra) {
+    try { JSON.parse(rawExtra); }
+    catch { notify(fr() ? "JSON invalide dans les paramètres spécifiques au moteur." : "Invalid JSON in engine-specific parameters."); return; }
+  }
+
+  state.rendering = true;
+  state.paused = false;
+  state.cancelled = false;
+  state.renderStartedAt = Date.now();
+  const launchBtn = $("#nx-render-all");
+  if (launchBtn) launchBtn.disabled = true;
+  const progBar = $("#nx-prog-bar");
+  const progStage = $("#nx-prog-stage");
+  const liveMeta = $("#nx-live-meta");
+  progBar?.classList.add("is-indet");
+  updateSystemPill();
+
   await refreshImageLibrary();
   await refreshHybridBanner();
   const engine = $("#nx-engine")?.value || "auto";
   const mode = $("#nx-mode")?.value || "auto";
-
-  state.paused = false;
-  state.cancelled = false;
-  state.renderStartedAt = Date.now();
-  const liveMeta = $("#nx-live-meta");
   let stageLabel = fr() ? "Préparation…" : "Preparing…";
   let etaLabel = fr() ? "non mesuré" : "not measured";
+  let doneNow = 0;
 
-  // Pull real measured ETA if available (never fabricate!)
   try {
     const prof = await api("/api/vyrola/performance/profile").then(r => r.json());
-    const buckets = Object.values(prof.buckets || {});
-    const match = buckets.find(b => b.engine === engine || (engine === "auto" && b.summary?.wall_clock_seconds));
+    const match = Object.values(prof.buckets || {}).find(b => b.engine === engine || (engine === "auto" && b.summary?.wall_clock_seconds?.median));
     if (match?.summary?.wall_clock_seconds?.median) {
-      const perScene = Number(match.summary.wall_clock_seconds.median);
-      etaLabel = `~${fmtClock(perScene * scenes.length)} (basé sur ${match.summary.count} mesure(s) réelle(s))`;
+      etaLabel = `~${fmtClock(Number(match.summary.wall_clock_seconds.median) * scenes.length)} (${match.summary.count} mes.)`;
     }
   } catch {}
 
   clearInterval(state.elapsedTimer);
-  const updateMeta = () => {
-    if (!liveMeta) return;
+  const tick = () => {
     const elapsed = (Date.now() - state.renderStartedAt) / 1000;
-    liveMeta.textContent = `${stageLabel} · Temps écoulé : ${fmtClock(elapsed)} · ETA : ${etaLabel}`;
+    if (progStage) progStage.textContent = stageLabel;
+    if (liveMeta) {
+      liveMeta.textContent = fr()
+        ? `${doneNow}/${scenes.length} scène(s) · Temps écoulé : ${fmtClock(elapsed)} · Restant estimé : ${etaLabel}`
+        : `${doneNow}/${scenes.length} scene(s) · Elapsed: ${fmtClock(elapsed)} · Est. remaining: ${etaLabel}`;
+    }
   };
-  updateMeta();
-  state.elapsedTimer = setInterval(updateMeta, 1000);
+  tick();
+  state.elapsedTimer = setInterval(tick, 1000);
 
-  status(fr() ? "Synchronisation de la file…" : "Syncing queue…", 3);
   await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}/sync`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ scenes }),
   }).catch(() => {});
 
-  // Optional batch UMT5-XXL pre-encode when >= 2 scenes target FastMetal
   const fmCount = (state.hybridPlan?.scenes || []).filter(p => p.engine === "fastmetal").length;
-  if ((engine === "fastmetal" || (engine === "auto" && fmCount >= 2)) && scenes.length >= 2) {
-    stageLabel = fr() ? "Pré-encodage batch UMT5-XXL (1 seul chargement)…" : "Batch pre-encoding UMT5-XXL…";
-    updateMeta();
+  const encoderOpt = $("#nx-encoder")?.value || "auto";
+  if (encoderOpt !== "umt5_live" && (engine === "fastmetal" || (engine === "auto" && fmCount >= 2)) && scenes.length >= 2) {
+    stageLabel = fr() ? "Pré-encodage batch des prompts…" : "Batch pre-encoding prompts…";
+    tick();
     await api("/api/vyrola/engines/fastmetal/preencode", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompts: scenes.map(s => s.prompt || s.action || "").filter(Boolean), model_key: mode === "turbo" ? "fastmetal_1_3b" : "" }),
@@ -870,44 +1548,55 @@ async function renderAllScenes() {
 
   const q = await refreshQueueStatus();
   const doneSet = new Set((q?.jobs || []).filter(j => j.state === "done" && j.output).map(j => j.scene_index));
-  let okCount = 0;
+  doneNow = doneSet.size;
+  let okCount = doneSet.size;
 
   try {
-    for (const scene of scenes) {
+    for (const sc of scenes) {
       if (state.cancelled || state.paused) break;
-      if (doneSet.has(scene.index)) { okCount++; continue; }
-      stageLabel = fr() ? `Génération scène ${scene.index + 1}/${scenes.length}…` : `Rendering scene ${scene.index + 1}/${scenes.length}…`;
-      updateMeta();
+      if (doneSet.has(sc.index)) continue;
+      stageLabel = fr() ? `Traitement scène ${sc.index + 1} sur ${scenes.length}…` : `Processing scene ${sc.index + 1} of ${scenes.length}…`;
+      tick();
       try {
-        const result = await renderSingleScene(scene);
-        okCount++;
-        status(fr() ? (result.camera_animation_warning_fr || result.message_fr || `Scène ${scene.index + 1} prête.`) : (result.message_en || `Scene ${scene.index + 1} ready.`), 3);
-      } catch (error) {
-        status(String(error?.message || error), 3);
+        const result = await renderSingleScene(sc);
+        okCount++; doneNow = okCount;
+        status(fr() ? (result.camera_animation_warning_fr || result.message_fr || `Scène ${sc.index + 1} prête.`) : (result.message_en || `Scene ${sc.index + 1} ready.`), 4);
+      } catch (err) {
+        status(String(err?.message || err), 4);
       }
       await refreshQueueStatus();
     }
+    if (okCount === scenes.length && !state.cancelled && !state.paused) {
+      stageLabel = fr() ? "Montage automatique en cours…" : "Running automatic montage…";
+      tick();
+      await assembleMontage();
+    }
   } finally {
     clearInterval(state.elapsedTimer);
-    stageLabel = state.cancelled ? (fr() ? "Annulé" : "Cancelled") : (fr() ? `Terminé (${okCount}/${scenes.length})` : `Done (${okCount}/${scenes.length})`);
-    updateMeta();
-  }
-  if (okCount > 0 && !state.cancelled) {
-    notice(fr() ? `${okCount} scène(s) prête(s) — lancez le montage automatique ou exportez.` : `${okCount} scene(s) ready — run automatic montage or export.`);
+    progBar?.classList.remove("is-indet");
+    state.rendering = false;
+    if (launchBtn) launchBtn.disabled = false;
+    stageLabel = state.cancelled
+      ? (fr() ? "Génération annulée" : "Generation cancelled")
+      : state.paused
+      ? (fr() ? `En pause (${doneNow}/${scenes.length})` : `Paused (${doneNow}/${scenes.length})`)
+      : (fr() ? `Terminé (${doneNow}/${scenes.length})` : `Completed (${doneNow}/${scenes.length})`);
+    tick();
+    refreshLivePills();
+    updateSystemPill();
   }
 }
 
 async function assembleMontage() {
   try {
-    const queue = await (await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}`)).json();
-    const clips = (queue.jobs || []).filter(job => job.state === "done" && job.output).map(job => job.output);
-    if (!clips.length) { notice(fr() ? "Générez d'abord vos scènes." : "Render your scenes first."); return; }
+    const queue = await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}`).then(r => r.json());
+    const clips = (queue.jobs || []).filter(j => j.state === "done" && j.output).map(j => j.output);
+    if (!clips.length) { notify(fr() ? "Générez d'abord vos scènes." : "Render your scenes first."); return null; }
 
     const tracks = [];
     if (state.song && $("#nx-music")?.value !== "none") {
       tracks.push({ path: `uploads/${state.song}`, kind: "music", volume: 0.7 });
     }
-    // Optional local voice narration (only if requested AND a local voice engine is available)
     const narLang = $("#nx-narration")?.value || "none";
     if (narLang !== "none") {
       const voiceInfo = await api("/api/vyrola/voice").then(r => r.json()).catch(() => ({ available: false }));
@@ -926,79 +1615,79 @@ async function assembleMontage() {
       }
     }
 
-    // Optional subtitles generated from scenes
     const subtitles = [];
     if ($("#nx-subtitles")?.value === "on") {
-      for (const scene of state.scenario?.scenes || []) {
-        const line = (scene.narration || scene.lyrics_excerpt || scene.action || "").trim();
-        if (line) subtitles.push({ start: scene.start_second || 0, end: scene.end_second || 4, text: line.trim() });
+      for (const sc of state.scenario?.scenes || []) {
+        const line = (sc.narration || sc.lyrics_excerpt || sc.action || "").trim();
+        if (line) subtitles.push({ start: sc.start_second || 0, end: sc.end_second || 4, text: line });
       }
     }
 
     const { width, height, format, resolution } = currentDimensions();
-    status(fr() ? "Montage FFmpeg en cours…" : "Running FFmpeg montage…", 3);
-    const result = await (await api("/api/vyrola/montage", {
+    status(fr() ? "Assemblage de la vidéo finale…" : "Assembling final video…", 4);
+    const result = await api("/api/vyrola/montage", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        project_id: state.projectId,
-        clips,
-        audio_tracks: tracks,
-        subtitles,
-        fade_in: 0.4,
-        fade_out: 1.0,
-        width,
-        height,
-        credits_text: state.scenario?.title || "",
+        project_id: state.projectId, clips, audio_tracks: tracks, subtitles,
+        fade_in: 0.3, fade_out: 0.8, width, height,
+        fit: $("#nx-export-fit")?.value || "pad",
+        credits_text: state.projectTitle || "",
       }),
-    })).json();
+    }).then(r => r.json());
 
-    let finalFile = result.output;
-    let finalUrl = `/api/vyrola/exports/${encodeURIComponent(finalFile)}`;
-    state.lastExport = finalFile;
-    loadPreviewVideo(finalUrl, `FINAL ${format}`, finalFile);
-    refreshSceneSwitcher("final");
-    const dl = $("#nx-download-mp4");
-    if (dl) {
-      dl.hidden = false;
-      dl.href = `${finalUrl}?download=true`;
-      dl.setAttribute("download", finalFile);
+    if (!result.output || !(result.bytes > 0)) {
+      throw new Error(fr() ? "Le fichier de montage est vide ou introuvable." : "Montage output is missing or empty.");
     }
-    status(fr()
-      ? `Montage terminé : ${finalFile} (${resolution}, ${format})`
-      : `Montage done: ${finalFile} (${resolution}, ${format})`, 3);
-    notice(fr() ? "✓ Vidéo MP4 prête au téléchargement !" : "✓ MP4 video ready to download!");
+    state.lastExport = result.output;
+    state.lastExportBytes = result.bytes;
+    state.subtitlesUrl = result.subtitles_url || "";
+    const finalUrl = `/api/vyrola/exports/${encodeURIComponent(result.output)}`;
+    loadPreviewVideo(finalUrl, `FINAL ${format}`, state.projectTitle || result.output, { isFinal: true });
+    refreshSceneSwitcher("final");
+
+    const dl = $("#nx-download-mp4");
+    if (dl) { dl.hidden = false; dl.href = `${finalUrl}?download=true`; dl.setAttribute("download", result.output); }
+    const dlNar = $("#nx-dl-narration-btn");
+    if (dlNar) {
+      dlNar.hidden = !state.narrationFile;
+      if (state.narrationFile) dlNar.href = `/api/vyrola/narration/${encodeURIComponent(state.narrationFile)}`;
+    }
+    const dlMus = $("#nx-dl-music-btn");
+    if (dlMus) {
+      dlMus.hidden = !state.song;
+      if (state.song) dlMus.href = `/api/uploads/song/${encodeURIComponent(state.song)}`;
+    }
+    status(fr() ? `Montage vérifié : ${result.output} (${fmtBytes(result.bytes)}, ${resolution})` : `Verified montage: ${result.output} (${fmtBytes(result.bytes)})`, 4);
+    notify(fr() ? "Vidéo finale prête et vérifiée." : "Final video ready and verified.");
+    refreshLivePills();
     saveProject(false);
-  } catch (error) {
-    notice(String(error?.message || error));
-    status(String(error?.message || error), 3);
+    return result;
+  } catch (err) {
+    const msg = String(err?.message || err);
+    status(msg, 4);
+    notify(msg);
+    return null;
   }
 }
 
-async function loadSitevoryxDemo() {
-  try {
-    const aspect = $("#nx-format")?.value || "9:16";
-    status(fr() ? "Chargement du projet démo SITEVORYX…" : "Loading SITEVORYX demo project…");
-    const demo = await (await api("/api/vyrola/demo/sitevoryx", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ aspect, render_clips: false }),
-    })).json();
-    setProjectId(demo.project_id || "demo-sitevoryx");
-    state.scenarioId = "";
-    state.scenario = { id: "demo-sitevoryx", title: demo.brand, scenes: demo.scenes || [] };
-    state.sceneOutputs = {};
-    selectCategory("pub");
-    if ($("#nx-brand-terms")) $("#nx-brand-terms").value = "SITEVORYX";
-    if ($("#nx-prompt-text")) {
-      $("#nx-prompt-text").value = `${demo.description_fr}\n\n${(demo.hashtags || []).join(" ")}`;
-      $("#nx-prompt-text").dispatchEvent(new Event("input"));
-    }
-    setPreviewAspect(aspect, { syncSelect: true });
-    await refreshProjects();
-    status("");
-    notice(`✓ ${demo.slogan}`);
-    showStep(2);
-  } catch (error) {
-    notice(String(error?.message || error));
+function syncExportDefaults() {
+  const fmt = $("#nx-format")?.value || "9:16";
+  document.querySelectorAll('input[name="nx-exp-fmt"]').forEach(cb => {
+    cb.checked = cb.value === fmt;
+  });
+  const res = $("#nx-resolution")?.value || "720p";
+  if ($("#nx-export-quality")) $("#nx-export-quality").value = res === "1080p" ? "full_hd" : res;
+  if ($("#nx-val-attest")?.checked && $("#nx-export-attest")) $("#nx-export-attest").checked = true;
+}
+
+function syncPublishFields() {
+  const descEl = $("#nx-publish-desc"), tagsEl = $("#nx-publish-tags");
+  if (descEl && !descEl.value.trim()) {
+    descEl.value = state.demoMeta?.description_fr || ($("#nx-prompt-text")?.value || "").trim() || state.projectTitle;
+  }
+  if (tagsEl && !tagsEl.value.trim()) {
+    const rawTags = state.demoMeta?.hashtags || ["#VYROLA", "#Video", `#${state.type}`];
+    tagsEl.value = rawTags.join(" ");
   }
 }
 
@@ -1006,148 +1695,187 @@ async function runBatchExport() {
   const resBox = $("#nx-export-results");
   const stBox = $("#nx-status-4");
   const attested = Boolean($("#nx-export-attest")?.checked);
-  if (!attested) { notice(fr() ? "Cochez la confirmation des droits avant d'exporter." : "Confirm rights before exporting."); return; }
-  const ratios = [...document.querySelectorAll('input[name="nx-exp-fmt"]:checked')].map(cb => cb.value);
-  if (!ratios.length) { notice(fr() ? "Sélectionnez au moins un format." : "Select at least one format."); return; }
-  if (!state.lastExport) {
-    await assembleMontage();
-    if (!state.lastExport) return;
+  if (!attested) {
+    notify(fr() ? "Cochez la confirmation avant d'exporter." : "Please confirm before exporting.");
+    return;
   }
-  if (stBox) stBox.textContent = fr() ? `Export de ${ratios.length} format(s) en cours…` : `Exporting ${ratios.length} format(s)…`;
+  const ratios = [...document.querySelectorAll('input[name="nx-exp-fmt"]:checked')].map(cb => cb.value);
+  if (!ratios.length) {
+    notify(fr() ? "Sélectionnez au moins un format." : "Select at least one format.");
+    return;
+  }
+  if (!state.lastExport) {
+    const assembled = await assembleMontage();
+    if (!assembled || !state.lastExport) return;
+  }
+  const quality = $("#nx-export-quality")?.value || "720p";
+  const fit = $("#nx-export-fit")?.value || "pad";
+  const fps = Number($("#nx-fps")?.value || 24);
+  const btn = $("#nx-export-run");
+  if (btn) btn.disabled = true;
   if (resBox) resBox.innerHTML = "";
-  const resolution = $("#nx-resolution")?.value || "1080p";
+  if (stBox) stBox.textContent = fr() ? `Export de ${ratios.length} format(s)…` : `Exporting ${ratios.length} format(s)…`;
+
+  let ok = 0;
   for (const ratio of ratios) {
     try {
-      const out = await (await api("/api/vyrola/export", {
+      const out = await api("/api/vyrola/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           source: `vyrola/exports/${state.lastExport}`,
-          aspect: ratio, resolution: resolution === "480p" ? "720p" : resolution,
-          fps: 24, attested: true, fast_preset: true,
+          aspect: ratio, quality, fit, fps, attested: true, dry_run: false,
         }),
-      })).json();
-      if (resBox && out.download_url) {
-        resBox.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar"><span>✅ <b>${esc(ratio)}</b> · ${esc(out.resolution || resolution)} (${esc(out.output || "")})</span><a class="nx-download-btn" href="${esc(out.download_url)}" download>⬇ Télécharger</a></div>`);
+      }).then(r => r.json());
+      // Verify file exists and is actually readable on disk before announcing ready (§18)
+      if (!out.ran || !(out.bytes > 0) || !out.download_url) {
+        throw new Error(fr() ? "Fichier d'export vide ou non vérifié." : "Export file empty or unverified.");
       }
-    } catch (error) {
-      if (resBox) resBox.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar"><span>❌ ${esc(ratio)} — ${esc(error?.message || error)}</span></div>`);
+      const probe = await fetch(out.download_url, { headers: { Range: "bytes=0-0" } });
+      if (!probe.ok && probe.status !== 206) throw new Error(`HTTP ${probe.status}`);
+      ok++;
+
+      let savedLocal = "";
+      if (state.exportDirHandle) {
+        try {
+          const blob = await fetch(out.download_url).then(r => r.blob());
+          const fh = await state.exportDirHandle.getFileHandle(out.output, { create: true });
+          const writable = await fh.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          savedLocal = ` · ${fr() ? "copié dans" : "saved to"} ${state.exportDirHandle.name}/`;
+        } catch {}
+      }
+      const kindNote = fr() ? (out.label_fr || out.target_resolution) : (out.label_en || out.target_resolution);
+      resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar">
+        <span><b>${esc(ratio)}</b> · ${esc(kindNote)} · ${esc(fmtBytes(out.bytes))}${esc(savedLocal)}</span>
+        <a class="nx-download-btn" href="${esc(out.download_url)}" download="${esc(out.output)}">${fr() ? "Télécharger" : "Download"}</a>
+      </div>`);
+    } catch (err) {
+      resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar"><span><b>${esc(ratio)}</b> — ${esc(err?.message || err)}</span></div>`);
     }
   }
-  if (stBox) stBox.textContent = fr() ? "Export terminé." : "Export finished.";
+  if (stBox) stBox.textContent = fr() ? `${ok}/${ratios.length} export(s) vérifié(s).` : `${ok}/${ratios.length} verified export(s).`;
+  if (btn) btn.disabled = false;
+  if (ok > 0) notify(fr() ? `Export terminé (${ok} fichier(s) vérifié(s)).` : `Export finished (${ok} verified file(s)).`);
+}
+
+function buildSrtText() {
+  const fmtSrt = s => {
+    const ms = Math.max(0, Math.round((s || 0) * 1000));
+    const hh = String(Math.floor(ms / 3600000)).padStart(2, "0");
+    const mm = String(Math.floor((ms % 3600000) / 60000)).padStart(2, "0");
+    const ss = String(Math.floor((ms % 60000) / 1000)).padStart(2, "0");
+    const mmm = String(ms % 1000).padStart(3, "0");
+    return `${hh}:${mm}:${ss},${mmm}`;
+  };
+  return (state.scenario?.scenes || []).map((sc, i) => {
+    const line = (sc.narration || sc.action || sc.title || "").trim();
+    return `${i + 1}\n${fmtSrt(sc.start_second || 0)} --> ${fmtSrt(sc.end_second || (sc.start_second || 0) + 4)}\n${line}\n`;
+  }).join("\n");
+}
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function downloadThumbnail() {
+  const video = $("#nx-video");
+  if (video && !video.hidden && video.videoWidth > 0) {
+    const c = document.createElement("canvas");
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    c.getContext("2d")?.drawImage(video, 0, 0, c.width, c.height);
+    c.toBlob(b => b && downloadBlob(b, `${state.projectId || "vyrola"}-miniature.png`), "image/png");
+    return;
+  }
+  const firstImg = state.images[0];
+  if (firstImg) {
+    const a = document.createElement("a");
+    a.href = `/api/vyrola/images/file/${encodeURIComponent(firstImg.file)}`;
+    a.download = firstImg.file;
+    a.click();
+    return;
+  }
+  notify(fr() ? "Aucune image ou vidéo chargée pour capturer une miniature." : "No video or image available to capture a thumbnail.");
+}
+
+async function loadSitevoryxDemo() {
+  try {
+    const aspect = $("#nx-format")?.value || "9:16";
+    status(fr() ? "Chargement de l'exemple SITEVORYX…" : "Loading SITEVORYX example…");
+    const demo = await api("/api/vyrola/demo/sitevoryx", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ aspect, render_clips: false }),
+    }).then(r => r.json());
+    setProjectId(demo.project_id || "demo-sitevoryx");
+    setProjectTitle("SITEVORYX");
+    state.scenarioId = "";
+    state.scenario = { id: "demo-sitevoryx", title: demo.brand, scenes: demo.scenes || [] };
+    state.sceneOutputs = {};
+    state.lastExport = "";
+    state.demoMeta = demo;
+    selectCategory("pub");
+    selectStyle("pub");
+    selectDuration(String(Math.round(demo.total_duration || 22)));
+    if ($("#nx-brand-terms")) $("#nx-brand-terms").value = "SITEVORYX";
+    if ($("#nx-prompt-text")) {
+      const txt = `${demo.description_fr}\n\n${(demo.hashtags || []).join(" ")}`;
+      $("#nx-prompt-text").value = txt;
+      $("#nx-prompt-count").textContent = `${txt.length} / 4000`;
+    }
+    setPreviewAspect(aspect, { syncFormat: true });
+    await refreshProjects();
+    setSaveState("saved");
+    status("");
+    notify(demo.slogan);
+    showStep(2);
+  } catch (err) {
+    status("");
+    notify(String(err?.message || err));
+  }
+}
+
+async function undoRedo(kind) {
+  if (!state.projectId) return;
+  try {
+    const data = await api(`/api/vyrola/projects/${encodeURIComponent(state.projectId)}/${kind}`, { method: "POST" }).then(r => r.json());
+    if (data.scenario) {
+      state.scenario = data.scenario;
+      renderScenes();
+      if (state.step === 4) renderRenders();
+    }
+    notify(kind === "undo" ? (fr() ? "Modification annulée." : "Undone.") : (fr() ? "Modification rétablie." : "Redone."));
+  } catch (err) {
+    notify(String(err?.message || err));
+  }
 }
 
 // ------------------------------------------------------------------ modals
 function openModal(kind, opts = {}) {
+  document.querySelectorAll(".nx-modal-back").forEach(el => el.remove());
   const back = document.createElement("div");
   back.className = "nx-modal-back";
   const modal = document.createElement("div");
   modal.className = "nx-modal";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
   const close = document.createElement("button");
-  close.className = "close"; close.textContent = "✕";
-  close.onclick = () => back.remove();
-  back.onclick = event => { if (event.target === back) back.remove(); };
+  close.className = "close"; close.textContent = "✕"; close.setAttribute("aria-label", "Fermer");
+  const onKey = e => { if (e.key === "Escape") dismiss(); };
+  const dismiss = () => { document.removeEventListener("keydown", onKey); back.remove(); };
+  close.onclick = dismiss;
+  back.onclick = e => { if (e.target === back) dismiss(); };
+  document.addEventListener("keydown", onKey);
   modal.append(close);
   back.append(modal);
   document.body.append(back);
 
-  const render = {
-    engines: async () => {
-      const data = await (await api("/api/vyrola/engines")).json();
-      const hw = data.machine || {};
-      modal.insertAdjacentHTML("beforeend", `<h3>⚛ NEXORA MAGIC ENGINE — ${fr() ? "moteurs détectés" : "detected engines"}</h3>
-        <p style="color:var(--muted);font-size:12.5px">${esc(hw.family || "")} · ${esc(hw.system || "")} ${esc(hw.machine || "")}${hw.ram_gb ? ` · ${hw.ram_gb} Go RAM` : ""}</p>
-        <table><tr><th>Moteur</th><th>Statut réel</th><th>Licence</th></tr>
-        ${(data.engines || []).map(engine => `<tr><td>${esc(engine.label)}</td><td>${esc(engine.status)}</td>
-          <td style="font-size:11px">${esc(engine.license_note_fr || "")}</td></tr>`).join("")}</table>`);
-    },
-    models: async () => {
-      const data = await (await api("/api/vyrola/models")).json();
-      modal.insertAdjacentHTML("beforeend", `<h3>🧩 ${fr() ? "Modèles IA & Installateur" : "AI Models & Installer"}</h3>
-        <p style="color:var(--muted);font-size:12.5px">${esc(data.policy_fr || data.policy_en || "")}</p>
-        <table><tr><th>Modèle</th><th>Taille</th><th>Licence</th><th>Statut</th></tr>
-        ${(data.models || []).map(model => `<tr><td>${esc(model.name)}</td><td>${esc(model.size_gb)} Go</td>
-          <td style="font-size:11px">${esc(model.license)}${model.warning_fr ? " ⚠" : ""}</td>
-          <td>${esc(model.test_status)}</td></tr>`).join("")}</table>`);
-    },
-    library: async () => {
-      await refreshImageLibrary();
-      modal.insertAdjacentHTML("beforeend", `<h3>🖼 ${fr() ? "Bibliothèque d'images" : "Image library"}</h3>
-        <p style="color:var(--muted);font-size:12.5px">${fr() ? "Vos originaux sont conservés tels quels (JPG, JPEG, PNG, WEBP)." : "Originals preserved untouched (JPG, JPEG, PNG, WEBP)."}</p>
-        <p><button type="button" class="nx-media-btn" id="nx-modal-upload">+ ${fr() ? "Importer des images" : "Import images"}</button></p>
-        <div class="nx-scene-grid">${state.images.map(image => `
-          <div class="nx-scene"><div class="imgbox"><img src="/api/vyrola/images/file/${encodeURIComponent(image.thumbnail || image.file)}" alt=""></div>
-          <p><small>${esc(image.file)}</small></p>
-          <button type="button" data-del-img="${esc(image.file)}">🗑 ${fr() ? "Supprimer" : "Delete"}</button></div>`).join("") ||
-          `<p style="color:var(--muted)">${fr() ? "Aucune image importée." : "No images imported."}</p>`}</div>`);
-      modal.querySelector("#nx-modal-upload")?.addEventListener("click", () => {
-        const inp = document.createElement("input");
-        inp.type = "file"; inp.accept = ".jpg,.jpeg,.png,.webp,image/*"; inp.multiple = true;
-        inp.onchange = async () => { await importImages(inp.files); back.remove(); openModal("library"); };
-        inp.click();
-      });
-      modal.querySelectorAll("[data-del-img]").forEach(btn => {
-        btn.onclick = async () => {
-          await api(`/api/vyrola/images/${encodeURIComponent(btn.dataset.delImg)}`, { method: "DELETE" });
-          await refreshImageLibrary();
-          back.remove(); openModal("library");
-        };
-      });
-    },
-    projects: async () => {
-      const data = await (await api("/api/vyrola/projects")).json();
-      const rows = (data.projects || []).map(project => `<tr>
-        <td>${esc(project.title || project.id)}</td>
-        <td>${esc(project.step || "")}</td>
-        <td>${esc(project.mode || "")}</td>
-        <td class="nx-project-actions">
-          <button type="button" class="nx-media-btn" data-open-proj="${esc(project.id)}">▶ ${fr() ? "Reprendre" : "Resume"}</button>
-          <button type="button" class="nx-media-btn" data-del-proj="${esc(project.id)}">🗑</button>
-        </td></tr>`).join("");
-      modal.insertAdjacentHTML("beforeend", `<h3>📁 ${fr() ? "Projets" : "Projects"}</h3>
-        <p><button type="button" class="nx-media-btn" id="nx-new-proj">+ ${fr() ? "Nouveau projet" : "New project"}</button></p>
-        <table><tr><th>Titre</th><th>Étape</th><th>Mode</th><th>Actions</th></tr>
-        ${rows || `<tr><td colspan="4">${fr() ? "Aucun projet." : "No projects."}</td></tr>`}</table>`);
-      modal.querySelector("#nx-new-proj")?.addEventListener("click", () => {
-        setProjectId(newProjectId());
-        state.scenario = null; state.scenarioId = ""; state.song = ""; state.lastExport = "";
-        renderMediaBar(); showStep(1); back.remove();
-        notice(fr() ? "Nouveau projet initialisé." : "New project started.");
-      });
-      modal.querySelectorAll("[data-open-proj]").forEach(btn => {
-        btn.onclick = async () => { await resumeProject(btn.dataset.openProj); back.remove(); };
-      });
-      modal.querySelectorAll("[data-del-proj]").forEach(btn => {
-        btn.onclick = async () => {
-          if (!confirm(fr() ? "Supprimer ce projet ?" : "Delete this project?")) return;
-          await deleteProject(btn.dataset.delProj);
-          back.remove(); openModal("projects");
-        };
-      });
-    },
-    voice: async () => {
-      const info = await api("/api/vyrola/voice").then(r => r.json()).catch(() => ({ available: false }));
-      modal.insertAdjacentHTML("beforeend", `<h3>🎙 Magic Voice (${fr() ? "local" : "local"})</h3>
-        <p style="color:var(--muted);font-size:12.5px">${esc(fr() ? (info.detail_fr || "Aucun moteur vocal local détecté.") : (info.detail_en || "No local voice engine detected."))}</p>
-        <textarea id="nx-voice-text" rows="4" style="width:100%;margin:8px 0" placeholder="${fr() ? "Texte de narration…" : "Narration text…"}"></textarea>
-        <p><button type="button" class="nx-media-btn" id="nx-voice-run" ${info.available ? "" : "disabled"}>▶ ${fr() ? "Générer la voix" : "Synthesize"}</button></p>
-        <audio id="nx-voice-audio" controls hidden style="width:100%;margin-top:8px"></audio>`);
-      modal.querySelector("#nx-voice-run")?.addEventListener("click", async () => {
-        const text = (modal.querySelector("#nx-voice-text")?.value || "").trim();
-        if (!text) return;
-        const res = await (await api("/api/vyrola/voice/speak", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, lang: lang() }),
-        })).json();
-        const audio = modal.querySelector("#nx-voice-audio");
-        if (audio && res.file) {
-          audio.hidden = false;
-          audio.src = `/api/vyrola/narration/${encodeURIComponent(res.file)}`;
-          audio.play().catch(() => {});
-        }
-      });
-    },
+  const views = {
     wizard: async () => {
-      modal.insertAdjacentHTML("beforeend", `<h3>🪄 Assistant d'installation &amp; diagnostic VYROLA</h3><p class="nx-muted">Détection matérielle réelle en cours…</p>`);
+      modal.insertAdjacentHTML("beforeend", `<h3>Assistant d'installation &amp; paramètres</h3><p class="nx-muted">Détection matérielle réelle en cours…</p>`);
       const [plan, diag, fmCache] = await Promise.all([
         api("/api/vyrola/install/plan").then(r => r.json()),
         api("/api/vyrola/diagnostics").then(r => r.json()).catch(() => ({})),
@@ -1159,97 +1887,226 @@ function openModal(kind, opts = {}) {
       const modelsHtml = (plan.recommended_models || []).map(m => `<tr>
         <td><b>${esc(m.name)}</b><br><small class="nx-muted">${esc(m.license)}</small></td>
         <td>${esc(m.size_gb)} Go<br><small class="nx-muted">disque ≥ ${esc(m.disk_gb)} Go</small></td>
-        <td>${m.already_present ? "✅ Réutilisé" : (m.fits_disk ? "⏳ À confirmer" : "⚠ Disque faible")}</td>
-        <td>${m.already_present ? "—" : `<button type="button" class="nx-media-btn" data-confirm-model="${esc(m.id)}">Confirmer &amp; voir commande</button>`}</td>
+        <td>${m.already_present ? "Réutilisé" : (m.fits_disk ? "À confirmer" : "Disque faible")}</td>
+        <td>${m.already_present ? "—" : `<button type="button" class="nx-media-btn" data-confirm-model="${esc(m.id)}">Confirmer</button>`}</td>
       </tr>`).join("");
       const engHtml = (plan.engine_install || []).map(e => `<tr>
         <td><b>${esc(e.engine)}</b></td>
         <td>${esc(e.status)}</td>
         <td>${(e.models || []).length ? esc(e.models.join(", ")) : "—"}</td>
       </tr>`).join("");
-      modal.innerHTML = "";
-      modal.append(close);
+      modal.innerHTML = ""; modal.append(close);
       modal.insertAdjacentHTML("beforeend", `
-        <h3>🪄 Assistant d'installation VYROLA ULTIMATE</h3>
-        <p class="nx-muted">${esc(plan.note_fr || "")}</p>
+        <h3>Assistant d'installation — VYROLA ULTIMATE</h3>
+        <p class="nx-muted">${esc(plan.note_fr || "Les installations, modèles et caches existants sont détectés et réutilisés automatiquement.")}</p>
         <div class="nx-wizard-step">
           <h4>1. Matériel &amp; dépendances détectés</h4>
-          <p style="font-size:12.5px"><b>Famille :</b> ${esc(hw.family || "")} · <b>OS :</b> ${esc(hw.system || "")} ${esc(hw.machine || "")} · <b>RAM :</b> ${esc(plan.ram_gb || 0)} Go · <b>VRAM :</b> ${esc(plan.vram_gb || plan.amd_vram_gb || 0)} Go · <b>Disque libre :</b> ${esc(plan.disk_free_gb || 0)} Go ${plan.disk_ok ? "✅" : "⚠"}</p>
-          <p style="font-size:12px" class="nx-muted">Ollama : ${(plan.ollama_models || []).length ? esc(plan.ollama_models.join(", ")) : "aucun modèle détecté"} · FastVideo : ${esc(fm.repo || "non trouvé")} · Cache embeddings : ${esc(fmCache.entries || 0)} entrée(s) (${esc(fmCache.mb || 0)} Mo)</p>
-          ${av?.both_installed ? `<p style="font-size:11.5px;color:#ffc46b">⚠ ${esc(av.note_fr)}</p>` : ""}
+          <p style="font-size:12.5px"><b>Plateforme :</b> ${esc(hw.family || "")} · ${esc(hw.system || "")} ${esc(hw.machine || "")} · <b>RAM :</b> ${esc(plan.ram_gb || 0)} Go · <b>VRAM :</b> ${esc(plan.vram_gb || plan.amd_vram_gb || 0)} Go · <b>Disque libre :</b> ${esc(plan.disk_free_gb || 0)} Go</p>
+          <p class="nx-muted" style="margin-top:4px">Ollama : ${(plan.ollama_models || []).length ? esc(plan.ollama_models.join(", ")) : "aucun modèle"} · FastVideo : ${esc(fm.repo || "non trouvé")} · Cache embeddings : ${esc(fmCache.entries || 0)} entrée(s) (${esc(fmCache.mb || 0)} Mo)</p>
+          ${av?.both_installed ? `<p style="font-size:11.5px;color:#f59e0b;margin-top:4px">${esc(av.note_fr)}</p>` : ""}
         </div>
         <div class="nx-wizard-step">
-          <h4>2. Moteurs locaux (réutilisation automatique)</h4>
-          <table><tr><th>Moteur</th><th>Statut réel</th><th>Poids vérifiés</th></tr>${engHtml}</table>
+          <h4>2. Moteurs locaux (détection réelle)</h4>
+          <table><tr><th>Moteur</th><th>Statut</th><th>Poids vérifiés</th></tr>${engHtml}</table>
         </div>
         <div class="nx-wizard-step">
-          <h4>3. Modèles compatibles (aucun téléchargement silencieux · total restant : ${esc(plan.total_download_gb)} Go)</h4>
-          <table><tr><th>Modèle &amp; licence</th><th>Taille complète</th><th>État</th><th>Action</th></tr>${modelsHtml || `<tr><td colspan="4">Aucun modèle lourd recommandé sur cette machine.</td></tr>`}</table>
+          <h4>3. Modèles compatibles (aucun téléchargement sans autorisation · restant : ${esc(plan.total_download_gb)} Go)</h4>
+          <table><tr><th>Modèle &amp; licence</th><th>Taille</th><th>État</th><th>Action</th></tr>${modelsHtml || `<tr><td colspan="4">Aucun modèle lourd recommandé sur cette machine.</td></tr>`}</table>
           <div id="nx-wizard-cmd"></div>
         </div>
         <div class="nx-wizard-step">
-          <h4>4. Vérification, test rapide &amp; réparation</h4>
+          <h4>4. Maintenance &amp; réparation</h4>
           <div class="nx-queue-actions">
-            <button type="button" class="nx-media-btn" id="nx-wiz-repair">🔧 Réparer / rafraîchir</button>
-            <button type="button" class="nx-media-btn" id="nx-wiz-purge-cache">🧹 Vider cache temporaire</button>
+            <button type="button" class="nx-media-btn" id="nx-wiz-repair">Rafraîchir / réparer</button>
+            <button type="button" class="nx-media-btn" id="nx-wiz-purge-cache">Vider cache temporaire</button>
+            <button type="button" class="nx-media-btn" id="nx-wiz-perf">Profil de performance</button>
+            <button type="button" class="nx-media-btn" id="nx-wiz-models">Catalogue complet</button>
           </div>
           <p id="nx-wiz-out" class="nx-muted" style="margin-top:8px"></p>
         </div>
       `);
       modal.querySelectorAll("[data-confirm-model]").forEach(btn => {
         btn.onclick = async () => {
-          const id = btn.dataset.confirmModel;
           if (!confirm("Confirmez-vous vouloir afficher la commande de téléchargement pour ce modèle (plusieurs Go) ?")) return;
-          const r = await (await api("/api/vyrola/models/confirm", {
+          const r = await api("/api/vyrola/models/confirm", {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model_id: id, confirmed: true }),
-          })).json();
+            body: JSON.stringify({ model_id: btn.dataset.confirmModel, confirmed: true }),
+          }).then(x => x.json());
           const box = modal.querySelector("#nx-wizard-cmd");
-          if (box) box.innerHTML = `<p style="font-size:12px;margin-top:8px">✅ Confirmé. Commande avec reprise automatique :</p><code class="nx-cmd-box">${esc(r.install_cmd || r.next_fr || "")}</code>`;
+          if (box) box.innerHTML = `<p style="font-size:12px;margin-top:8px">Commande avec reprise automatique :</p><code class="nx-cmd-box">${esc(r.install_cmd || r.next_fr || "")}</code>`;
         };
       });
       modal.querySelector("#nx-wiz-repair")?.addEventListener("click", async () => {
-        const r = await (await api("/api/vyrola/install/repair", { method: "POST" })).json();
+        const r = await api("/api/vyrola/install/repair", { method: "POST" }).then(x => x.json());
         const out = modal.querySelector("#nx-wiz-out");
         if (out) out.textContent = r.message_fr || "OK";
         refreshEngines();
       });
       modal.querySelector("#nx-wiz-purge-cache")?.addEventListener("click", async () => {
-        const r = await (await api("/api/vyrola/cache/purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "temp" }) })).json();
+        const r = await api("/api/vyrola/cache/purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "temp" }) }).then(x => x.json());
         const out = modal.querySelector("#nx-wiz-out");
-        if (out) out.textContent = `Cache temp purgé : ${r.removed || 0} entrée(s) (${Math.round((r.freed_bytes || 0) / 1024)} Ko).`;
+        if (out) out.textContent = `Cache temporaire vidé : ${r.removed || 0} entrée(s) (${Math.round((r.freed_bytes || 0) / 1024)} Ko).`;
       });
+      modal.querySelector("#nx-wiz-perf")?.addEventListener("click", () => openModal("perf"));
+      modal.querySelector("#nx-wiz-models")?.addEventListener("click", () => openModal("models"));
+    },
+    models: async () => {
+      const data = await api("/api/vyrola/models").then(r => r.json());
+      modal.insertAdjacentHTML("beforeend", `<h3>Catalogue des modèles locaux</h3>
+        <p class="nx-muted">${esc(data.policy_fr || "")}</p>
+        <table><tr><th>Modèle</th><th>Taille</th><th>Licence</th><th>Statut</th></tr>
+        ${(data.models || []).map(m => `<tr><td>${esc(m.name)}</td><td>${esc(m.size_gb)} Go</td><td>${esc(m.license)}</td><td>${esc(m.test_status)}</td></tr>`).join("")}</table>`);
+    },
+    projects: async () => {
+      const data = await api("/api/vyrola/projects").then(r => r.json());
+      const rows = (data.projects || []).map(p => `<tr>
+        <td><b>${esc(p.title || p.id)}</b></td>
+        <td>${esc(p.step || "")}</td>
+        <td>${esc(p.settings?.format || "—")}</td>
+        <td class="nx-project-actions">
+          <button type="button" class="nx-media-btn" data-open-proj="${esc(p.id)}">Ouvrir</button>
+          <button type="button" class="nx-media-btn" data-del-proj="${esc(p.id)}">Supprimer</button>
+        </td></tr>`).join("");
+      modal.insertAdjacentHTML("beforeend", `<h3>Mes projets</h3>
+        <p style="margin:10px 0"><button type="button" class="nx-btn-primary" id="nx-new-proj" style="padding:8px 14px;font-size:12.5px">+ Nouveau projet</button></p>
+        <table><tr><th>Titre</th><th>Étape</th><th>Format</th><th>Actions</th></tr>
+        ${rows || `<tr><td colspan="4" class="nx-muted">Aucun projet enregistré.</td></tr>`}</table>`);
+      modal.querySelector("#nx-new-proj")?.addEventListener("click", () => { dismiss(); startFreshProject({ confirmIfDirty: false }); });
+      modal.querySelectorAll("[data-open-proj]").forEach(b => b.onclick = async () => { await resumeProject(b.dataset.openProj); dismiss(); });
+      modal.querySelectorAll("[data-del-proj]").forEach(b => b.onclick = async () => {
+        if (!confirm("Supprimer ce projet ?")) return;
+        await deleteProject(b.dataset.delProj);
+        openModal("projects");
+      });
+    },
+    storyboards: async () => {
+      const data = await api("/api/vyrola/scenarios").then(r => r.json()).catch(() => ({ scenarios: [] }));
+      const rows = (data.scenarios || []).map(s => `<tr>
+        <td><b>${esc(s.title || s.id)}</b></td><td>${esc(s.scene_count)} scène(s)</td>
+        <td><button type="button" class="nx-media-btn" data-open-scn="${esc(s.id)}">Charger</button></td></tr>`).join("");
+      modal.insertAdjacentHTML("beforeend", `<h3>Storyboards enregistrés</h3>
+        <table><tr><th>Titre</th><th>Scènes</th><th>Action</th></tr>
+        ${rows || `<tr><td colspan="3" class="nx-muted">Aucun storyboard enregistré.</td></tr>`}</table>`);
+      modal.querySelectorAll("[data-open-scn]").forEach(b => b.onclick = async () => {
+        const res = await api(`/api/vyrola/scenarios/${encodeURIComponent(b.dataset.openScn)}`).then(r => r.json());
+        state.scenarioId = res.id; state.scenario = res.scenario;
+        setProjectTitle(res.scenario?.title || "Storyboard");
+        dismiss(); showStep(2);
+      });
+    },
+    library: async () => {
+      await refreshImageLibrary();
+      modal.insertAdjacentHTML("beforeend", `<h3>Bibliothèque médias</h3>
+        <p class="nx-muted">Vos originaux sont conservés sans modification.</p>
+        <div class="nx-queue-actions" style="margin:12px 0">
+          <button type="button" class="nx-media-btn" id="nx-m-up-img">+ Importer des images</button>
+          <button type="button" class="nx-media-btn" id="nx-m-up-vid">+ Importer une vidéo</button>
+          <button type="button" class="nx-media-btn" id="nx-m-up-aud">+ Importer une musique</button>
+          <button type="button" class="nx-media-btn" id="nx-m-gen-img">Générer une image IA</button>
+        </div>
+        <div class="nx-scene-grid">${state.images.map(img => `
+          <div class="nx-scene">
+            <div class="imgbox"><img src="/api/vyrola/images/file/${encodeURIComponent(img.thumbnail || img.file)}" alt=""></div>
+            <div class="meta-line">${esc(img.file)}</div>
+            <div class="nx-scene-btns">
+              <button type="button" data-prev-img="${esc(img.file)}">Aperçu</button>
+              <button type="button" class="is-danger" data-del-img="${esc(img.file)}">Supprimer</button>
+            </div>
+          </div>`).join("") || `<p class="nx-muted">Aucune image importée.</p>`}</div>`);
+      modal.querySelector("#nx-m-up-img")?.addEventListener("click", () => { dismiss(); $("#nx-image-input")?.click(); });
+      modal.querySelector("#nx-m-up-vid")?.addEventListener("click", () => { dismiss(); $("#nx-video-input")?.click(); });
+      modal.querySelector("#nx-m-up-aud")?.addEventListener("click", () => { dismiss(); $("#nx-audio-input")?.click(); });
+      modal.querySelector("#nx-m-gen-img")?.addEventListener("click", () => openModal("imagegen"));
+      modal.querySelectorAll("[data-prev-img]").forEach(b => b.onclick = () => {
+        loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(b.dataset.prevImg)}`, "MÉDIA", b.dataset.prevImg);
+        dismiss();
+      });
+      modal.querySelectorAll("[data-del-img]").forEach(b => b.onclick = async () => {
+        await api(`/api/vyrola/images/${encodeURIComponent(b.dataset.delImg)}`, { method: "DELETE" });
+        await refreshImageLibrary(); openModal("library");
+      });
+    },
+    templates: async () => {
+      modal.insertAdjacentHTML("beforeend", `<h3>Modèles &amp; styles</h3>
+        <p class="nx-muted">Choisissez un point de départ ou explorez le catalogue des modèles IA locaux.</p>
+        <div class="nx-wizard-step">
+          <h4>Exemple prêt à l'emploi</h4>
+          <p class="nx-muted">Projet publicitaire complet SITEVORYX (5 scènes, narration FR, sous-titres, slogan exact).</p>
+          <p style="margin-top:8px"><button type="button" class="nx-btn-primary" id="nx-t-sitevoryx" style="padding:8px 14px;font-size:12.5px">Charger SITEVORYX</button></p>
+        </div>
+        <div class="nx-wizard-step">
+          <h4>Styles visuels</h4>
+          <div class="nx-scene-grid">${STYLES.map(s => `<div class="nx-scene">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="nx-style-swatch" style="background:${s.grad}">${s.thumb ? `<img src="${s.thumb}" alt="">` : ""}</span>
+              <div><b>${esc(s.fr)}</b><div class="meta-line">${esc(s.descFr)}</div></div>
+            </div>
+            <div class="nx-scene-btns"><button type="button" data-pick-style="${s.id}">Appliquer</button></div>
+          </div>`).join("")}</div>
+        </div>
+        <p><button type="button" class="nx-media-btn" id="nx-t-models">Voir les modèles IA locaux</button></p>`);
+      modal.querySelector("#nx-t-sitevoryx")?.addEventListener("click", () => { dismiss(); loadSitevoryxDemo(); });
+      modal.querySelector("#nx-t-models")?.addEventListener("click", () => openModal("models"));
+      modal.querySelectorAll("[data-pick-style]").forEach(b => b.onclick = () => {
+        selectStyle(b.dataset.pickStyle); dismiss(); showStep(1);
+      });
+    },
+    history: async () => {
+      const [projs, srcs] = await Promise.all([
+        api("/api/vyrola/projects").then(r => r.json()).catch(() => ({ projects: [] })),
+        api("/api/vyrola/exports/sources").then(r => r.json()).catch(() => ({ sources: [] })),
+      ]);
+      modal.insertAdjacentHTML("beforeend", `<h3>Historique</h3>
+        <div class="nx-queue-actions" style="margin:10px 0">
+          <button type="button" class="nx-media-btn" id="nx-h-undo">↩ Annuler (projet actif)</button>
+          <button type="button" class="nx-media-btn" id="nx-h-redo">↪ Rétablir</button>
+        </div>
+        <div class="nx-wizard-step">
+          <h4>Exports &amp; rendus récents</h4>
+          <table><tr><th>Fichier</th><th>Dossier</th><th>Taille</th><th>Action</th></tr>
+          ${(srcs.sources || []).slice(0, 15).map(s => `<tr>
+            <td>${esc(s.name)}</td><td>${esc(s.folder)}</td><td>${esc(fmtBytes(s.bytes))}</td>
+            <td>${s.folder.includes("export") ? `<a class="nx-media-btn" href="/api/vyrola/exports/${encodeURIComponent(basename(s.path))}?download=true" download>Télécharger</a>` : "—"}</td>
+          </tr>`).join("") || `<tr><td colspan="4" class="nx-muted">Aucun fichier pour le moment.</td></tr>`}</table>
+        </div>
+        <div class="nx-wizard-step">
+          <h4>Projets récents</h4>
+          <table><tr><th>Titre</th><th>Étape</th><th>Action</th></tr>
+          ${(projs.projects || []).slice(0, 10).map(p => `<tr><td>${esc(p.title || p.id)}</td><td>${esc(p.step || "")}</td><td><button type="button" class="nx-media-btn" data-open-proj="${esc(p.id)}">Ouvrir</button></td></tr>`).join("")}</table>
+        </div>`);
+      modal.querySelector("#nx-h-undo")?.addEventListener("click", () => undoRedo("undo"));
+      modal.querySelector("#nx-h-redo")?.addEventListener("click", () => undoRedo("redo"));
+      modal.querySelectorAll("[data-open-proj]").forEach(b => b.onclick = async () => { await resumeProject(b.dataset.openProj); dismiss(); });
     },
     imagegen: async () => {
       const st = await api("/api/vyrola/image-gen/status").then(r => r.json());
-      modal.insertAdjacentHTML("beforeend", `
-        <h3>🎨 Générateur d'images IA local</h3>
-        <p class="nx-muted">${st.available ? "Moteur local prêt (modèles Apache-2.0 uniquement)." : "Aucun moteur d'image IA local (mflux / ComfyUI) détecté — VYROLA ne génère jamais de fausse image Pillow à la place."} ${esc(st.excluded_note_fr || "")}</p>
-        <textarea id="nx-ig-prompt" rows="3" style="width:100%;margin:8px 0" placeholder="Décrivez l'image clé à générer…">${esc(opts.prompt || "")}</textarea>
-        <div class="nx-queue-actions" style="margin-bottom:8px">
-          <select id="nx-ig-model" class="nx-text-input" style="width:auto">
-            <option value="flux2_klein_4b">FLUX.2 [klein] 4B (Apache-2.0 · ~4,3 Go 4-bit)</option>
-            <option value="z_image_turbo">Z-Image-Turbo (Apache-2.0 · ~5,5 Go 4-bit)</option>
+      modal.insertAdjacentHTML("beforeend", `<h3>Générateur d'images IA local</h3>
+        <p class="nx-muted">${st.available ? "Moteur local détecté (modèles Apache-2.0 uniquement)." : "Aucun moteur d'image IA local (mflux / ComfyUI) détecté — VYROLA ne fabrique jamais de fausse image à la place."}</p>
+        <textarea id="nx-ig-prompt" rows="3" style="width:100%;margin:10px 0;padding:10px" placeholder="Décrivez l'image clé…">${esc(opts.prompt || "")}</textarea>
+        <div class="nx-queue-actions">
+          <select id="nx-ig-model" class="nx-text-input">
+            <option value="flux2_klein_4b">FLUX.2 [klein] 4B (Apache-2.0)</option>
+            <option value="z_image_turbo">Z-Image-Turbo (Apache-2.0)</option>
           </select>
-          <button type="button" class="nx-media-btn" id="nx-ig-run" ${st.available ? "" : "disabled"}>✨ Générer (offline)</button>
+          <button type="button" class="nx-btn-primary" id="nx-ig-run" style="padding:8px 14px;font-size:12.5px" ${st.available ? "" : "disabled"}>Générer (hors ligne)</button>
         </div>
-        <p id="nx-ig-status" class="nx-muted"></p>
-      `);
+        <p id="nx-ig-status" class="nx-muted" style="margin-top:8px"></p>`);
       modal.querySelector("#nx-ig-run")?.addEventListener("click", async () => {
         const out = modal.querySelector("#nx-ig-status");
-        const promptTxt = (modal.querySelector("#nx-ig-prompt")?.value || "").trim();
-        if (!promptTxt) return;
+        const p = (modal.querySelector("#nx-ig-prompt")?.value || "").trim();
+        if (!p) return;
         if (out) out.textContent = "Génération en cours…";
         const { width, height } = currentDimensions();
-        const r = await (await api("/api/vyrola/image-gen/generate", {
+        const r = await api("/api/vyrola/image-gen/generate", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: promptTxt, model_id: modal.querySelector("#nx-ig-model")?.value, width: Math.min(width, 1024), height: Math.min(height, 1024), allow_download: false }),
-        })).json();
+          body: JSON.stringify({ prompt: p, model_id: modal.querySelector("#nx-ig-model")?.value, width: Math.min(width, 1024), height: Math.min(height, 1024), allow_download: false }),
+        }).then(x => x.json());
         if (r.ok) {
-          if (out) out.textContent = `✅ Image créée : ${r.file} (${r.render_seconds} s)`;
+          if (out) out.textContent = `Image créée : ${r.file} (${r.render_seconds} s)`;
           await refreshImageLibrary();
+          loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(r.file)}`, "IMAGE IA", r.file);
         } else if (out) {
-          out.textContent = `⚠ ${r.message_fr || r.message_en || "Échec"}`;
+          out.textContent = r.message_fr || r.message_en || "Échec";
         }
       });
     },
@@ -1257,139 +2114,339 @@ function openModal(kind, opts = {}) {
       const prof = await api("/api/vyrola/performance/profile").then(r => r.json());
       const rows = Object.values(prof.buckets || {}).map(b => {
         const s = b.summary || {};
-        return `<tr>
-          <td>${esc(b.engine)} ${esc(b.model_key || "")}</td>
-          <td>${esc(b.resolution)} · ${esc(b.mode)}</td>
-          <td>${esc(b.run_kind)}</td>
+        return `<tr><td>${esc(b.engine)}</td><td>${esc(b.resolution)} · ${esc(b.mode)}</td><td>${esc(b.run_kind)}</td>
           <td>${esc(s.count || 0)}</td>
           <td>${s.wall_clock_seconds?.median != null ? `${s.wall_clock_seconds.median} s` : "—"}</td>
-          <td>${s.text_encode_seconds?.median != null ? `${s.text_encode_seconds.median} s` : "—"}</td>
-          <td>${s.peak_mlx_gib?.max != null ? `${s.peak_mlx_gib.max} GiB` : "—"}</td>
-        </tr>`;
+          <td>${s.peak_mlx_gib?.max != null ? `${s.peak_mlx_gib.max} GiB` : "—"}</td></tr>`;
       }).join("");
-      modal.insertAdjacentHTML("beforeend", `
-        <h3>📊 Profil de performance mesuré</h3>
-        <p class="nx-muted">${esc(prof.policy_fr || "")}</p>
-        <table><tr><th>Moteur</th><th>Config</th><th>Cache</th><th>N</th><th>Total méd.</th><th>Enc. texte</th><th>Pic MLX</th></tr>
-        ${rows || `<tr><td colspan="7">Aucune mesure réelle enregistrée sur cette machine pour l'instant.</td></tr>`}</table>
-      `);
+      modal.insertAdjacentHTML("beforeend", `<h3>Profil de performance mesuré</h3>
+        <p class="nx-muted">${esc(prof.policy_fr || "Seules les mesures réellement exécutées sur cette machine sont affichées.")}</p>
+        <table><tr><th>Moteur</th><th>Config</th><th>Cache</th><th>N</th><th>Total méd.</th><th>Pic MLX</th></tr>
+        ${rows || `<tr><td colspan="6" class="nx-muted">Aucune mesure enregistrée pour l'instant.</td></tr>`}</table>`);
+    },
+    notifications: async () => {
+      state.unreadNotifs = 0;
+      const dot = $("#nx-notif-dot");
+      if (dot) dot.hidden = true;
+      modal.insertAdjacentHTML("beforeend", `<h3>Notifications</h3>
+        <div class="nx-val-list" style="margin-top:10px">${state.notifications.map(n =>
+          `<div class="nx-val-item"><b>${esc(n.time)}</b><span>${esc(n.text)}</span></div>`
+        ).join("") || `<p class="nx-muted">Aucune notification pour le moment.</p>`}</div>`);
+    },
+    help: async () => {
+      modal.insertAdjacentHTML("beforeend", `<h3>Aide et ressources</h3>
+        <p class="nx-muted">VYROLA ULTIMATE — Décrivez. Générez. Regardez. Publiez.</p>
+        <div class="nx-wizard-step">
+          <h4>Comment créer une vidéo en 4 étapes</h4>
+          <p class="nx-muted">1. Décrivez votre idée et choisissez durée, format, style et qualité.<br>
+          2. Affinez votre storyboard scène par scène (descriptions, images, ordre, durées).<br>
+          3. Validez le résumé et les ressources locales.<br>
+          4. Suivez la création en direct dans le grand aperçu, puis exportez vos formats finaux.</p>
+        </div>
+        <div class="nx-wizard-step">
+          <h4>Installation &amp; dépannage</h4>
+          <p class="nx-muted">Guides disponibles dans <code>docs/USER-GUIDE-FR.md</code>, <code>docs/INSTALL-MAC-WINDOWS.md</code> et <code>docs/TECHNICAL-GUIDE.md</code>.</p>
+          <p style="margin-top:8px"><button type="button" class="nx-media-btn" id="nx-help-wiz">Ouvrir l'assistant d'installation</button></p>
+        </div>`);
+      modal.querySelector("#nx-help-wiz")?.addEventListener("click", () => openModal("wizard"));
+    },
+    license: async () => {
+      const data = state.enginesSnapshot || await api("/api/vyrola/engines").then(r => r.json()).catch(() => ({ engines: [] }));
+      modal.insertAdjacentHTML("beforeend", `<h3>Licence — VYROLA ULTIMATE</h3>
+        <div class="nx-wizard-step">
+          <h4>Achat définitif · 100 % local</h4>
+          <p class="nx-muted">VYROLA ULTIMATE fonctionne localement sur votre ordinateur, sans compteur de crédits, sans abonnement obligatoire et sans limitation artificielle de génération.</p>
+          <p class="nx-muted" style="margin-top:6px">Moteur applicatif : <b>POWERED BY NEXORA MAGIC AI ENGINE</b>.</p>
+        </div>
+        <div class="nx-wizard-step">
+          <h4>Licences des moteurs &amp; composants tiers</h4>
+          <table><tr><th>Composant</th><th>Licence</th></tr>
+          ${(data.engines || []).map(e => `<tr><td>${esc(e.label)}</td><td>${esc(e.license_note_fr || "Voir documentation")}</td></tr>`).join("")}</table>
+        </div>`);
     },
   };
-  (render[kind] || render.engines)().catch(error => {
-    modal.insertAdjacentHTML("beforeend", `<p>${esc(error?.message || error)}</p>`);
-  });
-}
-
-function selectCategory(typeKey) {
-  const key = normType(typeKey);
-  state.type = key;
-  document.querySelectorAll(".nx-cat").forEach(card => {
-    card.classList.toggle("selected", normType(card.dataset.type || card.dataset.cat) === key);
+  (views[kind] || views.wizard)().catch(err => {
+    modal.insertAdjacentHTML("beforeend", `<p class="nx-muted">${esc(err?.message || err)}</p>`);
   });
 }
 
 // ------------------------------------------------------------------ navigation
 function showHome() {
-  const app = $("#nx-app"), studio = $("#nx-studio");
-  if (app) app.hidden = false;
-  if (studio) studio.hidden = true;
+  if ($("#nx-app")) $("#nx-app").hidden = false;
+  if ($("#nx-studio")) $("#nx-studio").hidden = true;
 }
 
 function showStudioPro(panelName = "") {
-  const app = $("#nx-app"), studio = $("#nx-studio");
-  if (app) app.hidden = true;
-  if (studio) studio.hidden = false;
+  if ($("#nx-app")) $("#nx-app").hidden = true;
+  if ($("#nx-studio")) $("#nx-studio").hidden = false;
   const pro = $("#mode-pro");
   if (pro && !pro.classList.contains("active")) pro.click();
-  if (panelName) {
-    const nav = document.querySelector(`.nav[data-panel="${CSS.escape(panelName)}"]`);
-    if (nav) nav.click();
-  }
+  if (panelName) document.querySelector(`.nav[data-panel="${CSS.escape(panelName)}"]`)?.click();
 }
 
-// ------------------------------------------------------------------ boot
+// ------------------------------------------------------------------ bind
 function bind() {
-  document.querySelectorAll(".nx-step").forEach(button => {
-    button.addEventListener("click", () => showStep(Number(button.dataset.step)));
+  // Sidebar toggle & drawer
+  $("#nx-sidebar-toggle")?.addEventListener("click", () => {
+    const app = $("#nx-app");
+    if (!app) return;
+    if (window.innerWidth <= 1180) app.classList.toggle("is-drawer-open");
+    else app.classList.toggle("is-collapsed");
   });
-  document.querySelectorAll(".nx-cat").forEach(card => {
-    card.addEventListener("click", () => selectCategory(card.dataset.type || card.dataset.cat));
+  $("#nx-side-backdrop")?.addEventListener("click", closeDrawer);
+
+  // Sidebar items
+  document.querySelectorAll("[data-side]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const side = btn.dataset.side;
+      closeDrawer();
+      if (side === "home") { showHome(); showStep(1); setActiveSidebar("home"); return; }
+      if (side === "create") { startFreshProject({ confirmIfDirty: true }); return; }
+      if (side === "projects") { openModal("projects"); return; }
+      if (side === "storyboards") {
+        if (state.scenario) { showHome(); showStep(2); }
+        else openModal("storyboards");
+        return;
+      }
+      if (side === "media") { openModal("library"); return; }
+      if (side === "templates") { openModal("templates"); return; }
+      if (side === "timeline") {
+        document.dispatchEvent(new CustomEvent("vyrola:toggle-timeline", { detail: { scenario: state.scenario, scenarioId: state.scenarioId, projectId: state.projectId } }));
+        return;
+      }
+      if (side === "history") { openModal("history"); return; }
+      if (side === "settings") { openModal("wizard"); return; }
+      if (side === "pro") { showStudioPro("video"); return; }
+    });
   });
+
+  // Topbar & footer controls
+  $("#nx-project-title")?.addEventListener("click", () => {
+    const next = prompt(fr() ? "Nom du projet :" : "Project name:", state.projectTitle);
+    if (next !== null && next.trim()) {
+      setProjectTitle(next.trim());
+      saveProject(false);
+    }
+  });
+  $("#nx-engine-pill")?.addEventListener("click", () => openModal("wizard"));
+  $("#nx-wizard-btn")?.addEventListener("click", () => { closeDrawer(); openModal("wizard"); });
+  $("#nx-side-brand")?.addEventListener("click", () => { closeDrawer(); openModal("wizard"); });
+  $("#nx-license-btn")?.addEventListener("click", () => { closeDrawer(); openModal("license"); });
+  $("#nx-settings-btn")?.addEventListener("click", () => openModal("wizard"));
+  $("#nx-help-btn")?.addEventListener("click", () => openModal("help"));
+  $("#nx-side-help-btn")?.addEventListener("click", () => { closeDrawer(); openModal("help"); });
+  $("#nx-notif-btn")?.addEventListener("click", () => openModal("notifications"));
+  $("#nx-lang-toggle")?.addEventListener("click", () => loadLanguage(fr() ? "en" : "fr"));
+  $("#nx-back-home")?.addEventListener("click", showHome);
+  $("#nx-brand-home")?.addEventListener("click", e => { e.preventDefault(); showHome(); });
+
+  // Stepper & back buttons
+  document.querySelectorAll(".nx-step").forEach(btn => {
+    btn.addEventListener("click", () => showStep(Number(btn.dataset.step)));
+  });
+  document.querySelectorAll("[data-goto-step]").forEach(btn => {
+    btn.addEventListener("click", () => showStep(Number(btn.dataset.gotoStep)));
+  });
+
+  // Prompt & imports
+  $("#nx-prompt-text")?.addEventListener("input", e => {
+    const c = $("#nx-prompt-count");
+    if (c) c.textContent = `${e.target.value.length} / 4000`;
+    markDirty();
+  });
+  $("#nx-magic-prompt-btn")?.addEventListener("click", runMagicPrompt);
+  $("#nx-add-text-btn")?.addEventListener("click", () => $("#nx-text-input")?.click());
+  $("#nx-text-input")?.addEventListener("change", e => importTextFile(e.target.files?.[0]));
   $("#nx-add-images-btn")?.addEventListener("click", () => $("#nx-image-input")?.click());
   $("#nx-image-input")?.addEventListener("change", e => importImages(e.target.files));
+  $("#nx-add-video-btn")?.addEventListener("click", () => $("#nx-video-input")?.click());
+  $("#nx-video-input")?.addEventListener("change", e => importVideo(e.target.files?.[0]));
   $("#nx-add-audio-btn")?.addEventListener("click", () => $("#nx-audio-input")?.click());
   $("#nx-audio-input")?.addEventListener("change", e => importAudio(e.target.files?.[0]));
   $("#nx-music")?.addEventListener("change", e => {
     if (e.target.value === "import") $("#nx-audio-input")?.click();
-  });
-
-  document.querySelectorAll("[data-example]").forEach(button => {
-    button.addEventListener("click", () => {
-      const text = $("#nx-prompt-text");
-      const examples = {
-        "SITEVORYX": "Crée une publicité percutante de 20 secondes en 9:16 pour SITEVORYX (création de sites web professionnels à achat unique, sans abonnement obligatoire). Slogan exact : « SITEVORYX — Votre site professionnel, votre liberté. ».",
-        "Recette de crêpes": fr()
-          ? "Crée-moi une vidéo de 30 secondes présentant une recette de crêpes, avec une cuisine moderne, une voix féminine française, une musique douce et les ingrédients affichés à l'écran."
-          : "Make a 30-second video presenting a crepe recipe, in a modern kitchen, with a French female voice, soft music and the ingredients on screen.",
-        "Clip musical": fr()
-          ? "Un clip musical cinématographique avec une chanteuse sur scène, des lumières rouges et un rythme percutant."
-          : "A cinematic music video with a singer on stage, red stage lights and punchy rhythm.",
-        "Bande-annonce": fr()
-          ? "Une bande-annonce épique de 30 secondes pour un film d'aventure, musique puissante, plans rapides."
-          : "An epic 30-second trailer for an adventure film, powerful music, fast cuts.",
-        "Documentaire": fr()
-          ? "Un court documentaire sur les lions de la savane, voix off posée, images majestueuses."
-          : "A short documentary about savanna lions, calm voice-over, majestic shots.",
-      };
-      if (text && examples[button.dataset.example]) {
-        text.value = examples[button.dataset.example];
-        text.dispatchEvent(new Event("input"));
-      }
-    });
-  });
-  $("#nx-prompt-text")?.addEventListener("input", event => {
-    const count = $("#nx-prompt-count");
-    if (count) count.textContent = `${event.target.value.length} / 2000`;
-  });
-  $("#nx-dream")?.addEventListener("click", () => {
-    const text = $("#nx-prompt-text");
-    const ideas = fr()
-      ? ["Un chat robot danse sous la pluie de néons rouges dans une rue de Tokyo la nuit.",
-        "Une recette de pâtes fraîches filmée en gros plans cinématographiques dans une cuisine italienne.",
-        "Une publicité luxueuse pour un parfum, flacon doré, reflets rouges et noirs."]
-      : ["A robot cat dances under red neon rain in a Tokyo street at night.",
-        "A fresh pasta recipe shot in cinematic close-ups in an Italian kitchen.",
-        "A luxury perfume ad, golden bottle, red and black reflections."];
-    if (text) {
-      text.value = ideas[Math.floor(Math.random() * ideas.length)];
-      text.dispatchEvent(new Event("input"));
-    }
+    markDirty();
   });
   $("#nx-mic")?.addEventListener("click", () => {
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) {
-      notice(fr() ? "Dictée vocale indisponible dans ce navigateur — utilisez le clavier." : "Speech dictation unavailable in this browser — use the keyboard.");
-      return;
-    }
-    const recognition = new Recognition();
-    recognition.lang = fr() ? "fr-FR" : "en-US";
-    recognition.onresult = event => {
-      const text = $("#nx-prompt-text");
-      if (text) {
-        text.value = (text.value + " " + event.results[0][0].transcript).trim();
-        text.dispatchEvent(new Event("input"));
-      }
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) { notify(fr() ? "Dictée vocale indisponible dans ce navigateur." : "Speech recognition unavailable in this browser."); return; }
+    const r = new Rec(); r.lang = fr() ? "fr-FR" : "en-US";
+    r.onresult = ev => {
+      const a = $("#nx-prompt-text");
+      if (a) { a.value = `${a.value} ${ev.results[0][0].transcript}`.trim().slice(0, 4000); a.dispatchEvent(new Event("input")); }
     };
-    recognition.start();
-    notice(fr() ? "🎙 Parlez…" : "🎙 Speak…");
+    r.start();
+    notify(fr() ? "Dictée active : parlez…" : "Listening…");
   });
 
+  // Ideas pills
+  document.querySelectorAll(".nx-cat-pill").forEach(pill => {
+    pill.addEventListener("click", () => selectCategory(pill.dataset.type, { adapt: true, button: pill }));
+  });
+  $("#nx-load-sitevoryx-btn")?.addEventListener("click", loadSitevoryxDemo);
+  $("#nx-recent-all")?.addEventListener("click", () => openModal("projects"));
+
+  // Duration / Format / Style / Quality / Resolution
+  document.querySelectorAll("[data-duration-val]").forEach(btn => {
+    btn.addEventListener("click", () => selectDuration(btn.dataset.durationVal));
+  });
+  $("#nx-duration-custom")?.addEventListener("input", e => {
+    if ($("#nx-duration")) $("#nx-duration").value = e.target.value;
+    updatePreviewSpec(); markDirty();
+  });
+  document.querySelectorAll("[data-format-val]").forEach(btn => {
+    btn.addEventListener("click", () => selectFormat(btn.dataset.formatVal));
+  });
+  document.querySelectorAll("[data-preview-aspect]").forEach(btn => {
+    btn.addEventListener("click", () => setPreviewAspect(btn.dataset.previewAspect, { syncFormat: true }));
+  });
+  $("#nx-style-trigger")?.addEventListener("click", e => {
+    e.stopPropagation();
+    const menu = $("#nx-style-menu");
+    if (!menu) return;
+    menu.hidden = !menu.hidden;
+    $("#nx-style-trigger")?.setAttribute("aria-expanded", String(!menu.hidden));
+  });
+  document.addEventListener("click", e => {
+    if (!e.target.closest?.("#nx-style-wrap")) {
+      const m = $("#nx-style-menu");
+      if (m && !m.hidden) { m.hidden = true; $("#nx-style-trigger")?.setAttribute("aria-expanded", "false"); }
+    }
+    if (!e.target.closest?.(".nx-preview-head")) {
+      const pm = $("#nx-preview-menu");
+      if (pm && !pm.hidden) { pm.hidden = true; $("#nx-preview-menu-btn")?.setAttribute("aria-expanded", "false"); }
+    }
+  });
+  document.querySelectorAll("#nx-mode-group [data-mode]").forEach(btn => {
+    btn.addEventListener("click", () => selectMode(btn.dataset.mode));
+  });
+  document.querySelectorAll("[data-res-val]").forEach(btn => {
+    btn.addEventListener("click", () => selectResolution(btn.dataset.resVal));
+  });
+  $("#nx-engine")?.addEventListener("change", () => { updateSystemPill(); updateResolutionHint(); markDirty(); });
+
+  // Expert actions
+  $("#nx-gen-image-btn")?.addEventListener("click", () => openModal("imagegen", { prompt: $("#nx-prompt-text")?.value || "" }));
+  $("#nx-open-wizard-expert")?.addEventListener("click", () => openModal("wizard"));
+  $("#nx-perf-profile-btn")?.addEventListener("click", () => openModal("perf"));
+  $("#nx-plan-hybrid-btn")?.addEventListener("click", async () => {
+    if (!state.scenario) { notify(fr() ? "Créez d'abord un storyboard." : "Create a storyboard first."); return; }
+    await refreshHybridBanner();
+    notify(fr() ? "Stratégie hybride actualisée." : "Hybrid plan updated.");
+  });
+  $("#nx-preencode-btn")?.addEventListener("click", async () => {
+    const prompts = (state.scenario?.scenes || []).map(s => s.prompt || s.action || "").filter(Boolean);
+    if (!prompts.length) { notify(fr() ? "Créez d'abord un storyboard." : "Create a storyboard first."); return; }
+    notify(fr() ? "Pré-encodage batch UMT5 lancé…" : "Starting batch UMT5 pre-encode…");
+    const r = await api("/api/vyrola/engines/fastmetal/preencode", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompts }),
+    }).then(x => x.json()).catch(e => ({ ok: false, message_fr: String(e) }));
+    notify(r.ok ? `Pré-encodage : ${r.encoded} encodé(s), ${r.already_cached} en cache (${r.wall_clock_seconds} s).` : (r.message_fr || r.message_en));
+  });
+
+  // Preview menu & real transport controls
+  $("#nx-preview-menu-btn")?.addEventListener("click", e => {
+    e.stopPropagation();
+    const pm = $("#nx-preview-menu");
+    if (!pm) return;
+    pm.hidden = !pm.hidden;
+    $("#nx-preview-menu-btn")?.setAttribute("aria-expanded", String(!pm.hidden));
+  });
+  document.querySelectorAll("#nx-fit-pills button").forEach(b => b.addEventListener("click", () => setPreviewFit(b.dataset.fit)));
+  document.querySelectorAll("#nx-safe-pills button").forEach(b => b.addEventListener("click", () => setSafeZone(b.dataset.safe)));
+
+  const video = $("#nx-video");
+  $("#nx-tr-play")?.addEventListener("click", () => {
+    if (!video || video.hidden) return;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  });
+  $("#nx-tr-stop")?.addEventListener("click", () => {
+    if (!video || video.hidden) return;
+    video.pause(); video.currentTime = 0; updatePlayIcon(false);
+  });
+  $("#nx-scrub")?.addEventListener("click", e => {
+    if (!video || !video.duration) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    video.currentTime = ratio * video.duration;
+  });
+  $("#nx-scrub")?.addEventListener("keydown", e => {
+    if (!video || !video.duration) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); video.currentTime = Math.min(video.duration, video.currentTime + 5); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 5); }
+  });
+  $("#nx-tr-vol")?.addEventListener("input", e => {
+    if (video) { video.volume = Number(e.target.value); video.muted = video.volume === 0; }
+  });
+  $("#nx-tr-mute")?.addEventListener("click", () => {
+    if (!video) return;
+    video.muted = !video.muted;
+    if ($("#nx-tr-vol")) $("#nx-tr-vol").value = video.muted ? "0" : String(video.volume || 1);
+  });
+  $("#nx-tr-fs")?.addEventListener("click", () => {
+    const box = $("#nx-player-box");
+    if (!document.fullscreenElement) box?.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
+  });
+
+  // Step CTAs & queue controls
   $("#nx-create")?.addEventListener("click", createStoryboard);
   $("#nx-validate")?.addEventListener("click", () => showStep(3));
+  $("#nx-val-refresh")?.addEventListener("click", refreshValidationPane);
+  $("#nx-start-creation")?.addEventListener("click", () => {
+    showStep(4);
+    renderAllScenes();
+  });
   $("#nx-render-all")?.addEventListener("click", renderAllScenes);
   $("#nx-assemble")?.addEventListener("click", assembleMontage);
-  $("#nx-undo-btn")?.addEventListener("click", () => undoRedo("undo"));
-  $("#nx-redo-btn")?.addEventListener("click", () => undoRedo("redo"));
+  $("#nx-export-run")?.addEventListener("click", runBatchExport);
+  $("#nx-export-dir-btn")?.addEventListener("click", async () => {
+    if (!window.showDirectoryPicker) {
+      notify(fr() ? "Votre navigateur téléchargera directement dans votre dossier Téléchargements." : "Your browser will save directly to your Downloads folder.");
+      return;
+    }
+    try {
+      state.exportDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      if ($("#nx-export-dir-label")) $("#nx-export-dir-label").textContent = `${state.exportDirHandle.name}/`;
+    } catch {}
+  });
+  $("#nx-dl-srt-btn")?.addEventListener("click", () => {
+    if (state.subtitlesUrl) {
+      const a = document.createElement("a"); a.href = state.subtitlesUrl; a.download = `${state.projectId}.srt`; a.click();
+    } else {
+      downloadBlob(new Blob([buildSrtText()], { type: "application/x-subrip;charset=utf-8" }), `${state.projectId || "vyrola"}.srt`);
+    }
+  });
+  $("#nx-dl-thumb-btn")?.addEventListener("click", downloadThumbnail);
+  $("#nx-copy-publish-btn")?.addEventListener("click", async () => {
+    const combined = `${$("#nx-publish-desc")?.value || ""}\n\n${$("#nx-publish-tags")?.value || ""}`.trim();
+    if (!combined) return;
+    await copyToClipboard(combined);
+    notify(fr() ? "Description et hashtags copiés." : "Description and hashtags copied.");
+  });
+
+  $("#nx-add-scene-btn")?.addEventListener("click", () => {
+    const scenes = state.scenario?.scenes || [];
+    if (!scenes.length) return;
+    if (state.scenarioId) {
+      sceneAction("/api/vyrola/scenario/scene/add", { scenario_id: state.scenarioId, index: scenes.length - 1 });
+    } else {
+      scenes.push({ index: scenes.length, number: scenes.length + 1, duration: 4, title: `Scène ${scenes.length + 1}`, action: "Décrivez cette nouvelle scène.", narration: "" });
+      recomputeSceneTimes(); renderScenes(); saveProject(true);
+    }
+  });
+  $("#nx-check-brand-btn")?.addEventListener("click", async () => {
+    const rawTerms = ($("#nx-brand-terms")?.value || "").split(",").map(s => s.trim()).filter(Boolean);
+    const allText = (state.scenario?.scenes || []).map(s => `${s.action || ""} ${s.narration || ""}`).join("\n");
+    const r = await api("/api/vyrola/brand-text/check", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: allText, terms: rawTerms.length ? rawTerms : undefined }),
+    }).then(x => x.json());
+    notify(r.ok ? (fr() ? "Toutes les marques sont orthographiées exactement." : "All brand terms are spelled accurately.")
+      : `Termes manquants ou altérés : ${(r.missing || []).join(", ")}`);
+  });
   $("#nx-undo-btn-2")?.addEventListener("click", () => undoRedo("undo"));
   $("#nx-redo-btn-2")?.addEventListener("click", () => undoRedo("redo"));
   $("#nx-pause-btn")?.addEventListener("click", async () => {
@@ -1399,141 +2456,27 @@ function bind() {
       body: JSON.stringify({ paused: state.paused }),
     }).catch(() => {});
     refreshQueueStatus();
-    notice(state.paused ? (fr() ? "⏸ File en pause." : "⏸ Queue paused.") : (fr() ? "▶ File reprise." : "▶ Queue resumed."));
+    notify(state.paused ? (fr() ? "File en pause." : "Queue paused.") : (fr() ? "File reprise." : "Queue resumed."));
   });
   $("#nx-cancel-btn")?.addEventListener("click", () => {
     state.cancelled = true;
-    notice(fr() ? "⏹ Arrêt demandé après la scène en cours." : "⏹ Stop requested after current scene.");
+    notify(fr() ? "Arrêt demandé après la scène en cours." : "Stop requested after current scene.");
   });
   $("#nx-retry-btn")?.addEventListener("click", async () => {
     await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}/retry-failed`, { method: "POST" }).catch(() => {});
     await refreshQueueStatus();
     renderAllScenes();
   });
-  $("#nx-timeline-toggle")?.addEventListener("click", () => {
-    document.dispatchEvent(new CustomEvent("vyrola:toggle-timeline", { detail: { scenario: state.scenario, scenarioId: state.scenarioId, projectId: state.projectId } }));
-  });
+  const toggleTl = () => document.dispatchEvent(new CustomEvent("vyrola:toggle-timeline", { detail: { scenario: state.scenario, scenarioId: state.scenarioId, projectId: state.projectId } }));
+  $("#nx-timeline-toggle")?.addEventListener("click", toggleTl);
+  $("#nx-timeline-toggle-2")?.addEventListener("click", toggleTl);
 
-  $("#nx-back-home")?.addEventListener("click", showHome);
-  $("#nx-brand-home")?.addEventListener("click", e => { e.preventDefault(); showHome(); });
-  $("#nx-lang-toggle")?.addEventListener("click", () => loadLanguage(fr() ? "en" : "fr"));
-  $("#nx-fullscreen-btn")?.addEventListener("click", () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-    else document.exitFullscreen?.().catch(() => {});
-  });
-
-  document.querySelectorAll(".nx-topnav [data-nav], .nx-right [data-nav], .nx-side-brand, .nx-logo[data-nav]").forEach(button => {
-    button.addEventListener("click", () => {
-      const kind = button.dataset.nav;
-      if (kind === "home" || kind === "create") { showHome(); if (kind === "create") showStep(1); return; }
-      if (kind === "tools") { document.querySelector(".nx-bottom")?.scrollIntoView({ behavior: "smooth" }); return; }
-      if (kind === "settings") { openModal("wizard"); return; }
-      if (kind === "wizard") { openModal("wizard"); return; }
-      openModal(kind === "engines" ? "engines" : kind === "models" ? "models" : kind === "library" ? "library" : "projects");
-    });
-  });
-  document.querySelectorAll(".nx-side-item").forEach(button => {
-    button.addEventListener("click", () => {
-      const side = button.dataset.side;
-      document.querySelectorAll(".nx-side-item").forEach(other => other.classList.remove("active"));
-      button.classList.add("active");
-      if (side === "pro") { showStudioPro("video"); return; }
-      if (side === "music") { $("#nx-audio-input")?.click(); return; }
-      if (side === "voice") { openModal("voice"); return; }
-      if (side === "images") { openModal("library"); return; }
-      if (side === "models") { openModal("wizard"); return; }
-      if (side === "timeline") {
-        document.dispatchEvent(new CustomEvent("vyrola:toggle-timeline", { detail: { scenario: state.scenario, scenarioId: state.scenarioId, projectId: state.projectId } }));
-        return;
-      }
-      if (side === "script") { showHome(); showStep(state.scenario ? 2 : 1); return; }
-      if (side === "effects") { showHome(); showStep(state.scenario ? 3 : 1); return; }
-      if (side === "export") { showHome(); showStep(state.scenario ? 4 : 1); return; }
-      showHome(); showStep(1);
-    });
-  });
-  document.querySelectorAll(".nx-quick").forEach(button => {
-    button.addEventListener("click", () => {
-      const quick = button.dataset.quick;
-      if (quick === "scenario") showStep(state.scenario ? 2 : 1);
-      else if (quick === "images") openModal("imagegen");
-      else if (quick === "videos" || quick === "montage") showStep(state.scenario ? 3 : 1);
-      else if (quick === "export") showStep(state.scenario ? 4 : 1);
-      else if (quick === "voice") openModal("voice");
-      else if (quick === "music") $("#nx-audio-input")?.click();
-      else if (quick === "subtitles") {
-        const sel = $("#nx-subtitles");
-        if (sel) { sel.value = sel.value === "on" ? "off" : "on"; notice(`💬 Sous-titres : ${sel.value}`); }
-      }
-    });
-  });
-
-  // 4 mode cards + AUTO synced with #nx-mode select
-  const syncModeCards = modeVal => {
-    document.querySelectorAll(".nx-mode-card").forEach(c => c.classList.toggle("active", c.dataset.mode === modeVal));
-    if ($("#nx-mode") && $("#nx-mode").value !== modeVal) $("#nx-mode").value = modeVal;
-    if (modeVal === "turbo" && $("#nx-quality")) $("#nx-quality").value = "fast";
-    else if (modeVal === "premium" && $("#nx-quality")) $("#nx-quality").value = "balanced";
-    else if (modeVal === "cinema" && $("#nx-quality")) $("#nx-quality").value = "ultra";
-  };
-  document.querySelectorAll(".nx-mode-card").forEach(card => {
-    card.addEventListener("click", () => syncModeCards(card.dataset.mode));
-  });
-  $("#nx-mode")?.addEventListener("change", e => syncModeCards(e.target.value));
-
-  // Adaptive preview aspect pills synced with #nx-format
-  document.querySelectorAll("[data-preview-aspect]").forEach(btn => {
-    btn.addEventListener("click", () => setPreviewAspect(btn.dataset.previewAspect, { syncSelect: true }));
-  });
-  $("#nx-format")?.addEventListener("change", e => setPreviewAspect(e.target.value));
-  setPreviewAspect($("#nx-format")?.value || "9:16");
-
-  // New Phase 7-9 controls
-  $("#nx-load-sitevoryx-btn")?.addEventListener("click", loadSitevoryxDemo);
-  $("#nx-gen-image-btn")?.addEventListener("click", () => openModal("imagegen", { prompt: $("#nx-prompt-text")?.value || "" }));
-  $("#nx-wizard-btn")?.addEventListener("click", () => openModal("wizard"));
-  $("#nx-open-wizard-expert")?.addEventListener("click", () => openModal("wizard"));
-  $("#nx-perf-profile-btn")?.addEventListener("click", () => openModal("perf"));
-  $("#nx-plan-hybrid-btn")?.addEventListener("click", async () => { await refreshHybridBanner(); notice("🔀 Chaîne hybride mise à jour."); });
-  $("#nx-preencode-btn")?.addEventListener("click", async () => {
-    const prompts = (state.scenario?.scenes || []).map(s => s.prompt || s.action || "").filter(Boolean);
-    if (!prompts.length) { notice("Créez d'abord un storyboard."); return; }
-    notice("⚡ Pré-encodage batch UMT5-XXL lancé…");
-    const r = await api("/api/vyrola/engines/fastmetal/preencode", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompts }),
-    }).then(x => x.json()).catch(e => ({ ok: false, message_fr: String(e) }));
-    notice(r.ok ? `✅ Pré-encodage : ${r.encoded} encodé(s), ${r.already_cached} déjà en cache (${r.wall_clock_seconds} s).` : `⚠ ${r.message_fr || r.message_en}`);
-  });
-  $("#nx-check-brand-btn")?.addEventListener("click", async () => {
-    const rawTerms = ($("#nx-brand-terms")?.value || "").split(",").map(s => s.trim()).filter(Boolean);
-    const allText = (state.scenario?.scenes || []).map(s => `${s.action || ""} ${s.narration || ""}`).join("\n");
-    const r = await api("/api/vyrola/brand-text/check", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: allText, terms: rawTerms }),
-    }).then(x => x.json());
-    notice(r.ok ? "✅ Toutes les marques sont orthographiées exactement." : `⚠ Termes manquants/altérés : ${(r.missing || []).join(", ")}`);
-  });
-  $("#nx-add-scene-btn")?.addEventListener("click", () => {
-    if (!state.scenario?.scenes) return;
-    if (state.scenarioId) {
-      sceneAction("/api/vyrola/scenario/scene/add", { scenario_id: state.scenarioId, action: "Nouvelle scène" });
-    } else {
-      state.scenario.scenes.push({ index: state.scenario.scenes.length, number: state.scenario.scenes.length + 1, duration: 4, title: "Nouvelle scène", action: "Décrivez cette nouvelle scène.", narration: "" });
-      recomputeSceneTimes(); renderScenes(); saveProject(true);
-    }
-  });
-  $("#nx-export-run")?.addEventListener("click", runBatchExport);
-  $("#nx-settings-btn")?.addEventListener("click", () => openModal("wizard"));
-
-  document.addEventListener("vyrola:lang", () => {
-    renderMediaBar();
-    refreshEngines();
-    refreshProjects();
-  });
+  document.addEventListener("vyrola:lang", applyUiLang);
   document.addEventListener("vyrola:timeline-changed", e => {
     if (e.detail?.scenario) {
       state.scenario = e.detail.scenario;
       renderScenes();
-      if (state.step === 3) renderRenders();
+      if (state.step === 4) renderRenders();
       saveProject(true);
     }
   });
@@ -1542,18 +2485,23 @@ function bind() {
 export function initNxHome() {
   if (!$("#nx-app")) return;
   try {
-    state.projectId = localStorage.getItem(PROJECT_STORAGE_KEY) || newProjectId();
-    localStorage.setItem(PROJECT_STORAGE_KEY, state.projectId);
+    setProjectId(localStorage.getItem(PROJECT_STORAGE_KEY) || newProjectId());
   } catch {
-    state.projectId = newProjectId();
+    setProjectId(newProjectId());
   }
+  renderStyleMenu();
+  updateStyleTrigger();
+  updateModeHint();
+  updatePreviewSpec();
+  setSaveState("new");
   bind();
+  applyUiLang();
   refreshImageLibrary();
   refreshEngines();
   refreshProjects();
   showStep(1);
   setInterval(() => {
-    if (!$("#nx-app")?.hidden) refreshEngines();
+    if (!$("#nx-app")?.hidden && !state.rendering) refreshEngines();
   }, 60_000);
 }
 
