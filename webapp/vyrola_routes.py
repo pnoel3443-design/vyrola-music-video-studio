@@ -762,9 +762,14 @@ class _OllamaClient:
 # ------------------------------------------------- Phase 4 — Magic Video Engine Universal
 
 class _BenchmarkRequest(BaseModel):
-    image_file: str = Field(description="Image from the personal library used for the 5s test")
+    image_file: str = Field(default="", description="Image from the personal library (optional for T2V-only engines like fastmetal)")
     seconds: float = 5.0
     engine: str = "ffmpeg_motion"
+    width: int = 1280
+    height: int = 720
+    fps: int = 24
+    prompt: str = ""
+    mode: str = "auto"
 
 
 class _QueueSync(BaseModel):
@@ -793,7 +798,12 @@ class _SceneRender(BaseModel):
     fps: int = 24
     width: int = 1280
     height: int = 720
-    engine: str = "ffmpeg_motion"
+    aspect: str = ""
+    mode: str = "auto"
+    quality: str = "balanced"
+    seed: int = 0
+    engine: str = "auto"
+    engine_options: dict = Field(default_factory=dict)
 
 
 class _MontageTrack(BaseModel):
@@ -816,6 +826,7 @@ class _MontageRequest(BaseModel):
     width: int = 0
     height: int = 0
     fit: str = "pad"
+    overlays: list[dict] = Field(default_factory=list)
 
 
 class _ModelConfirm(BaseModel):
@@ -867,10 +878,13 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
 
     @app.post("/api/vyrola/benchmark")
     def benchmark_run(value: _BenchmarkRequest) -> dict:
-        """MAGIC BENCHMARK — a real 5s render with measured numbers only."""
-        image = image_direct.image_path(store.home, value.image_file)
-        return vy_benchmark.run_benchmark(store.home, image, seconds=value.seconds,
-                                          engine_name=value.engine)
+        """MAGIC BENCHMARK — a real render with measured numbers only."""
+        image = image_direct.image_path(store.home, value.image_file) if (value.image_file or "").strip() else None
+        return vy_benchmark.run_benchmark(
+            store.home, image, seconds=value.seconds, engine_name=value.engine,
+            width=value.width, height=value.height, fps=value.fps,
+            prompt=value.prompt, mode=value.mode,
+        )
 
     @app.get("/api/vyrola/images")
     def images_list() -> dict:
@@ -952,14 +966,77 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
                 fps=int(pl.get("fps", 24) or 24),
                 width=int(pl.get("width", 1280) or 1280),
                 height=int(pl.get("height", 720) or 720),
-                engine=str(pl.get("engine", "ffmpeg_motion")),
+                aspect=str(pl.get("aspect", "")),
+                mode=str(pl.get("mode", "auto")),
+                quality=str(pl.get("quality", "balanced")),
+                seed=int(pl.get("seed", 0) or 0),
+                engine=str(pl.get("engine", "auto")),
+                engine_options=dict(pl.get("engine_options") or {}),
             )
             return scene_render(req)
 
-        started = queue.start_worker(pid, _run_job)
+        def _before_start(pending_jobs: list[dict]) -> None:
+            # Batch pre-encode FastMetal prompts ONCE before rendering when >= 2 T2V scenes target fastmetal.
+            fm_prompts: list[str] = []
+            mode_hint = "auto"
+            for j in pending_jobs:
+                pl = dict(j.get("payload") or {})
+                if (pl.get("image_file") or "").strip():
+                    continue
+                eng_name = str(pl.get("engine") or "auto").strip().lower()
+                if eng_name == "auto":
+                    from mmv.nexora import engine as nx_engine
+                    from mmv.vyrola.video_engines import machine_profile, resolve_engine
+                    _, eng_name = resolve_engine(
+                        "auto",
+                        profile=machine_profile(nx_engine._cached_hardware_summary()),
+                        mode=str(pl.get("mode") or "auto"),
+                        require_i2v=False,
+                    )
+                if eng_name == "fastmetal":
+                    txt = str(pl.get("prompt") or pl.get("motion") or pl.get("title") or "").strip()
+                    if txt:
+                        fm_prompts.append(txt)
+                        mode_hint = str(pl.get("mode") or mode_hint)
+            if len(set(fm_prompts)) >= 2:
+                from mmv.nexora import resources as nx_res
+                from mmv.vyrola.video_engines import fastmetal as _fm, fastmetal_preencode
+                st = _fm.FastMetalEngine().detect()
+                if st.installed:
+                    mkey = _fm.pick_model_for_ram(
+                        nx_res.total_ram_gb(), available_models=st.models, mode=mode_hint
+                    )
+                    fastmetal_preencode.preencode_prompts(fm_prompts, model_key=mkey)
+
+        started = queue.start_worker(pid, _run_job, before_start=_before_start)
         view = queue.view(pid)
         view["started"] = started
         return view
+
+    @app.post("/api/vyrola/engines/fastmetal/preencode")
+    def fastmetal_preencode_route(value: dict) -> dict:
+        """Batch pre-encode prompts into FastVideo's persistent prompt_embeds cache (1 UMT5 load)."""
+        from mmv.vyrola.video_engines import fastmetal_preencode
+        prompts = value.get("prompts") or []
+        if not isinstance(prompts, list):
+            raise ValueError("prompts must be a list of strings")
+        return fastmetal_preencode.preencode_prompts(
+            [str(p) for p in prompts],
+            model_key=str(value.get("model_key") or ""),
+            device=str(value.get("device") or ""),
+        )
+
+    @app.get("/api/vyrola/engines/fastmetal/cache")
+    def fastmetal_cache_route() -> dict:
+        """Read-only stats for ~/.cache/fastvideo/prompt_embeds/."""
+        from mmv.vyrola.video_engines.fastmetal_preencode import inspect_prompt_cache
+        return inspect_prompt_cache()
+
+    @app.get("/api/vyrola/performance/profile")
+    def performance_profile_route() -> dict:
+        """Persistent per-machine measured performance profile (never fabricated)."""
+        from mmv.vyrola.perf_profile import get_profile
+        return get_profile(store.home)
 
     @app.post("/api/vyrola/queue/{project_id}/cancel")
     def queue_cancel(project_id: str, value: dict | None = None) -> dict:
@@ -1000,16 +1077,29 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         if value.seconds <= 0 or value.seconds > 30:
             raise ValueError("Scene length must be between 0 and 30 seconds")
 
-        requested_engine = (value.engine or "ffmpeg_motion").strip().lower()
-        if requested_engine not in ("ffmpeg_motion", "ffmpeg", ""):
+        requested_engine = (value.engine or "auto").strip().lower()
+        has_image = bool((value.image_file or "").strip())
+        if requested_engine in ("", "auto", "magic", "magic_auto"):
+            from mmv.vyrola.video_engines import resolve_engine
+            from mmv.nexora import engine as nx_engine
+            prof = nx_engine._cached_hardware_summary()
+            from mmv.vyrola.video_engines import machine_profile
+            _, requested_engine = resolve_engine(
+                "auto",
+                profile=machine_profile(prof),
+                mode=value.mode or "auto",
+                require_i2v=has_image,
+            )
+
+        if requested_engine not in ("ffmpeg_motion", "ffmpeg"):
             eng = get_engine(requested_engine)
             if not eng:
                 raise ValueError(f"Unknown video engine: {requested_engine}")
             st = eng.detect()
             if not st.installed:
                 raise ValueError(
-                    f"Le moteur '{requested_engine}' n'est pas installé ({st.detail_fr or st.detail_en}). "
-                    f"Choisissez 'ffmpeg_motion' pour une animatique rapide."
+                    f"Le moteur '{requested_engine}' n'est pas installé ou prêt ({st.detail_fr or st.detail_en}). "
+                    f"Choisissez 'auto' ou 'ffmpeg_motion' pour une animatique rapide."
                 )
             lock = nx_res.one_heavy_engine_at_a_time(eng.name)
             if not lock["ok"]:
@@ -1021,30 +1111,47 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
                 queue.sync_scenes(pid, [{"index": value.scene_index}], prune=False)
                 queue.mark(pid, value.scene_index, "running")
             try:
-                start_img = str(image_direct.resolve_image(store.home, value.image_file)) if (value.image_file or "").strip() else ""
+                start_img = str(image_direct.resolve_image(store.home, value.image_file)) if has_image else ""
                 out_path = render_dir() / f"{pid}-scene{value.scene_index:03d}.mp4"
                 req = GenerationRequest(
                     prompt=value.prompt or value.motion or value.title or "cinematic scene",
                     start_image=start_img,
                     seconds=value.seconds,
-                    resolution=f"{value.height}p",
+                    resolution=f"{value.width}x{value.height}" if (value.width and value.height) else "auto",
+                    aspect=value.aspect,
+                    width=value.width,
+                    height=value.height,
+                    mode=value.mode or "auto",
+                    quality=value.quality or "balanced",
                     fps=value.fps,
+                    seed=value.seed,
                     motion=value.motion,
                     output=str(out_path),
+                    engine_options=dict(value.engine_options or {}),
                 )
                 res = eng.generate(req)
-                if not res.ok:
-                    queue.mark(pid, value.scene_index, "failed", error=res.message_fr or res.message_en)
-                    raise ValueError(res.message_fr or res.message_en or f"{eng.name} failed")
+                out_file = Path(res.outputs[0]) if res.outputs else None
+                if not res.ok or not out_file or not out_file.is_file() or out_file.stat().st_size == 0:
+                    err_msg = res.message_fr or res.message_en or f"{eng.name} n'a produit aucun fichier vidéo lisible."
+                    queue.mark(pid, value.scene_index, "failed", error=err_msg)
+                    raise ValueError(err_msg)
                 payload = res.as_dict()
                 payload["is_ai_video"] = True
-                if res.outputs:
-                    fname = Path(res.outputs[0]).name
-                    rel_out = f"vyrola/renders/{fname}"
-                    queue.mark(pid, value.scene_index, "done", output=rel_out)
-                    payload["output"] = res.outputs[0]
-                    payload["relative_output"] = rel_out
-                    payload["download_url"] = f"/api/vyrola/renders/{fname}?download=true"
+                fname = out_file.name
+                rel_out = f"vyrola/renders/{fname}"
+                queue.mark(pid, value.scene_index, "done", output=rel_out)
+                payload["output"] = str(out_file)
+                payload["output_bytes"] = out_file.stat().st_size
+                payload["relative_output"] = rel_out
+                payload["preview_url"] = f"/api/vyrola/renders/{fname}"
+                payload["download_url"] = f"/api/vyrola/renders/{fname}?download=true"
+                # Record real performance metrics into the persistent machine profile.
+                try:
+                    from mmv.vyrola.perf_profile import record_measurement
+                    record_measurement(store.home, eng.name, res.measured,
+                                       resolution=res.resolution, mode=value.mode)
+                except Exception:                             # noqa: BLE001
+                    pass
                 return payload
             finally:
                 nx_res.release_heavy_engine(eng.name)
@@ -1079,10 +1186,17 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         finally:
             if card_path is not None:
                 card_path.unlink(missing_ok=True)
-        fname = Path(data["output"]).name
+        out_file = Path(data["output"])
+        if not out_file.is_file() or out_file.stat().st_size == 0:
+            queue.mark(pid, value.scene_index, "failed", error="FFmpeg n'a produit aucun fichier lisible.")
+            raise ValueError("FFmpeg render succeeded without producing a readable output file")
+        fname = out_file.name
         rel_out = f"vyrola/renders/{fname}"
         queue.mark(pid, value.scene_index, "done", output=rel_out)
+        data["engine"] = "ffmpeg_motion"
+        data["output_bytes"] = out_file.stat().st_size
         data["relative_output"] = rel_out
+        data["preview_url"] = f"/api/vyrola/renders/{fname}"
         data["download_url"] = f"/api/vyrola/renders/{fname}?download=true"
         data["is_ai_video"] = False
         if used_card:
@@ -1126,11 +1240,99 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             master_volume=value.master_volume,
             fade_in=value.fade_in, fade_out=value.fade_out,
             width=value.width, height=value.height, fit=value.fit)
+        if value.overlays:
+            from mmv.vyrola import brand_text as _bt
+            safe_overlays = []
+            for ov in value.overlays:
+                raw_p = str(ov.get("path") or "").strip()
+                if raw_p:
+                    safe_overlays.append({
+                        "path": str(inside(store.home, raw_p)),
+                        "start": float(ov.get("start", 0.0) or 0.0),
+                        "end": ov.get("end"),
+                    })
+            if safe_overlays:
+                ov_out = target.with_name(f"{pid}-montage-ov.mp4")
+                _bt.apply_overlays_ffmpeg(result["output"], safe_overlays, ov_out)
+                ov_out.replace(Path(result["output"]))
+                result["overlays_applied"] = len(safe_overlays)
         name = Path(result["output"]).name
         result["output"] = name
         result["path"] = f"vyrola/exports/{name}"
         result["download_url"] = f"/api/vyrola/exports/{name}?download=true"
         return result
+
+    @app.get("/api/vyrola/image-gen/status")
+    def image_gen_status() -> dict:
+        from mmv.vyrola import image_gen
+        return image_gen.detect_image_engines()
+
+    @app.post("/api/vyrola/image-gen/generate")
+    def image_gen_run(value: dict) -> dict:
+        from mmv.vyrola import image_gen
+        prompt = str(value.get("prompt") or "")
+        _safety_guard(prompt, stage="image_prompt")
+        out_name = identifier(str(value.get("name") or f"img-{int(__import__('time').time())}")) + ".png"
+        out_path = store.home / "vyrola" / "images" / out_name
+        res = image_gen.generate_image(
+            prompt, out_path,
+            model_id=str(value.get("model_id") or "flux2_klein_4b"),
+            width=int(value.get("width") or 1024),
+            height=int(value.get("height") or 576),
+            steps=int(value["steps"]) if value.get("steps") else None,
+            seed=int(value.get("seed") or 0),
+            allow_download=bool(value.get("allow_download", False)),
+        )
+        if res.get("ok"):
+            res["file"] = out_name
+            res["url"] = f"/api/vyrola/images/file/{out_name}"
+        return res
+
+    @app.post("/api/vyrola/hybrid/plan")
+    def hybrid_plan_route(value: dict) -> dict:
+        from mmv.vyrola import hybrid_video
+        return hybrid_video.plan_project_chain(
+            list(value.get("scenes") or []),
+            mode=str(value.get("mode") or "auto"),
+        )
+
+    @app.post("/api/vyrola/brand-text/check")
+    def brand_text_check_route(value: dict) -> dict:
+        from mmv.vyrola import brand_text as _bt
+        text = str(value.get("text") or "")
+        terms = list(value.get("terms") or []) or _bt.extract_protected_terms(text)
+        return _bt.check_brand_accuracy(text, [str(t) for t in terms])
+
+    @app.post("/api/vyrola/brand-text/overlay")
+    def brand_text_overlay_route(value: dict) -> dict:
+        from mmv.vyrola import brand_text as _bt
+        title = str(value.get("title") or "")
+        subtitle = str(value.get("subtitle") or "")
+        brand = str(value.get("brand") or "")
+        _safety_guard(title, subtitle, brand, stage="export")
+        pid = identifier(str(value.get("project_id") or "overlay"))
+        idx = int(value.get("scene_index") or 0)
+        out = store.home / "vyrola" / "overlays" / f"{pid}-s{idx:03d}.png"
+        _bt.render_text_overlay(
+            out,
+            width=int(value.get("width") or 1080),
+            height=int(value.get("height") or 1920),
+            brand=brand, title=title, subtitle=subtitle,
+            price=str(value.get("price") or ""),
+            cta=str(value.get("cta") or ""),
+            position=str(value.get("position") or "bottom"),
+        )
+        return {"ok": True, "path": f"vyrola/overlays/{out.name}", "bytes": out.stat().st_size}
+
+    @app.post("/api/vyrola/demo/sitevoryx")
+    def demo_sitevoryx_route(value: dict | None = None) -> dict:
+        from mmv.vyrola.demo_sitevoryx import build_sitevoryx_demo
+        body = value or {}
+        return build_sitevoryx_demo(
+            store.home,
+            aspect=str(body.get("aspect") or "9:16"),
+            render_clips=bool(body.get("render_clips", False)),
+        )
 
     @app.get("/api/vyrola/renders/{filename}")
     def renders_file(filename: str, download: bool = False):
