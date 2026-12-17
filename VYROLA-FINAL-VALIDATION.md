@@ -64,3 +64,24 @@ Refonte UI/UX exclusive d'après la maquette officielle fournie (`3402×1904` Re
 | 14 | Schéma protégé, `#nx-studio` intact, assistant d'installation & zéro téléchargement non autorisé | ✅ | `protected_scheme.check()` = `0`, `#nx-studio` identique (`132 453` car.) |
 | 15 | Suite de régression, audit statique & scan secrets | ✅ | `99 passed, 2 skipped, 3 deselected, 0 failed` ; `0` secret |
 
+---
+
+## 4. Addendum — FINAL ULTRA PREMIUM VISUAL DESIGN (post-`a1aa85b`, 17 décembre 2026)
+
+Mise à niveau visuelle exclusive d'après les nouvelles références officielles `image-2.png` (`1670×941`) et `image-3.png` (`1592×342`, remplaçant `image-1.png`), sans modifier `main`, les moteurs IA, les modèles ni le backend.
+
+| # | Critère | Statut | Preuve |
+|---|---|---|---|
+| 1 | Palette lumineuse (`#FF003C`, `#FF1744`, `#A855F7`, `#2979FF`, `#00D9FF`, `#00E5A0`, `#FFD700`) & Liquid Glass | ✅ (code) / ⏳ (visuel navigateur) | `webapp/nexora.css` + `test_css_and_js_integrity` (pas de navigateur dans le sandbox) |
+| 2 | Logo SVG `VYROLA ULTIMATE` / `AI VIDEO STUDIO` + `logo-vyrola.svg` (`2 701 o`) | ✅ | `assets/vyrola/logo-vyrola.svg` + SVG inline `webapp/index.html` (HTTP 200 vérifié) |
+| 3 | Barre latérale complète (13 entrées dont `Studio Pro` doré, rubans néon, `∞ POWERED BY NEXORA MAGIC AI ENGINE`) | ✅ | `test_layout_sidebar_topbar_stepper_and_step1_controls` |
+| 4 | Barre haute honnête (0 `Système prêt` factice, 0 `(16:53)` factice, 0 faux boutons OS, badge notif numérique) | ✅ | `test_layout_sidebar_topbar_stepper_and_step1_controls` + `webapp/js/home.js` |
+| 5 | 4 étapes lumineuses, prompt bleu nuit avec bouton agrandir, `MAGIC PROMPT` violet, 11 `Idées populaires` + `SITEVORYX` | ✅ | `webapp/index.html`, `webapp/js/home.js` |
+| 6 | Paramètres à icônes colorées, distinction natif vs export, `Options avancées` repliées par défaut, CTA rouge centré | ✅ | `webapp/index.html`, `updateResolutionHint()` |
+| 7 | `APERÇU MULTI-APPAREILS` : 4 appareils (`Smartphone 9:16`, `Tablette 4:5`, `Ordinateur 16:9`, `Carré 1:1`) **sans modifier le format d'export** | ✅ | `setPreviewDevice(..., { syncFormat: false })` + pastille `#nx-export-mismatch` |
+| 8 | Illustration d'accueil 3D intemporelle locale + 5 vignettes `Exemples d'inspiration · Non générés` (remplacées par les vraies scènes) | ✅ | 6 `.webp` locaux (`315 966 o`), HTTP 200 sur 15/15 assets, 0 thème festif/saisonnier |
+| 9 | Barre de transport `#nx-transport` masquée sans vraie vidéo ; pastilles & cartes Magic Live Preview colorées | ✅ | `test_layout_sidebar_topbar_stepper_and_step1_controls` + `setTransportEnabled()` |
+| 10 | Isolation CSS/HTML, 0 CDN externe, 0 modèle téléchargé, `#nx-studio` intact, `protected_scheme` = 0, tests = 99 passed | ✅ | `#nx-studio` `132 453` car. identiques ; `99 passed, 2 skipped, 3 deselected, 0 failed` |
+| 11 | Licences commerciales des 5 visuels `generate_image` (`preview-welcome`, `insp-{nature,city,coast,travel}`) | ⚠️ À confirmer | Générés via l'outil `generate_image` (aucun modèle téléchargé) — vérifier les CGU commerciales avant diffusion commerciale |
+
+

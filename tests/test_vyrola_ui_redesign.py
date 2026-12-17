@@ -46,13 +46,18 @@ def test_identity_spelling_and_no_credits_or_fake_stats():
 def test_layout_sidebar_topbar_stepper_and_step1_controls():
     _, home_html, _, _ = _read_web()
 
-    # 9 sidebar items + bottom items
+    # 9 sidebar items + 4 bottom items (13 total)
     for label in (
         "Accueil", "Nouvelle création", "Mes projets", "Storyboards", "Médias",
         "Modèles et styles", "Montage Timeline", "Historique", "Paramètres",
-        "Aide et ressources", "Système local", "Licence définitive",
+        "Aide et ressources", "Système local", "Licence définitive", "Studio Pro",
     ):
         assert label in home_html, f"missing sidebar label: {label}"
+
+    # Never hardcode "Système prêt" or fake saved timestamp anywhere inside #nx-app before backend probe
+    assert "Système prêt" not in home_html
+    assert "(16:53)" not in home_html
+    assert "5 scènes" not in home_html
 
     # Topbar: Studio breadcrumb, project title, save state, plain-language status pill (no engine names)
     topbar_m = re.search(r'<div class="nx-topbar".*?<!-- 4-Step', home_html, re.S)
@@ -83,10 +88,29 @@ def test_layout_sidebar_topbar_stepper_and_step1_controls():
     assert '<details class="nx-expert" id="nx-expert-panel">' in home_html
     assert '<details class="nx-expert" id="nx-expert-panel" open' not in home_html
 
-    # Smartphone preview idle state, transport bar, hidden opt-in safe zone
+    # Multi-device preview idle state, 4 selectors, welcome illustration, hidden transport bar & safe zone
+    assert "APERÇU MULTI-APPAREILS" in home_html
     assert "Votre création apparaîtra ici." in home_html
-    for pid in ("nx-device-stage", "nx-tr-play", "nx-tr-stop", "nx-scrub", "nx-play-time", "nx-tr-mute", "nx-tr-vol", "nx-tr-fs"):
+    assert "/assets/vyrola/preview-welcome.webp" in home_html
+    assert "ILLUSTRATION D'ACCUEIL" in home_html
+    assert "Exemples d'inspiration" in home_html
+    assert "Non générés" in home_html
+    for dev, aspect, label in (
+        ("phone", "9:16", "Smartphone"),
+        ("tablet", "4:5", "Tablette"),
+        ("desktop", "16:9", "Ordinateur"),
+        ("square", "1:1", "Carré"),
+    ):
+        assert f'data-device="{dev}"' in home_html
+        assert f'data-preview-aspect="{aspect}"' in home_html
+        assert label in home_html
+    for pid in (
+        "nx-device-stage", "nx-prompt-expand", "nx-poster-art", "nx-poster-reset",
+        "nx-export-mismatch", "nx-strip-label", "nx-strip-tag", "nx-live-pills",
+        "nx-tr-play", "nx-tr-stop", "nx-scrub", "nx-play-time", "nx-tr-mute", "nx-tr-vol", "nx-tr-fs",
+    ):
         assert pid in home_html
+    assert re.search(r'<div class="nx-transport" id="nx-transport"[^>]*\bhidden\b', home_html)
     assert '<div class="nx-safezone" id="nx-safezone" hidden' in home_html
 
 
@@ -96,13 +120,34 @@ def test_css_and_js_integrity():
     used_vars = set(re.findall(r"var\((--nx-[a-z0-9-]+)\)", css + home_html + js))
     assert not (used_vars - defined_vars)
     assert css.count("{") == css.count("}")
+    assert css.count("(") == css.count(")")
     assert "hero-studio.webp" not in css
     assert "object-fit: contain" in css
     assert "prefers-reduced-motion" in css
+    # Luminous official palette tokens present (not reverted to flat dark monochrome)
+    for color in ("#FF003C", "#FF1744", "#A855F7", "#2979FF", "#00D9FF", "#00E5A0", "#FFD700"):
+        assert color.lower() in css.lower(), f"missing palette color in nexora.css: {color}"
+    assert "#ff0033" in css.lower()
 
     js_ids = set(re.findall(r'\$\(["\']#(nx-[a-zA-Z0-9_-]+)["\']\)', js))
     html_ids = set(re.findall(r'id="(nx-[a-zA-Z0-9_-]+)"', html))
     assert not (js_ids - html_ids), f"dangling IDs in home.js: {sorted(js_ids - html_ids)}"
+
+    # Device preview switch must NEVER silently mutate the project's export format
+    assert re.search(
+        r'\[data-preview-aspect\].*?setPreviewDevice\([^)]*syncFormat:\s*false',
+        js,
+        re.S,
+    )
+    # Transport bar hides itself when disabled
+    assert "if (tr) tr.hidden = !enabled;" in js
+    # No duplicate IDs inside #nx-app and zero collisions with untouched #nx-studio tail
+    studio_html = html[html.index('<div id="nx-studio" hidden>'):]
+    home_ids = re.findall(r'\bid="([^"]+)"', home_html)
+    studio_ids = set(re.findall(r'\bid="([^"]+)"', studio_html))
+    dups = sorted({i for i in home_ids if home_ids.count(i) > 1})
+    assert not dups, f"duplicate HTML IDs in #nx-app: {dups}"
+    assert not (set(home_ids) & studio_ids), f"ID collision with #nx-studio: {sorted(set(home_ids) & studio_ids)}"
 
     # Known fixed regressions stay fixed
     assert ".slice(0, 120)" not in js
@@ -138,10 +183,21 @@ def test_api_storyboard_duration_move_montage_srt_and_export_probe(tmp_path: Pat
     app = create_app(home=tmp_path, test_hosts=True)
     client = TestClient(app)
 
-    # Static assets
+    # Static assets (8 original + 7 new local assets)
     assert client.get("/").status_code == 200
     assert client.get("/nexora.css").status_code == 200
     assert client.get("/js/home.js").status_code == 200
+    for asset in (
+        "cat-cinema.webp", "cat-cuisine.webp", "cat-doc.webp", "cat-humour.webp",
+        "cat-music.webp", "cat-pub.webp", "hero-studio.webp", "nexora-chip.webp",
+        "logo-vyrola.svg", "preview-welcome.webp", "preview-welcome-thumb.webp",
+        "insp-nature.webp", "insp-coast.webp", "insp-city.webp", "insp-travel.webp",
+    ):
+        resp = client.get(f"/assets/vyrola/{asset}")
+        assert resp.status_code == 200, f"asset {asset} returned {resp.status_code}"
+        assert len(resp.content) > 200, f"asset {asset} unexpectedly empty"
+    svg_text = (ROOT / "assets" / "vyrola" / "logo-vyrola.svg").read_text(encoding="utf-8")
+    assert "VYROLA" in svg_text and "ULTIMATE" in svg_text and "AI VIDEO STUDIO" in svg_text
 
     # Create scenario (2 scenes)
     sc = client.post("/api/vyrola/scenario/simple", json={

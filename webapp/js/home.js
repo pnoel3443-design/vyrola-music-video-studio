@@ -14,9 +14,12 @@ const state = {
   style: "cinematic",
   fitMode: "contain",
   safeZone: "none",
+  previewDevice: "phone",
+  previewAspect: "9:16",
   projectId: "",
   projectTitle: "Nouveau projet",
   saveState: "new", // new | dirty | saving | saved | error
+  savedAt: "",
   scenarioId: "",
   scenario: null,
   song: "",
@@ -41,7 +44,19 @@ const state = {
   unreadNotifs: 0,
   demoMeta: null,
   currentPreviewKind: "empty", // empty | image | video
+  activeSample: null, // inspiration id when browsing non-generated sample
+  liveStage: "", // active stage pill during generation
 };
+
+const ASPECT_TO_DEVICE = { "9:16": "phone", "4:5": "tablet", "16:9": "desktop", "1:1": "square" };
+const DEVICE_TO_ASPECT = { phone: "9:16", tablet: "4:5", desktop: "16:9", square: "1:1" };
+const INSPIRATIONS = [
+  { id: "cinema", labelFr: "Cinéma", labelEn: "Cinema", thumb: "/assets/vyrola/preview-welcome-thumb.webp", full: "/assets/vyrola/preview-welcome.webp", isDefault: true },
+  { id: "nature", labelFr: "Nature", labelEn: "Nature", thumb: "/assets/vyrola/insp-nature.webp", full: "/assets/vyrola/insp-nature.webp" },
+  { id: "coast", labelFr: "Littoral", labelEn: "Coast", thumb: "/assets/vyrola/insp-coast.webp", full: "/assets/vyrola/insp-coast.webp" },
+  { id: "city", labelFr: "Ville", labelEn: "City", thumb: "/assets/vyrola/insp-city.webp", full: "/assets/vyrola/insp-city.webp" },
+  { id: "travel", labelFr: "Voyage", labelEn: "Travel", thumb: "/assets/vyrola/insp-travel.webp", full: "/assets/vyrola/insp-travel.webp" },
+];
 
 const TYPE_ALIASES = {
   ad: "pub",
@@ -102,7 +117,7 @@ const UI_STRINGS = {
     "step.1": "Votre idée", "step.2": "Storyboard", "step.3": "Validation", "step.4": "Création",
     "hero.eyebrow": "NOUVELLE CRÉATION",
     "hero.sub": "Décrivez votre idée. VYROLA imagine votre storyboard et vous accompagne jusqu'à la vidéo finale.",
-    "tool.text": "Texte", "tool.images": "Images", "tool.video": "Vidéo", "tool.audio": "Audio",
+    "tool.text": "Texte", "tool.images": "Images", "tool.video": "Vidéo", "tool.audio": "Audio", "tool.voice": "Dictée",
     "ideas.label": "Idées populaires", "ideas.demo": "Charger l'exemple SITEVORYX",
     "set.duration": "Durée", "set.duration_sub": "Longueur de votre vidéo",
     "set.format": "Format", "set.format_sub": "Optimisé pour vos canaux",
@@ -113,7 +128,7 @@ const UI_STRINGS = {
     "expert.title": "Options avancées", "expert.sub": "VYROLA choisit les meilleurs paramètres pour vous.",
     "cta.step1": "Générer mon storyboard", "cta.step2": "Valider mon storyboard",
     "cta.step3": "Créer ma vidéo", "cta.step4": "Exporter ma vidéo",
-    "preview.eyebrow": "APERÇU DU FORMAT",
+    "preview.eyebrow": "APERÇU MULTI-APPAREILS",
   },
   en: {
     "nav.home": "Home", "nav.create": "New creation", "nav.projects": "My projects",
@@ -124,7 +139,7 @@ const UI_STRINGS = {
     "step.1": "Your idea", "step.2": "Storyboard", "step.3": "Validation", "step.4": "Creation",
     "hero.eyebrow": "NEW CREATION",
     "hero.sub": "Describe your idea. VYROLA builds your storyboard and guides you to the final video.",
-    "tool.text": "Text", "tool.images": "Images", "tool.video": "Video", "tool.audio": "Audio",
+    "tool.text": "Text", "tool.images": "Images", "tool.video": "Video", "tool.audio": "Audio", "tool.voice": "Dictate",
     "ideas.label": "Popular ideas", "ideas.demo": "Load SITEVORYX example",
     "set.duration": "Duration", "set.duration_sub": "Length of your video",
     "set.format": "Format", "set.format_sub": "Optimized for your channels",
@@ -135,7 +150,7 @@ const UI_STRINGS = {
     "expert.title": "Advanced options", "expert.sub": "VYROLA picks the best parameters for you.",
     "cta.step1": "Generate my storyboard", "cta.step2": "Validate my storyboard",
     "cta.step3": "Create my video", "cta.step4": "Export my video",
-    "preview.eyebrow": "FORMAT PREVIEW",
+    "preview.eyebrow": "MULTI-DEVICE PREVIEW",
   },
 };
 
@@ -175,7 +190,10 @@ function notify(message, { toast = true } = {}) {
   if (state.notifications.length > 40) state.notifications.pop();
   state.unreadNotifs++;
   const dot = $("#nx-notif-dot");
-  if (dot) dot.hidden = false;
+  if (dot) {
+    dot.textContent = state.unreadNotifs > 9 ? "9+" : String(state.unreadNotifs);
+    dot.hidden = false;
+  }
   if (toast) coreNotice(text);
 }
 
@@ -184,17 +202,24 @@ function status(message, step = 1) {
   if (box) box.textContent = message || "";
 }
 
-function setSaveState(kind) {
+function setSaveState(kind, { refreshTime = true } = {}) {
   state.saveState = kind;
+  if (kind === "saved" && refreshTime) {
+    const now = new Date();
+    state.savedAt = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  } else if (kind === "new") {
+    state.savedAt = "";
+  }
   const wrap = $("#nx-save-state");
   const label = $("#nx-save-label");
   if (!wrap || !label) return;
   wrap.className = `nx-save-state is-${kind}`;
+  const stamp = state.savedAt ? ` (${state.savedAt})` : "";
   const map = {
     new:    fr() ? "Nouveau projet" : "New project",
     dirty:  fr() ? "Non enregistré" : "Unsaved changes",
     saving: fr() ? "Sauvegarde…" : "Saving…",
-    saved:  fr() ? "Projet sauvegardé" : "Project saved",
+    saved:  fr() ? `Projet sauvegardé${stamp}` : `Project saved${stamp}`,
     error:  fr() ? "Sauvegarde impossible" : "Save failed",
   };
   label.textContent = map[kind] || "";
@@ -228,8 +253,8 @@ function currentDuration() {
 
 function currentDimensions() {
   const fmt = $("#nx-format")?.value || "9:16";
-  const res = $("#nx-resolution")?.value || "720p";
-  const pair = (DIMENSIONS[fmt] || DIMENSIONS["9:16"])[res] || [720, 1280];
+  const res = $("#nx-resolution")?.value || "1080p";
+  const pair = (DIMENSIONS[fmt] || DIMENSIONS["9:16"])[res] || [1080, 1920];
   return { width: pair[0], height: pair[1], format: fmt, resolution: res };
 }
 
@@ -277,24 +302,60 @@ function imageRecordFor(scene) {
   return state.images.find(img => img.id === target || img.file === target || img.file.replace(/\.[^.]+$/, "") === target) || null;
 }
 
+function fmtShortDur(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function updateExportMismatch() {
+  const el = $("#nx-export-mismatch");
+  if (!el) return;
+  const projFmt = $("#nx-format")?.value || "9:16";
+  const prevFmt = state.previewAspect || "9:16";
+  if (projFmt === prevFmt) {
+    el.hidden = true;
+    el.textContent = "";
+  } else {
+    el.hidden = false;
+    el.textContent = fr()
+      ? `Export : ${projFmt} · Aperçu : ${prevFmt}`
+      : `Export: ${projFmt} · Preview: ${prevFmt}`;
+  }
+}
+
 function updatePreviewSpec() {
   const fmt = $("#nx-format")?.value || "9:16";
-  const dur = currentDuration();
-  const mode = $("#nx-mode")?.value || "auto";
-  const res = $("#nx-resolution")?.value || "720p";
-  const modeLabels = {
-    auto: fr() ? "Automatique" : "Auto",
-    express: "Express", turbo: "Turbo", premium: "Premium",
-    cinema: fr() ? "Cinéma" : "Cinema",
-  };
-  const resLabels = { "480p": "480p", "720p": "HD 720p", "1080p": "Full HD 1080p", "4k": "4K" };
-  const line = `${fmt} · ${dur} sec · ${modeLabels[mode] || mode} · ${resLabels[res] || res}`;
+  const scenes = state.scenario?.scenes || [];
+  const hasScenes = scenes.length > 0;
+  const totalDur = hasScenes
+    ? scenes.reduce((acc, s) => acc + (Number(s.duration) || Math.max(1, (s.end_second || 0) - (s.start_second || 0)) || 4), 0)
+    : currentDuration();
+  const res = $("#nx-resolution")?.value || "1080p";
+  const resLabels = { "480p": "480p", "720p": "HD", "1080p": "Full HD", "4k": "4K" };
   const note = $("#nx-play-note");
-  if (note) note.textContent = line;
-  const sub = $("#nx-poster-sub");
-  if (sub) sub.textContent = fr()
-    ? `${fmt} · ${dur} sec · Aucun contenu généré pour le moment.`
-    : `${fmt} · ${dur} sec · No content generated yet.`;
+  if (note) {
+    if (hasScenes) {
+      note.textContent = fr()
+        ? `Durée totale : ${fmtShortDur(totalDur)} · ${scenes.length} scène${scenes.length > 1 ? "s" : ""} · Format : ${fmt} · Qualité : ${resLabels[res] || res}`
+        : `Total: ${fmtShortDur(totalDur)} · ${scenes.length} scene${scenes.length > 1 ? "s" : ""} · Format: ${fmt} · Quality: ${resLabels[res] || res}`;
+    } else {
+      note.textContent = fr()
+        ? `Durée cible : ${fmtShortDur(totalDur)} · Aucune scène · Format : ${fmt} · Qualité : ${resLabels[res] || res}`
+        : `Target: ${fmtShortDur(totalDur)} · No scenes yet · Format: ${fmt} · Quality: ${resLabels[res] || res}`;
+    }
+  }
+  if (state.currentPreviewKind === "empty") {
+    const sub = $("#nx-poster-sub");
+    const sample = state.activeSample ? INSPIRATIONS.find(x => x.id === state.activeSample) : null;
+    if (sub) {
+      sub.textContent = sample && !sample.isDefault
+        ? (fr() ? `Exemple d'inspiration (${sample.labelFr}) · Non généré` : `Inspiration example (${sample.labelEn}) · Not generated`)
+        : (fr() ? "Illustration d'accueil · Aucun média généré" : "Welcome illustration · No generated media");
+    }
+  }
+  updateExportMismatch();
 }
 
 function setActiveSidebar(key) {
@@ -316,22 +377,26 @@ function applyUiLang() {
   const h1 = $("#nx-hero-title");
   if (h1) {
     h1.innerHTML = fr()
-      ? 'Que voulez-vous <span class="nx-accent">créer</span> ?'
-      : 'What do you want to <span class="nx-accent">create</span>?';
+      ? 'Que voulez-vous <span class="nx-accent">créer ?</span>'
+      : 'What do you want to <span class="nx-accent">create?</span>';
   }
   if (state.currentPreviewKind === "empty") {
+    const label = fr() ? "Votre création apparaîtra ici." : "Your creation will appear here.";
     const pt = $("#nx-preview-title");
-    if (pt) pt.textContent = fr() ? "Votre création apparaîtra ici." : "Your creation will appear here.";
+    if (pt) pt.textContent = label;
+    const pst = $("#nx-poster-title");
+    if (pst) pst.textContent = label;
   }
   const toggle = $("#nx-lang-toggle");
-  if (toggle) toggle.textContent = fr() ? "EN" : "FR";
+  if (toggle) toggle.textContent = fr() ? "FR ▾" : "EN ▾";
   renderStyleMenu();
   updateStyleTrigger();
   updateModeHint();
   updateResolutionHint();
   updateSystemPill();
   updatePreviewSpec();
-  setSaveState(state.saveState);
+  refreshSceneSwitcher(state.currentPreviewKind === "empty" ? `insp-${state.activeSample || "cinema"}` : "");
+  setSaveState(state.saveState, { refreshTime: false });
 }
 
 // ------------------------------------------------------------------ stepper (4 steps: Idée / Storyboard / Validation / Création)
@@ -372,16 +437,30 @@ function showStep(step) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-// ------------------------------------------------------------------ preview (grand smartphone)
+// ------------------------------------------------------------------ multi-device preview (independent of export format!)
+function setPreviewDevice(device, { aspect, syncFormat = false } = {}) {
+  const validDev = ["phone", "tablet", "desktop", "square"].includes(device) ? device : "phone";
+  const validAspect = ["9:16", "16:9", "1:1", "4:5"].includes(aspect) ? aspect : (DEVICE_TO_ASPECT[validDev] || "9:16");
+  state.previewDevice = validDev;
+  state.previewAspect = validAspect;
+  const stage = $("#nx-device-stage");
+  if (stage) {
+    stage.dataset.device = validDev;
+    stage.dataset.aspect = validAspect;
+  }
+  document.querySelectorAll("#nx-aspect-pills .nx-dev-btn, [data-preview-aspect]").forEach(btn => {
+    const active = btn.dataset.device ? btn.dataset.device === validDev : btn.dataset.previewAspect === validAspect;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  if (syncFormat) selectFormat(validAspect, { syncPreview: false });
+  updateExportMismatch();
+  updatePreviewSpec();
+}
+
 function setPreviewAspect(aspect, { syncFormat = false } = {}) {
   const valid = ["9:16", "16:9", "1:1", "4:5"].includes(aspect) ? aspect : "9:16";
-  const stage = $("#nx-device-stage");
-  if (stage) stage.dataset.aspect = valid;
-  document.querySelectorAll("[data-preview-aspect]").forEach(btn => {
-    btn.classList.toggle("active", btn.dataset.previewAspect === valid);
-  });
-  if (syncFormat) selectFormat(valid, { syncPreview: false });
-  updatePreviewSpec();
+  setPreviewDevice(ASPECT_TO_DEVICE[valid] || "phone", { aspect: valid, syncFormat });
 }
 
 function setPreviewFit(fit) {
@@ -411,6 +490,8 @@ function setSafeZone(zone) {
 }
 
 function setTransportEnabled(enabled) {
+  const tr = $("#nx-transport");
+  if (tr) tr.hidden = !enabled;
   const play = $("#nx-tr-play"), stop = $("#nx-tr-stop");
   if (play) play.disabled = !enabled;
   if (stop) stop.disabled = !enabled;
@@ -429,23 +510,48 @@ function updatePlayIcon(playing) {
     : '<path d="M7 5l12 7-12 7V5z" fill="currentColor" stroke="none"/>';
 }
 
-function resetPreview() {
+function showWelcomePoster(sample = null) {
+  const item = sample && typeof sample === "object" ? sample : INSPIRATIONS[0];
   state.currentPreviewKind = "empty";
+  state.activeSample = item.id;
   const video = $("#nx-video"), img = $("#nx-preview-img"), poster = $("#nx-poster");
   if (video) { video.pause(); video.removeAttribute("src"); video.load(); video.hidden = true; }
   if (img) { img.removeAttribute("src"); img.hidden = true; }
   if (poster) poster.hidden = false;
+  const art = $("#nx-poster-art");
+  if (art) {
+    art.src = item.full;
+    art.alt = item.isDefault
+      ? (fr() ? "Illustration cinématographique d'accueil (clap et bobine de film)" : "Welcome cinema illustration (clapperboard and film reel)")
+      : (fr() ? `Exemple d'inspiration : ${item.labelFr} (non généré)` : `Inspiration example: ${item.labelEn} (not generated)`);
+  }
   const badge = $("#nx-res-badge");
-  if (badge) { badge.className = "badge"; badge.textContent = fr() ? "EN ATTENTE" : "WAITING"; }
-  const title = $("#nx-preview-title");
-  if (title) title.textContent = fr() ? "Votre création apparaîtra ici." : "Your creation will appear here.";
+  if (badge) {
+    badge.className = "badge is-sample";
+    badge.textContent = item.isDefault
+      ? (fr() ? "ILLUSTRATION D'ACCUEIL" : "WELCOME ILLUSTRATION")
+      : (fr() ? "EXEMPLE · INSPIRATION" : "SAMPLE · INSPIRATION");
+  }
+  const heading = fr() ? "Votre création apparaîtra ici." : "Your creation will appear here.";
+  if ($("#nx-preview-title")) $("#nx-preview-title").textContent = heading;
+  if ($("#nx-poster-title")) $("#nx-poster-title").textContent = heading;
+  const resetBtn = $("#nx-poster-reset");
+  if (resetBtn) {
+    resetBtn.hidden = Boolean(item.isDefault);
+    resetBtn.textContent = fr() ? "Revenir à l'illustration" : "Back to illustration";
+  }
   setTransportEnabled(false);
   updatePreviewSpec();
+}
+
+function resetPreview() {
+  showWelcomePoster(null);
 }
 
 function loadPreviewImage(url, badgeText = "", titleText = "") {
   if (!url) return;
   state.currentPreviewKind = "image";
+  state.activeSample = null;
   const video = $("#nx-video"), img = $("#nx-preview-img"), poster = $("#nx-poster");
   if (video) { video.pause(); video.hidden = true; }
   if (poster) poster.hidden = true;
@@ -461,6 +567,7 @@ function loadPreviewVideo(url, badgeText = "", titleText = "", { isAi = false, i
   const video = $("#nx-video"), img = $("#nx-preview-img"), poster = $("#nx-poster");
   if (!video || !url) return;
   state.currentPreviewKind = "video";
+  state.activeSample = null;
   if (img) img.hidden = true;
   if (poster) poster.hidden = true;
   video.hidden = false;
@@ -494,19 +601,67 @@ function loadPreviewVideo(url, badgeText = "", titleText = "", { isAi = false, i
 function refreshSceneSwitcher(activeKey = "") {
   const box = $("#nx-scene-switcher");
   if (!box) return;
+  const labelEl = $("#nx-strip-label");
+  const tagEl = $("#nx-strip-tag");
   const scenes = state.scenario?.scenes || [];
-  const buttons = [];
+
+  // Before any storyboard or export exists: show clearly labeled timeless inspiration examples (never fake scenes!)
+  if (!scenes.length && !state.lastExport) {
+    if (labelEl) labelEl.textContent = fr() ? "Exemples d'inspiration" : "Inspiration examples";
+    if (tagEl) tagEl.textContent = fr() ? "Non générés" : "Not generated";
+    const curSample = activeKey.startsWith("insp-") ? activeKey.slice(5) : (state.currentPreviewKind === "empty" ? (state.activeSample || "cinema") : "");
+    const tiles = INSPIRATIONS.map(item => {
+      const lbl = fr() ? item.labelFr : item.labelEn;
+      const isAct = curSample === item.id;
+      return `<button type="button" class="nx-thumb-tile${isAct ? " active" : ""}" data-sw-insp="${esc(item.id)}" aria-pressed="${isAct}" title="${esc(fr() ? `Exemple d'inspiration : ${lbl} (non généré)` : `Inspiration example: ${lbl} (not generated)`)}">
+        <img src="${esc(item.thumb)}" alt="${esc(lbl)}" loading="lazy">
+        <span class="nx-thumb-cap">${esc(lbl)}</span>
+      </button>`;
+    });
+    tiles.push(`<button type="button" class="nx-thumb-tile is-add" data-sw-add="import" title="${esc(fr() ? "Importer vos propres images" : "Import your own images")}">
+      <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span>${esc(fr() ? "Importer" : "Import")}</span>
+    </button>`);
+    box.innerHTML = tiles.join("");
+    box.querySelectorAll("[data-sw-insp]").forEach(btn => {
+      btn.onclick = () => {
+        const found = INSPIRATIONS.find(x => x.id === btn.dataset.swInsp);
+        if (!found) return;
+        showWelcomePoster(found);
+        refreshSceneSwitcher(`insp-${found.id}`);
+      };
+    });
+    box.querySelector('[data-sw-add="import"]')?.addEventListener("click", () => $("#nx-image-input")?.click());
+    updatePreviewSpec();
+    return;
+  }
+
+  // Real storyboard / project scenes
+  if (labelEl) labelEl.textContent = fr() ? "Scènes du storyboard" : "Storyboard scenes";
+  if (tagEl) tagEl.textContent = fr()
+    ? `${scenes.length} scène${scenes.length > 1 ? "s" : ""}`
+    : `${scenes.length} scene${scenes.length > 1 ? "s" : ""}`;
+  const tiles = [];
   for (const s of scenes) {
     const k = String(s.index);
     const out = state.sceneOutputs[k];
     const imgRec = imageRecordFor(s);
-    if (!out && !imgRec) continue;
-    buttons.push(`<button type="button" class="${activeKey === k ? "active" : ""}" data-sw-scene="${esc(k)}">S${s.index + 1}${out ? (out.isAi ? " · IA" : " · ▶") : ""}</button>`);
+    const dur = Math.round(Number(s.duration || Math.max(1, (s.end_second || 0) - (s.start_second || 0)) || 4));
+    const thumbUrl = imgRec ? `/api/vyrola/images/file/${encodeURIComponent(imgRec.thumbnail || imgRec.file)}` : "";
+    const cls = `nx-thumb-tile${activeKey === k ? " active" : ""}${out ? " is-done" : ""}`;
+    const body = thumbUrl
+      ? `<img src="${esc(thumbUrl)}" alt="S${s.index + 1}" loading="lazy">`
+      : `<span class="nx-thumb-ph">S${s.index + 1}</span>`;
+    tiles.push(`<button type="button" class="${cls}" data-sw-scene="${esc(k)}" title="${esc(s.title || `Scène ${s.index + 1}`)}">${body}<span class="nx-thumb-cap">S${s.index + 1} · ${dur}s${out ? (out.isAi ? " · IA" : " · ▶") : ""}</span></button>`);
   }
   if (state.lastExport) {
-    buttons.push(`<button type="button" class="${activeKey === "final" ? "active" : ""}" data-sw-scene="final">${fr() ? "Montage final" : "Final cut"}</button>`);
+    tiles.push(`<button type="button" class="nx-thumb-tile is-done${activeKey === "final" ? " active" : ""}" data-sw-scene="final" title="${esc(fr() ? "Lire le montage final" : "Play final montage")}"><span class="nx-thumb-ph" style="color:#00E5A0">▶</span><span class="nx-thumb-cap">${esc(fr() ? "Final" : "Final")}</span></button>`);
   }
-  box.innerHTML = buttons.join("");
+  tiles.push(`<button type="button" class="nx-thumb-tile is-add" data-sw-add="scene" title="${esc(fr() ? "Ajouter une scène au storyboard" : "Add a scene to storyboard")}">
+    <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    <span>${esc(fr() ? "Ajouter" : "Add")}</span>
+  </button>`);
+  box.innerHTML = tiles.join("");
   box.querySelectorAll("[data-sw-scene]").forEach(btn => {
     btn.onclick = () => {
       const k = btn.dataset.swScene;
@@ -525,10 +680,20 @@ function refreshSceneSwitcher(activeKey = "") {
         if (imgRec) {
           loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(imgRec.file)}`, fr() ? "IMAGE SCÈNE" : "SCENE IMAGE", sc.title || `Scène ${Number(k) + 1}`);
           refreshSceneSwitcher(k);
+        } else {
+          if (state.step === 1) showStep(2);
+          const cards = document.querySelectorAll("#nx-scenes .nx-scene");
+          cards[Number(k)]?.scrollIntoView({ behavior: "smooth", block: "center" });
+          refreshSceneSwitcher(k);
         }
       }
     };
   });
+  box.querySelector('[data-sw-add="scene"]')?.addEventListener("click", () => {
+    if (state.step !== 2) showStep(2);
+    $("#nx-add-scene-btn")?.click();
+  });
+  updatePreviewSpec();
 }
 
 // ------------------------------------------------------------------ form controls (step 1)
@@ -641,7 +806,7 @@ function selectMode(modeVal) {
 }
 
 function selectResolution(resVal) {
-  const valid = ["480p", "720p", "1080p", "4k"].includes(resVal) ? resVal : "720p";
+  const valid = ["480p", "720p", "1080p", "4k"].includes(resVal) ? resVal : "1080p";
   if ($("#nx-resolution")) $("#nx-resolution").value = valid;
   document.querySelectorAll("[data-res-val]").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.resVal === valid);
@@ -719,7 +884,11 @@ function updateSystemPill() {
     else if (st.kind === "action") { pill.classList.add("is-action", "missing"); }
     if (st.reasonFr) pill.title = st.reasonFr;
   }
-  if (sideLabel) sideLabel.textContent = txt;
+  if (sideLabel) {
+    sideLabel.textContent = st.kind === "ready" ? `✓ ${txt}` : txt;
+    sideLabel.classList.toggle("is-ok", st.kind === "ready");
+    sideLabel.classList.toggle("is-warn", st.kind === "action" || st.kind === "busy");
+  }
   if (sideDot) {
     sideDot.classList.toggle("is-ok", st.kind === "ready");
     sideDot.classList.toggle("is-warn", st.kind === "action" || st.kind === "busy");
@@ -992,7 +1161,13 @@ async function resumeProject(projectId) {
     } else {
       resetPreview();
     }
-    setSaveState("saved");
+    if (project.updated_at) {
+      const d = new Date(project.updated_at);
+      state.savedAt = Number.isNaN(d.getTime()) ? "" : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    } else {
+      state.savedAt = "";
+    }
+    setSaveState("saved", { refreshTime: false });
     const stepMap = { configuration: 1, storyboard: 2, validation: 3, video: 4 };
     const stepNum = stepMap[data.step] || 1;
     showHome();
@@ -1014,12 +1189,15 @@ function startFreshProject({ confirmIfDirty = true } = {}) {
   state.uploadedVideos = []; state.sceneOutputs = {}; state.lastExport = "";
   state.narrationFile = ""; state.subtitlesUrl = ""; state.hybridPlan = null; state.demoMeta = null;
   if ($("#nx-prompt-text")) { $("#nx-prompt-text").value = ""; $("#nx-prompt-count").textContent = "0 / 4000"; }
+  $("#nx-prompt-box")?.classList.remove("is-expanded");
+  $("#nx-prompt-expand")?.setAttribute("aria-expanded", "false");
   if ($("#nx-brand-terms")) $("#nx-brand-terms").value = "";
   if ($("#nx-export-results")) $("#nx-export-results").innerHTML = "";
   if ($("#nx-download-mp4")) $("#nx-download-mp4").hidden = true;
   renderMediaBar();
   resetPreview();
   refreshSceneSwitcher();
+  refreshLivePills("");
   setSaveState("new");
   showHome();
   showStep(1);
@@ -1352,7 +1530,8 @@ async function refreshValidationPane() {
 }
 
 // ------------------------------------------------------------------ Step 4 — Création, Magic Live Preview & Export (§15, §18)
-function refreshLivePills() {
+function refreshLivePills(activeStage = state.liveStage, { isAi = false, errorStage = "" } = {}) {
+  state.liveStage = activeStage || "";
   const scenes = state.scenario?.scenes || [];
   const doneCount = Object.keys(state.sceneOutputs || {}).length;
   const flags = {
@@ -1364,7 +1543,13 @@ function refreshLivePills() {
     montage: Boolean(state.lastExport),
   };
   document.querySelectorAll("[data-live]").forEach(el => {
-    el.classList.toggle("done", Boolean(flags[el.dataset.live]));
+    const k = el.dataset.live;
+    const isDone = Boolean(flags[k]);
+    const isAct = !isDone && activeStage === k;
+    el.classList.toggle("done", isDone);
+    el.classList.toggle("is-active", isAct && !isAi);
+    el.classList.toggle("is-ai", isAct && isAi);
+    el.classList.toggle("is-error", errorStage === k);
   });
 }
 
@@ -1376,10 +1561,10 @@ function renderRenders() {
   box.innerHTML = "";
   for (const sc of scenes) {
     const card = document.createElement("div");
-    card.className = "nx-scene";
+    const out = state.sceneOutputs[String(sc.index)];
+    card.className = `nx-scene${out ? " is-done" : ""}`;
     card.id = `nx-render-${sc.index}`;
     const pinfo = planMap[sc.index];
-    const out = state.sceneOutputs[String(sc.index)];
     const stTxt = out
       ? (fr() ? `Terminée (${out.isAi ? "IA" : "caméra"})` : `Done (${out.isAi ? "AI" : "camera"})`)
       : (fr() ? "En attente" : "Pending");
@@ -1422,8 +1607,12 @@ async function refreshQueueStatus() {
     const fill = $("#nx-prog-fill");
     if (fill) fill.style.width = total > 0 ? `${Math.round((done / total) * 100)}%` : "0%";
     for (const job of q.jobs || []) {
-      const label = $(`#nx-render-${job.scene_index} [data-state]`);
+      const card = $(`#nx-render-${job.scene_index}`);
+      const label = card?.querySelector("[data-state]");
       if (!label) continue;
+      card.classList.toggle("is-done", job.state === "done");
+      card.classList.toggle("is-running", job.state === "running");
+      card.classList.toggle("is-failed", job.state === "failed");
       if (job.state === "done") label.textContent = fr() ? "Terminée" : "Done";
       else if (job.state === "running") label.textContent = fr() ? "Traitement en cours…" : "Processing…";
       else if (job.state === "failed") label.textContent = `${fr() ? "Erreur" : "Error"} : ${job.error || ""}`;
@@ -1556,6 +1745,8 @@ async function renderAllScenes() {
       if (state.cancelled || state.paused) break;
       if (doneSet.has(sc.index)) continue;
       stageLabel = fr() ? `Traitement scène ${sc.index + 1} sur ${scenes.length}…` : `Processing scene ${sc.index + 1} of ${scenes.length}…`;
+      const planEntry = (state.hybridPlan?.scenes || []).find(p => p.scene_index === sc.index);
+      refreshLivePills("scenes", { isAi: Boolean(planEntry?.is_ai || (engine !== "ffmpeg_motion" && engine !== "auto")) });
       tick();
       try {
         const result = await renderSingleScene(sc);
@@ -1563,11 +1754,13 @@ async function renderAllScenes() {
         status(fr() ? (result.camera_animation_warning_fr || result.message_fr || `Scène ${sc.index + 1} prête.`) : (result.message_en || `Scene ${sc.index + 1} ready.`), 4);
       } catch (err) {
         status(String(err?.message || err), 4);
+        refreshLivePills("", { errorStage: "scenes" });
       }
       await refreshQueueStatus();
     }
     if (okCount === scenes.length && !state.cancelled && !state.paused) {
       stageLabel = fr() ? "Montage automatique en cours…" : "Running automatic montage…";
+      refreshLivePills("montage");
       tick();
       await assembleMontage();
     }
@@ -1582,7 +1775,7 @@ async function renderAllScenes() {
       ? (fr() ? `En pause (${doneNow}/${scenes.length})` : `Paused (${doneNow}/${scenes.length})`)
       : (fr() ? `Terminé (${doneNow}/${scenes.length})` : `Completed (${doneNow}/${scenes.length})`);
     tick();
-    refreshLivePills();
+    refreshLivePills("");
     updateSystemPill();
   }
 }
@@ -1659,12 +1852,13 @@ async function assembleMontage() {
     }
     status(fr() ? `Montage vérifié : ${result.output} (${fmtBytes(result.bytes)}, ${resolution})` : `Verified montage: ${result.output} (${fmtBytes(result.bytes)})`, 4);
     notify(fr() ? "Vidéo finale prête et vérifiée." : "Final video ready and verified.");
-    refreshLivePills();
+    refreshLivePills("");
     saveProject(false);
     return result;
   } catch (err) {
     const msg = String(err?.message || err);
     status(msg, 4);
+    refreshLivePills("", { errorStage: "montage" });
     notify(msg);
     return null;
   }
@@ -2127,7 +2321,7 @@ function openModal(kind, opts = {}) {
     notifications: async () => {
       state.unreadNotifs = 0;
       const dot = $("#nx-notif-dot");
-      if (dot) dot.hidden = true;
+      if (dot) { dot.hidden = true; dot.textContent = "0"; }
       modal.insertAdjacentHTML("beforeend", `<h3>Notifications</h3>
         <div class="nx-val-list" style="margin-top:10px">${state.notifications.map(n =>
           `<div class="nx-val-item"><b>${esc(n.time)}</b><span>${esc(n.text)}</span></div>`
@@ -2254,6 +2448,20 @@ function bind() {
     if (c) c.textContent = `${e.target.value.length} / 4000`;
     markDirty();
   });
+  $("#nx-prompt-expand")?.addEventListener("click", () => {
+    const box = $("#nx-prompt-box");
+    const btn = $("#nx-prompt-expand");
+    if (!box) return;
+    const expanded = box.classList.toggle("is-expanded");
+    btn?.setAttribute("aria-expanded", String(expanded));
+    btn?.setAttribute("aria-label", expanded
+      ? (fr() ? "Réduire la description" : "Collapse description")
+      : (fr() ? "Agrandir la description" : "Expand description"));
+  });
+  $("#nx-poster-reset")?.addEventListener("click", () => {
+    showWelcomePoster(null);
+    refreshSceneSwitcher("insp-cinema");
+  });
   $("#nx-magic-prompt-btn")?.addEventListener("click", runMagicPrompt);
   $("#nx-add-text-btn")?.addEventListener("click", () => $("#nx-text-input")?.click());
   $("#nx-text-input")?.addEventListener("change", e => importTextFile(e.target.files?.[0]));
@@ -2298,7 +2506,7 @@ function bind() {
     btn.addEventListener("click", () => selectFormat(btn.dataset.formatVal));
   });
   document.querySelectorAll("[data-preview-aspect]").forEach(btn => {
-    btn.addEventListener("click", () => setPreviewAspect(btn.dataset.previewAspect, { syncFormat: true }));
+    btn.addEventListener("click", () => setPreviewDevice(btn.dataset.device, { aspect: btn.dataset.previewAspect, syncFormat: false }));
   });
   $("#nx-style-trigger")?.addEventListener("click", e => {
     e.stopPropagation();
@@ -2492,6 +2700,10 @@ export function initNxHome() {
   renderStyleMenu();
   updateStyleTrigger();
   updateModeHint();
+  updateResolutionHint();
+  setPreviewDevice("phone", { aspect: "9:16", syncFormat: false });
+  showWelcomePoster(null);
+  refreshSceneSwitcher("insp-cinema");
   updatePreviewSpec();
   setSaveState("new");
   bind();

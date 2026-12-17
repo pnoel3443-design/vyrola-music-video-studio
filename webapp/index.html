@@ -21,17 +21,73 @@
 <body>
 <div id="notice" role="alert" aria-live="polite" hidden></div>
 
-<!-- ==================== VYROLA ULTIMATE — OFFICIAL PREMIUM UI ==================== -->
+<!-- ==================== VYROLA ULTIMATE — ULTRA PREMIUM UI ==================== -->
 <div class="nx-app" id="nx-app">
+  <!-- Lightweight static neon light ribbons (zero animation overhead) -->
+  <svg class="nx-bg-ribbons" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="nxg-r1" x1="0" y1="0" x2="1" y2="0.4">
+        <stop offset="0%" stop-color="#FF003C" stop-opacity="0"/>
+        <stop offset="30%" stop-color="#FF1744" stop-opacity="0.72"/>
+        <stop offset="65%" stop-color="#A855F7" stop-opacity="0.38"/>
+        <stop offset="100%" stop-color="#2979FF" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="nxg-r2" x1="1" y1="0" x2="0" y2="0.6">
+        <stop offset="0%" stop-color="#FF003C" stop-opacity="0.68"/>
+        <stop offset="40%" stop-color="#BF00FF" stop-opacity="0.45"/>
+        <stop offset="100%" stop-color="#00D9FF" stop-opacity="0"/>
+      </linearGradient>
+      <filter id="nxf-blur" x="-10%" y="-20%" width="120%" height="140%">
+        <feGaussianBlur stdDeviation="14"/>
+      </filter>
+    </defs>
+    <path d="M-40 120 C 260 190, 420 -10, 820 55 C 1180 115, 1360 10, 1660 85" stroke="url(#nxg-r1)" stroke-width="22" fill="none" filter="url(#nxf-blur)"/>
+    <path d="M-20 124 C 260 186, 420 -6, 820 58 C 1180 116, 1360 14, 1640 88" stroke="url(#nxg-r1)" stroke-width="2.2" fill="none" opacity="0.85"/>
+    <path d="M1660 220 C 1380 310, 1280 540, 1640 690" stroke="url(#nxg-r2)" stroke-width="26" fill="none" filter="url(#nxf-blur)"/>
+    <path d="M1640 224 C 1382 312, 1284 542, 1620 688" stroke="url(#nxg-r2)" stroke-width="2" fill="none" opacity="0.8"/>
+    <path d="M-60 820 C 240 690, 560 940, 980 860 C 1280 800, 1460 880, 1660 830" stroke="url(#nxg-r1)" stroke-width="28" fill="none" filter="url(#nxf-blur)" opacity="0.65"/>
+  </svg>
+
   <div class="nx-side-backdrop" id="nx-side-backdrop" aria-hidden="true"></div>
 
   <!-- A. Full-height left sidebar -->
   <aside class="nx-sidebar" id="nx-sidebar" aria-label="Navigation principale">
+    <svg class="nx-side-ribbon-top" viewBox="0 0 280 120" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="nxs-rt" x1="0" y1="0.8" x2="1" y2="0.2">
+          <stop offset="0%" stop-color="#FF003C" stop-opacity="0.78"/>
+          <stop offset="55%" stop-color="#FF1744" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="#A855F7" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d="M-10 92 C 70 118, 170 72, 290 96" stroke="url(#nxs-rt)" stroke-width="10" fill="none" opacity="0.65"/>
+      <path d="M-10 94 C 70 116, 170 76, 290 98" stroke="#FF6B8B" stroke-width="1.4" fill="none" opacity="0.72"/>
+    </svg>
+
     <div class="nx-logo" data-side="home" role="button" tabindex="0" aria-label="VYROLA ULTIMATE — Accueil">
       <div class="nx-logo-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none">
-          <path d="M5.2 6.2L12 18.8L18.8 6.2" stroke="#e03534" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M9.6 7.8L15 11.1L9.6 14.4V7.8Z" fill="#f4f5f8" opacity="0.92"/>
+        <svg viewBox="0 0 64 64" fill="none">
+          <defs>
+            <linearGradient id="nxv-l" x1="6" y1="6" x2="32" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FF6B8B"/>
+              <stop offset="45%" stop-color="#FF003C"/>
+              <stop offset="100%" stop-color="#9E001A"/>
+            </linearGradient>
+            <linearGradient id="nxv-r" x1="58" y1="6" x2="30" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FF8DA3"/>
+              <stop offset="38%" stop-color="#FF1744"/>
+              <stop offset="100%" stop-color="#8A0016"/>
+            </linearGradient>
+            <linearGradient id="nxv-in" x1="32" y1="10" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+              <stop offset="60%" stop-color="#FFD0DA" stop-opacity="0.88"/>
+              <stop offset="100%" stop-color="#FF3D68" stop-opacity="0.72"/>
+            </linearGradient>
+          </defs>
+          <path d="M4 8H20L32 39L44 8H60L37.5 58H26.5L4 8Z" fill="url(#nxv-l)"/>
+          <path d="M44 8H60L37.5 58H32L44 8Z" fill="url(#nxv-r)"/>
+          <path d="M14.5 8H21.5L32 35.5L42.5 8H49.5L35.2 44.5H28.8L14.5 8Z" fill="url(#nxv-in)" opacity="0.62"/>
+          <path d="M4 8H20L32 39L44 8H60" stroke="#FFD0DA" stroke-width="1.3" stroke-linejoin="round" opacity="0.8"/>
         </svg>
       </div>
       <div class="nx-logo-text">
@@ -66,7 +122,7 @@
         <span data-ui="nav.templates">Modèles et styles</span>
       </button>
       <button type="button" class="nx-side-item" data-side="timeline">
-        <svg class="nx-ico" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/><rect x="6" y="4" width="6" height="4" rx="1" fill="currentColor" opacity="0.22"/><rect x="10" y="10" width="8" height="4" rx="1" fill="currentColor" opacity="0.22"/><rect x="4" y="16" width="5" height="4" rx="1" fill="currentColor" opacity="0.22"/></svg>
+        <svg class="nx-ico" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/><rect x="6" y="4" width="6" height="4" rx="1" fill="currentColor" opacity="0.28"/><rect x="10" y="10" width="8" height="4" rx="1" fill="currentColor" opacity="0.28"/><rect x="4" y="16" width="5" height="4" rx="1" fill="currentColor" opacity="0.28"/></svg>
         <span data-ui="nav.timeline">Montage Timeline</span>
       </button>
       <button type="button" class="nx-side-item" data-side="history">
@@ -88,7 +144,7 @@
       <div class="nx-sys-card">
         <button type="button" class="nx-sys-row" id="nx-wizard-btn" title="État du système local et assistant d'installation">
           <span class="nx-sys-avatar" id="nx-side-sys-dot">
-            <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>
+            <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
           </span>
           <span class="nx-sys-meta">
             <b data-ui="sys.local">Système local</b>
@@ -96,7 +152,7 @@
           </span>
         </button>
         <button type="button" class="nx-sys-row" id="nx-license-btn" title="Informations sur la licence">
-          <span class="nx-sys-avatar">
+          <span class="nx-sys-avatar is-license">
             <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6l7-3z"/><path d="M9.2 12.2l2 2 3.8-4"/></svg>
           </span>
           <span class="nx-sys-meta">
@@ -104,28 +160,54 @@
             <small data-ui="sys.license_sub">Achat unique · 100 % local</small>
           </span>
         </button>
+        <button type="button" class="nx-sys-row" data-side="pro" title="Ouvrir Studio Pro (Mondo)">
+          <span class="nx-sys-avatar is-gold">
+            <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M3 17l2-9 5 4 2-6 2 6 5-4 2 9H3z" fill="currentColor" opacity="0.28"/><path d="M3 17l2-9 5 4 2-6 2 6 5-4 2 9H3zM4 20h16"/></svg>
+          </span>
+          <span class="nx-sys-meta">
+            <b>Studio Pro</b>
+          </span>
+        </button>
       </div>
-
-      <button type="button" class="nx-side-pro" data-side="pro">
-        <span>Studio Pro</span>
-        <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-      </button>
 
       <div class="nx-side-sig" id="nx-side-brand" role="button" tabindex="0" title="POWERED BY NEXORA MAGIC AI ENGINE (NEXORA MAGIC ENGINE)" aria-label="POWERED BY NEXORA MAGIC AI ENGINE">
-        POWERED BY<br><span>NEXORA MAGIC AI ENGINE</span>
+        <svg class="nx-sig-ico" viewBox="0 0 38 20" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="nxi-inf" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#FFFFFF"/>
+              <stop offset="50%" stop-color="#D8B4FE"/>
+              <stop offset="100%" stop-color="#00D9FF"/>
+            </linearGradient>
+          </defs>
+          <path d="M11 4.2C6.8 4.2 3.6 6.8 3.6 10c0 3.2 3.2 5.8 7.4 5.8 4.5 0 6.8-3.6 8-5.8 1.2-2.2 3.5-5.8 8-5.8 4.2 0 7.4 2.6 7.4 5.8 0 3.2-3.2 5.8-7.4 5.8-4.5 0-6.8-3.6-8-5.8-1.2-2.2-3.5-5.8-8-5.8Z" stroke="url(#nxi-inf)" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        <div class="nx-sig-copy">POWERED BY<span>NEXORA MAGIC AI ENGINE</span></div>
       </div>
     </div>
+
+    <svg class="nx-side-ribbon-bot" viewBox="0 0 280 120" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="nxs-rb" x1="0" y1="1" x2="1" y2="0.2">
+          <stop offset="0%" stop-color="#FF003C" stop-opacity="0.82"/>
+          <stop offset="50%" stop-color="#FF1744" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="#A855F7" stop-opacity="0.1"/>
+        </linearGradient>
+      </defs>
+      <path d="M-10 42 C 90 10, 185 18, 290 66" stroke="url(#nxs-rb)" stroke-width="14" fill="none" opacity="0.58"/>
+      <path d="M-10 40 C 90 12, 185 20, 290 68" stroke="#FF8DA3" stroke-width="1.5" fill="none" opacity="0.72"/>
+    </svg>
   </aside>
 
   <!-- Right column: Topbar + Stepper + Two-column workspace -->
   <div class="nx-main-col">
-    <!-- Topbar (div — the single Studio Pro header tag stays inside #nx-studio) -->
+    <!-- Topbar (div — the single Studio Pro top banner tag stays inside #nx-studio) -->
     <div class="nx-topbar" id="nx-topbar">
       <div class="nx-top-left">
         <button type="button" class="nx-icon-btn nx-toggle-btn" id="nx-sidebar-toggle" title="Afficher / masquer le menu" aria-label="Toggle sidebar">
           <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
         </button>
         <div class="nx-crumb">
+          <svg class="nx-ico nx-ico-sm nx-crumb-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M6.5 7l2-4h3l-2 4M13.5 7l2-4h3l-2 4"/></svg>
           <span class="nx-crumb-root">Studio</span>
           <span class="nx-crumb-sep" aria-hidden="true">›</span>
           <button type="button" class="nx-crumb-proj" id="nx-project-title" title="Cliquer pour renommer le projet">Nouveau projet</button>
@@ -135,7 +217,7 @@
       <div class="nx-top-right">
         <span class="nx-save-state" id="nx-save-state" aria-live="polite">
           <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>
-          <span id="nx-save-label">Non enregistré</span>
+          <span id="nx-save-label">Nouveau projet</span>
         </span>
 
         <button type="button" class="nx-engine-pill" id="nx-engine-pill" title="État réel des composants locaux — cliquer pour diagnostiquer">
@@ -143,7 +225,7 @@
           <span id="nx-engine-state">Vérification…</span>
         </button>
 
-        <button type="button" class="nx-icon-btn" id="nx-lang-toggle" title="Changer la langue / Switch language" aria-label="Language">EN</button>
+        <button type="button" class="nx-icon-btn" id="nx-lang-toggle" title="Changer la langue / Switch language" aria-label="Language">FR ▾</button>
 
         <button type="button" class="nx-icon-btn" id="nx-help-btn" title="Aide et ressources" aria-label="Aide">
           <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 3.6"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
@@ -151,16 +233,16 @@
 
         <button type="button" class="nx-icon-btn" id="nx-notif-btn" title="Notifications" aria-label="Notifications">
           <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
-          <span class="nx-notif-dot" id="nx-notif-dot" hidden></span>
+          <span class="nx-notif-dot" id="nx-notif-dot" hidden>0</span>
         </button>
 
-        <button type="button" class="nx-icon-btn" id="nx-settings-btn" title="Paramètres & assistant d'installation" aria-label="Paramètres">
+        <button type="button" class="nx-icon-btn" id="nx-settings-btn" title="Paramètres &amp; assistant d'installation" aria-label="Paramètres">
           <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .32 1.76l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.98 1.47V21a2 2 0 1 1-4 0v-.09a1.6 1.6 0 0 0-1-1.47 1.6 1.6 0 0 0-1.76.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.47-.98H3a2 2 0 1 1 0-4h.09a1.6 1.6 0 0 0 1.47-1 1.6 1.6 0 0 0-.32-1.76l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.76.32h.08A1.6 1.6 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.6 1.6 0 0 0 .98 1.47 1.6 1.6 0 0 0 1.76-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.76v.08a1.6 1.6 0 0 0 1.47.98H21a2 2 0 1 1 0 4h-.09a1.6 1.6 0 0 0-1.51 1.09z"/></svg>
         </button>
       </div>
     </div>
 
-    <!-- 4-Step Horizontal Progress Bar (§8) -->
+    <!-- 4-Step Luminous Progress Bar -->
     <nav class="nx-stepper" id="nx-stepper" aria-label="Étapes de création">
       <button type="button" class="nx-step active" data-step="1"><span class="num">1</span><span data-ui="step.1">Votre idée</span></button>
       <span class="nx-step-line" data-line="1" aria-hidden="true"></span>
@@ -177,25 +259,33 @@
     <input type="file" id="nx-video-input" accept=".mp4,.mov,.webm,video/*" hidden>
     <input type="file" id="nx-audio-input" accept=".mp3,.wav,.flac,.m4a,.ogg,audio/*" hidden>
 
-    <!-- Two-Column Workspace: B. Creation panel | C. Grand smartphone preview -->
+    <!-- Two-Column Workspace: B. Creation panel | C. Multi-device preview -->
     <div class="nx-workspace">
       <section class="nx-card-main" aria-label="Espace de création">
 
         <!-- ==================== STEP 1 — VOTRE IDÉE ==================== -->
         <div id="nx-pane-1">
           <div class="nx-eyebrow">
-            <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z"/></svg>
+            <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z" fill="currentColor" opacity="0.35"/><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z"/></svg>
             <span data-ui="hero.eyebrow">NOUVELLE CRÉATION</span>
           </div>
-          <h1 class="nx-hero-title" id="nx-hero-title">Que voulez-vous <span class="nx-accent">créer</span> ?</h1>
+          <h1 class="nx-hero-title" id="nx-hero-title">Que voulez-vous <span class="nx-accent">créer ?</span></h1>
           <p class="nx-hero-sub" data-ui="hero.sub">Décrivez votre idée. VYROLA imagine votre storyboard et vous accompagne jusqu'à la vidéo finale.</p>
 
-          <div class="nx-prompt-box">
-            <textarea id="nx-prompt-text" maxlength="4000" placeholder="Ex. Une vidéo verticale de 15 secondes présentant votre produit, avec une lumière cinématographique et un message clair…"></textarea>
+          <div class="nx-prompt-box" id="nx-prompt-box">
+            <div class="nx-prompt-top">
+              <textarea id="nx-prompt-text" maxlength="4000" placeholder="Ex. Une vidéo de 30 secondes présentant votre produit, votre service ou une histoire inspirante, avec un style cinématographique…"></textarea>
+              <button type="button" class="nx-prompt-expand" id="nx-prompt-expand" title="Agrandir / réduire la zone de description" aria-label="Agrandir la description" aria-expanded="false">
+                <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+              </button>
+            </div>
+            <div class="nx-prompt-meta-bar">
+              <span class="nx-prompt-count" id="nx-prompt-count">0 / 4000</span>
+            </div>
             <div class="nx-prompt-foot">
               <div class="nx-prompt-tools">
                 <button type="button" class="nx-tool-btn is-magic" id="nx-magic-prompt-btn" title="Améliorer automatiquement la description sans altérer vos marques">
-                  <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z"/></svg>
+                  <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z" fill="currentColor"/></svg>
                   MAGIC PROMPT
                 </button>
                 <button type="button" class="nx-tool-btn" id="nx-add-text-btn" title="Importer un texte (.txt, .md, .srt)">
@@ -216,41 +306,69 @@
                 </button>
                 <button type="button" class="nx-tool-btn" id="nx-mic" title="Dictée vocale (selon le navigateur)" aria-label="Dictée vocale">
                   <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg>
+                  <span data-ui="tool.voice">Dictée</span>
                 </button>
               </div>
-              <span class="nx-prompt-count" id="nx-prompt-count">0 / 4000</span>
             </div>
           </div>
           <div class="nx-media-chips" id="nx-media-chips"></div>
 
-          <!-- Idées populaires (§10) -->
+          <!-- Idées populaires — ALL 11 categories kept with colored icons -->
           <div class="nx-ideas-block">
             <div class="nx-ideas-head">
-              <span data-ui="ideas.label">Idées populaires</span>
-              <button type="button" class="nx-link-btn" id="nx-load-sitevoryx-btn" data-ui="ideas.demo">Charger l'exemple SITEVORYX</button>
+              <span class="nx-ideas-title">
+                <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+                <span data-ui="ideas.label">Idées populaires</span>
+              </span>
+              <button type="button" class="nx-link-btn" id="nx-load-sitevoryx-btn">
+                <svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                <span data-ui="ideas.demo">Charger l'exemple SITEVORYX</span>
+              </button>
             </div>
             <div class="nx-cats" id="nx-cats" role="group" aria-label="Types de contenu">
-              <button type="button" class="nx-cat-pill selected" data-type="tiktok" data-format="9:16" data-duration="15" data-style="cinematic">TikTok</button>
-              <button type="button" class="nx-cat-pill" data-type="instagram" data-format="9:16" data-duration="15" data-style="cinematic">Reels</button>
-              <button type="button" class="nx-cat-pill" data-type="youtube" data-format="16:9" data-duration="60" data-style="cinematic">YouTube</button>
-              <button type="button" class="nx-cat-pill" data-type="pub" data-format="9:16" data-duration="15" data-style="pub">Publicité</button>
-              <button type="button" class="nx-cat-pill" data-type="product" data-format="9:16" data-duration="15" data-style="pub">Produit</button>
-              <button type="button" class="nx-cat-pill" data-type="story" data-format="9:16" data-duration="10" data-style="photorealistic">Story</button>
-              <button type="button" class="nx-cat-pill" data-type="music" data-format="16:9" data-duration="30" data-style="music">Clip musical</button>
-              <button type="button" class="nx-cat-pill" data-type="cuisine" data-format="9:16" data-duration="30" data-style="photorealistic">Recette de cuisine</button>
-              <button type="button" class="nx-cat-pill" data-type="cinema" data-format="16:9" data-duration="60" data-style="cinematic">Court-métrage</button>
-              <button type="button" class="nx-cat-pill" data-type="doc" data-format="16:9" data-duration="60" data-style="doc">Documentaire</button>
-              <button type="button" class="nx-cat-pill" data-type="humour" data-format="9:16" data-duration="15" data-style="animation">Vidéo humour</button>
+              <button type="button" class="nx-cat-pill selected" data-type="tiktok" data-format="9:16" data-duration="15" data-style="cinematic">
+                <svg class="nx-ico nx-ico-xs" style="color:#00D9FF" viewBox="0 0 24 24"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>TikTok
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="instagram" data-format="9:16" data-duration="15" data-style="cinematic">
+                <svg class="nx-ico nx-ico-xs" style="color:#F472B6" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M10 8l6 4-6 4V8z" fill="currentColor" stroke="none"/></svg>Reels
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="youtube" data-format="16:9" data-duration="60" data-style="cinematic">
+                <svg class="nx-ico nx-ico-xs" style="color:#FF1744" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3V9z" fill="currentColor" stroke="none"/></svg>YouTube
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="pub" data-format="9:16" data-duration="15" data-style="pub">
+                <svg class="nx-ico nx-ico-xs" style="color:#FF5C7C" viewBox="0 0 24 24"><path d="M3 11v2a1 1 0 0 0 1 1h2l4 4V6L6 10H4a1 1 0 0 0-1 1zM14 9a4 4 0 0 1 0 6M17 6a8 8 0 0 1 0 12"/></svg>Publicité
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="product" data-format="9:16" data-duration="15" data-style="pub">
+                <svg class="nx-ico nx-ico-xs" style="color:#60A5FA" viewBox="0 0 24 24"><path d="M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2zM12 12l8-4.5M12 12v10M12 12L4 7.5"/></svg>Produit
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="story" data-format="9:16" data-duration="10" data-style="photorealistic">
+                <svg class="nx-ico nx-ico-xs" style="color:#C084FC" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h5v18H6a2 2 0 0 1-2-2V5zM20 5a2 2 0 0 0-2-2h-5v18h5a2 2 0 0 0 2-2V5z"/></svg>Story
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="music" data-format="16:9" data-duration="30" data-style="music">
+                <svg class="nx-ico nx-ico-xs" style="color:#A855F7" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Clip musical
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="cuisine" data-format="9:16" data-duration="30" data-style="photorealistic">
+                <svg class="nx-ico nx-ico-xs" style="color:#FFD700" viewBox="0 0 24 24"><path d="M12 2c3 4 5 6.5 5 10a5 5 0 1 1-10 0c0-3.5 2-6 5-10z"/></svg>Recette de cuisine
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="cinema" data-format="16:9" data-duration="60" data-style="cinematic">
+                <svg class="nx-ico nx-ico-xs" style="color:#2979FF" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M7 7l2-4M14 7l2-4"/></svg>Court-métrage
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="doc" data-format="16:9" data-duration="60" data-style="doc">
+                <svg class="nx-ico nx-ico-xs" style="color:#38BDF8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Documentaire
+              </button>
+              <button type="button" class="nx-cat-pill" data-type="humour" data-format="9:16" data-duration="15" data-style="animation">
+                <svg class="nx-ico nx-ico-xs" style="color:#FBBF24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.3 2 3.5 2 3.5-2 3.5-2M9 10h.01M15 10h.01"/></svg>Vidéo humour
+              </button>
             </div>
           </div>
 
-          <!-- Horizontal Parameters Stack (§11) -->
+          <!-- Horizontal Parameters Stack with colored icons -->
           <div class="nx-settings" id="nx-settings">
             <!-- Durée -->
             <div class="nx-row">
               <div class="nx-row-label">
-                <b data-ui="set.duration">Durée</b>
-                <small data-ui="set.duration_sub">Longueur de votre vidéo</small>
+                <span class="nx-row-ico" aria-hidden="true"><svg class="nx-ico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6M12 2v3"/></svg></span>
+                <span class="nx-row-label-txt"><b data-ui="set.duration">Durée</b><small data-ui="set.duration_sub">Longueur de votre vidéo</small></span>
               </div>
               <div class="nx-row-ctrl">
                 <div class="nx-seg-group cols-6" id="nx-duration-group" role="radiogroup" aria-label="Durée">
@@ -259,7 +377,7 @@
                   <button type="button" class="nx-seg active" data-duration-val="15"><strong>15 sec</strong></button>
                   <button type="button" class="nx-seg" data-duration-val="30"><strong>30 sec</strong></button>
                   <button type="button" class="nx-seg" data-duration-val="60"><strong>60 sec</strong></button>
-                  <button type="button" class="nx-seg" data-duration-val="custom"><strong>Perso</strong></button>
+                  <button type="button" class="nx-seg" data-duration-val="custom"><strong><svg class="nx-ico nx-ico-xs" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>Perso</strong></button>
                 </div>
                 <div class="nx-custom-inline" id="nx-duration-custom-wrap" hidden>
                   <span>Durée personnalisée :</span>
@@ -273,8 +391,8 @@
             <!-- Format -->
             <div class="nx-row">
               <div class="nx-row-label">
-                <b data-ui="set.format">Format</b>
-                <small data-ui="set.format_sub">Optimisé pour vos canaux</small>
+                <span class="nx-row-ico" aria-hidden="true"><svg class="nx-ico" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span>
+                <span class="nx-row-label-txt"><b data-ui="set.format">Format</b><small data-ui="set.format_sub">Optimisé pour vos canaux</small></span>
               </div>
               <div class="nx-row-ctrl">
                 <div class="nx-seg-group cols-4" id="nx-format-group" role="radiogroup" aria-label="Format">
@@ -295,8 +413,8 @@
             <!-- Style -->
             <div class="nx-row">
               <div class="nx-row-label">
-                <b data-ui="set.style">Style</b>
-                <small data-ui="set.style_sub">L'univers visuel</small>
+                <span class="nx-row-ico" aria-hidden="true"><svg class="nx-ico" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".9" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".9" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".9" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".9" fill="currentColor"/><path d="M12 2a10 10 0 0 0 0 20c1.4 0 2.5-1.1 2.5-2.5 0-.6-.2-1.2-.6-1.6-.4-.4-.6-1-.6-1.6a2.5 2.5 0 0 1 2.5-2.5H17a5 5 0 0 0 5-5c0-3.9-4.5-6.8-10-6.8z"/></svg></span>
+                <span class="nx-row-label-txt"><b data-ui="set.style">Style</b><small data-ui="set.style_sub">L'univers visuel</small></span>
               </div>
               <div class="nx-row-ctrl">
                 <div class="nx-style-wrap" id="nx-style-wrap">
@@ -327,21 +445,21 @@
               </div>
             </div>
 
-            <!-- Qualité (5 modes existants) -->
+            <!-- Qualité -->
             <div class="nx-row">
               <div class="nx-row-label">
-                <b data-ui="set.quality">Qualité</b>
-                <small data-ui="set.quality_sub">Équilibre vitesse / détail</small>
+                <span class="nx-row-ico" aria-hidden="true"><svg class="nx-ico" viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/><path d="M2 9h20M12 21L8 9l4-6 4 6-4 12z"/></svg></span>
+                <span class="nx-row-label-txt"><b data-ui="set.quality">Qualité</b><small data-ui="set.quality_sub">Équilibre vitesse / détail</small></span>
               </div>
               <div class="nx-row-ctrl">
                 <div class="nx-seg-group cols-5" id="nx-mode-group" role="radiogroup" aria-label="Mode de qualité">
                   <button type="button" class="nx-seg active" data-mode="auto" title="Automatique"><strong>Automatique</strong><small>Recommandé</small></button>
-                  <button type="button" class="nx-seg" data-mode="express" title="MAGIC EXPRESS"><strong>Express</strong><small>Caméra rapide</small></button>
+                  <button type="button" class="nx-seg" data-mode="express" title="MAGIC EXPRESS"><strong>Express</strong><small>Rapide</small></button>
                   <button type="button" class="nx-seg" data-mode="turbo" title="MAGIC TURBO"><strong>Turbo</strong><small>IA accélérée</small></button>
                   <button type="button" class="nx-seg" data-mode="premium" title="MAGIC PREMIUM"><strong>Premium</strong><small>Équilibré</small></button>
                   <button type="button" class="nx-seg" data-mode="cinema" title="MAGIC CINEMA"><strong>Cinéma</strong><small>Détail max</small></button>
                 </div>
-                <p class="nx-row-hint" id="nx-mode-hint">Automatique choisit le meilleur réglage disponible sur votre machine.</p>
+                <p class="nx-row-hint" id="nx-mode-hint">Automatique choisit le meilleur réglage réellement disponible sur votre machine.</p>
                 <select id="nx-mode" class="nx-sr-only" aria-hidden="true" tabindex="-1">
                   <option value="auto" selected>Automatique</option>
                   <option value="express">MAGIC EXPRESS</option>
@@ -355,31 +473,31 @@
             <!-- Résolution -->
             <div class="nx-row">
               <div class="nx-row-label">
-                <b data-ui="set.resolution">Résolution</b>
-                <small data-ui="set.resolution_sub">Export final compatible</small>
+                <span class="nx-row-ico" aria-hidden="true"><svg class="nx-ico" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 15V9m0 3h3.5m0-3v6M13.5 9h2a2.5 2.5 0 0 1 0 6h-2V9z"/></svg></span>
+                <span class="nx-row-label-txt"><b data-ui="set.resolution">Résolution</b><small data-ui="set.resolution_sub">Export final compatible</small></span>
               </div>
               <div class="nx-row-ctrl">
                 <div class="nx-seg-group cols-4" id="nx-res-group" role="radiogroup" aria-label="Résolution">
                   <button type="button" class="nx-seg" data-res-val="480p"><strong>480p</strong><small>Léger</small></button>
-                  <button type="button" class="nx-seg active" data-res-val="720p"><strong>HD 720p</strong><small>Standard</small></button>
-                  <button type="button" class="nx-seg" data-res-val="1080p"><strong>Full HD</strong><small>1080p</small></button>
+                  <button type="button" class="nx-seg" data-res-val="720p"><strong>HD 720p</strong><small>Standard</small></button>
+                  <button type="button" class="nx-seg active" data-res-val="1080p"><strong>Full HD</strong><small>1080p</small></button>
                   <button type="button" class="nx-seg" data-res-val="4k"><strong>4K</strong><small>Redimensionné</small></button>
                 </div>
                 <p class="nx-row-hint" id="nx-res-hint">Résolution native de génération adaptée au moteur détecté ; la résolution finale ci-dessus s'applique au montage/export.</p>
                 <select id="nx-resolution" class="nx-sr-only" aria-hidden="true" tabindex="-1">
                   <option value="480p">480p</option>
-                  <option value="720p" selected>720p</option>
-                  <option value="1080p">1080p</option>
+                  <option value="720p">720p</option>
+                  <option value="1080p" selected>1080p</option>
                   <option value="4k">4k</option>
                 </select>
               </div>
             </div>
 
-            <!-- Voix & sous-titres (compact) -->
+            <!-- Son & texte (compact) -->
             <div class="nx-row">
               <div class="nx-row-label">
-                <b data-ui="set.audio">Son &amp; texte</b>
-                <small data-ui="set.audio_sub">Narration, sous-titres, musique</small>
+                <span class="nx-row-ico is-violet" aria-hidden="true"><svg class="nx-ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+                <span class="nx-row-label-txt"><b data-ui="set.audio">Son &amp; texte</b><small data-ui="set.audio_sub">Narration, sous-titres, musique</small></span>
               </div>
               <div class="nx-row-ctrl">
                 <div class="nx-voice-row">
@@ -411,12 +529,13 @@
             </div>
           </div>
 
-          <!-- Options avancées masquées par défaut (§12) -->
+          <!-- Options avancées masquées par défaut -->
           <details class="nx-expert" id="nx-expert-panel">
             <summary>
               <span class="nx-expert-sum-l">
-                <svg class="nx-ico nx-ico-sm" style="color:var(--nx-muted)" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .32 1.76l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.98 1.47V21a2 2 0 1 1-4 0v-.09a1.6 1.6 0 0 0-1-1.47 1.6 1.6 0 0 0-1.76.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.47-.98H3a2 2 0 1 1 0-4h.09a1.6 1.6 0 0 0 1.47-1 1.6 1.6 0 0 0-.32-1.76l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.76.32h.08A1.6 1.6 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.6 1.6 0 0 0 .98 1.47 1.6 1.6 0 0 0 1.76-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.76v.08a1.6 1.6 0 0 0 1.47.98H21a2 2 0 1 1 0 4h-.09a1.6 1.6 0 0 0-1.51 1.09z"/></svg>
+                <svg class="nx-ico nx-ico-sm" style="color:#CBD8FF" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .32 1.76l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.98 1.47V21a2 2 0 1 1-4 0v-.09a1.6 1.6 0 0 0-1-1.47 1.6 1.6 0 0 0-1.76.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.47-.98H3a2 2 0 1 1 0-4h.09a1.6 1.6 0 0 0 1.47-1 1.6 1.6 0 0 0-.32-1.76l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.76.32h.08A1.6 1.6 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.6 1.6 0 0 0 .98 1.47 1.6 1.6 0 0 0 1.76-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.76v.08a1.6 1.6 0 0 0 1.47.98H21a2 2 0 1 1 0 4h-.09a1.6 1.6 0 0 0-1.51 1.09z"/></svg>
                 <strong data-ui="expert.title">Options avancées</strong>
+                <span style="color:var(--nx-muted)">—</span>
                 <small data-ui="expert.sub">VYROLA choisit les meilleurs paramètres pour vous.</small>
               </span>
               <svg class="nx-ico nx-ico-sm nx-expert-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
@@ -528,12 +647,13 @@
             </div>
           </details>
 
-          <div class="nx-card-foot">
+          <div class="nx-card-foot is-centered">
             <div class="nx-foot-status" id="nx-status" aria-live="polite"></div>
             <div class="nx-foot-actions">
               <button type="button" class="nx-create" id="nx-create" data-action="MAGIC CREATE" title="MAGIC CREATE — Générer mon storyboard">
+                <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z" fill="currentColor" stroke="none"/></svg>
                 <span data-ui="cta.step1">Générer mon storyboard</span>
-                <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
               </button>
             </div>
           </div>
@@ -571,13 +691,13 @@
             <div class="nx-foot-actions">
               <button type="button" class="nx-btn-primary" id="nx-validate">
                 <span data-ui="cta.step2">Valider mon storyboard</span>
-                <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
               </button>
             </div>
           </div>
         </div>
 
-        <!-- ==================== STEP 3 — VALIDATION (§8) ==================== -->
+        <!-- ==================== STEP 3 — VALIDATION ==================== -->
         <div id="nx-pane-3" hidden>
           <div class="nx-pane-head">
             <div>
@@ -608,14 +728,14 @@
             <button type="button" class="nx-btn-secondary" data-goto-step="2">← Modifier le storyboard</button>
             <div class="nx-foot-actions">
               <button type="button" class="nx-btn-primary" id="nx-start-creation">
-                <span data-ui="cta.step3">Créer ma vidéo</span>
                 <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z" fill="currentColor" stroke="none"/></svg>
+                <span data-ui="cta.step3">Créer ma vidéo</span>
               </button>
             </div>
           </div>
         </div>
 
-        <!-- ==================== STEP 4 — CRÉATION & EXPORT (§8, §15, §18) ==================== -->
+        <!-- ==================== STEP 4 — CRÉATION & EXPORT ==================== -->
         <div id="nx-pane-4" hidden>
           <div class="nx-pane-head">
             <div>
@@ -662,7 +782,7 @@
             </div>
           </div>
 
-          <!-- Export professionnel directement accessible (§8 & §18) -->
+          <!-- Export professionnel directement accessible -->
           <div class="nx-export-panel" id="nx-export-panel">
             <h3>Export professionnel</h3>
             <p class="nx-muted" style="margin-top:4px">Sélectionnez vos formats cibles. Chaque fichier est vérifié sur disque avant d'être annoncé prêt.</p>
@@ -685,8 +805,8 @@
                 <span>Qualité export :</span>
                 <select id="nx-export-quality">
                   <option value="480p">480p</option>
-                  <option value="720p" selected>HD 720p</option>
-                  <option value="full_hd">Full HD 1080p</option>
+                  <option value="720p">HD 720p</option>
+                  <option value="full_hd" selected>Full HD 1080p</option>
                   <option value="4k">4K (2160p)</option>
                 </select>
               </label>
@@ -699,14 +819,14 @@
             </label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
               <button type="button" class="nx-btn-primary" id="nx-export-run">
-                <span data-ui="cta.step4">Exporter ma vidéo</span>
                 <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>
+                <span data-ui="cta.step4">Exporter ma vidéo</span>
               </button>
               <span class="nx-muted" id="nx-status-4" aria-live="polite"></span>
             </div>
             <div id="nx-export-results" class="nx-export-results"></div>
 
-            <!-- Livrables annexes (§18) -->
+            <!-- Livrables annexes -->
             <div class="nx-export-extras">
               <div style="display:flex;flex-wrap:wrap;gap:7px">
                 <button type="button" class="nx-btn-ghost" id="nx-dl-srt-btn">Sous-titres (.srt)</button>
@@ -730,14 +850,42 @@
         </div>
       </section>
 
-      <!-- C. Right Panel — GRAND APERÇU SMARTPHONE (§13 & §14) -->
-      <aside class="nx-card-preview" aria-label="Aperçu vidéo">
+      <!-- C. Right Panel — APERÇU MULTI-APPAREILS -->
+      <aside class="nx-card-preview" aria-label="Aperçu multi-appareils">
+        <!-- Lightweight diagonal neon filmstrip decorative SVG behind device -->
+        <svg class="nx-preview-bg-art" viewBox="0 0 560 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="nxp-film" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#00D9FF" stop-opacity="0.28"/>
+              <stop offset="50%" stop-color="#A855F7" stop-opacity="0.24"/>
+              <stop offset="100%" stop-color="#FF003C" stop-opacity="0.28"/>
+            </linearGradient>
+            <linearGradient id="nxp-beam" x1="0" y1="0.8" x2="1" y2="0.2">
+              <stop offset="0%" stop-color="#A855F7" stop-opacity="0"/>
+              <stop offset="45%" stop-color="#FF1744" stop-opacity="0.65"/>
+              <stop offset="100%" stop-color="#00D9FF" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g transform="rotate(-24 280 430)" opacity="0.55">
+            <rect x="-80" y="340" width="760" height="72" rx="4" fill="none" stroke="url(#nxp-film)" stroke-width="2"/>
+            <path d="M-60 352h720M-60 400h720" stroke="url(#nxp-film)" stroke-width="1.2" stroke-dasharray="10 12"/>
+            <path d="M40 340v72M140 340v72M240 340v72M340 340v72M440 340v72M540 340v72" stroke="url(#nxp-film)" stroke-width="1.2"/>
+          </g>
+          <g transform="rotate(28 320 510)" opacity="0.45">
+            <rect x="-60" y="480" width="700" height="64" rx="4" fill="none" stroke="url(#nxp-film)" stroke-width="1.6"/>
+            <path d="M-40 492h660M-40 532h660" stroke="url(#nxp-film)" stroke-width="1" stroke-dasharray="8 12"/>
+          </g>
+          <path d="M-30 480 C 140 420, 400 320, 590 220" stroke="url(#nxp-beam)" stroke-width="4" fill="none" opacity="0.7"/>
+          <path d="M-20 560 C 180 490, 410 420, 590 340" stroke="url(#nxp-beam)" stroke-width="2" fill="none" opacity="0.55"/>
+        </svg>
+
         <div class="nx-preview-head">
-          <div>
-            <div class="nx-eyebrow" style="margin-bottom:3px" data-ui="preview.eyebrow">APERÇU DU FORMAT</div>
-            <div class="nx-preview-title" id="nx-preview-title">Votre création apparaîtra ici.</div>
+          <div class="nx-preview-heading">
+            <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z" fill="currentColor"/></svg>
+            <span data-ui="preview.eyebrow">APERÇU MULTI-APPAREILS</span>
           </div>
-          <button type="button" class="nx-icon-btn nx-toggle-btn" id="nx-preview-menu-btn" title="Options d'aperçu (ajustement &amp; zones de sécurité)" aria-label="Options d'aperçu" aria-expanded="false">
+          <span class="nx-sr-only" id="nx-preview-title">Votre création apparaîtra ici.</span>
+          <button type="button" class="nx-icon-btn" id="nx-preview-menu-btn" title="Options d'aperçu (ajustement &amp; zones de sécurité)" aria-label="Options d'aperçu" aria-expanded="false">
             <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
           </button>
 
@@ -758,35 +906,69 @@
                 <button type="button" data-safe="reels">Reels</button>
                 <button type="button" data-safe="shorts">Shorts</button>
               </div>
-              <p class="nx-muted" style="font-size:10.5px;margin-top:5px">Repères visuels uniquement — aucune statistique sociale fictive.</p>
+              <p class="nx-muted" style="font-size:10px;margin-top:5px">Repères visuels uniquement — aucune statistique sociale fictive.</p>
             </div>
+            <p class="nx-muted" style="font-size:10px;border-top:1px solid rgba(112,146,240,.22);padding-top:6px">Changer d'appareil modifie uniquement l'aperçu, pas votre format d'export.</p>
           </div>
         </div>
 
-        <div class="nx-device-stage" id="nx-device-stage" data-aspect="9:16">
+        <!-- 4 Visible Multi-Device Selector Cards (does NOT alter project export format) -->
+        <div class="nx-aspect-pills" id="nx-aspect-pills" role="group" aria-label="Choisir l'appareil d'aperçu">
+          <button type="button" class="nx-dev-btn active" data-device="phone" data-preview-aspect="9:16" aria-pressed="true">
+            <svg class="nx-ico" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+            <strong>Smartphone</strong>
+            <small>9:16</small>
+          </button>
+          <button type="button" class="nx-dev-btn" data-device="tablet" data-preview-aspect="4:5" aria-pressed="false">
+            <svg class="nx-ico" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+            <strong>Tablette</strong>
+            <small>4:5</small>
+          </button>
+          <button type="button" class="nx-dev-btn" data-device="desktop" data-preview-aspect="16:9" aria-pressed="false">
+            <svg class="nx-ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <strong>Ordinateur</strong>
+            <small>16:9</small>
+          </button>
+          <button type="button" class="nx-dev-btn" data-device="square" data-preview-aspect="1:1" aria-pressed="false">
+            <svg class="nx-ico" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+            <strong>Carré</strong>
+            <small>1:1</small>
+          </button>
+        </div>
+
+        <!-- Realistic Luminous Device Frame -->
+        <div class="nx-device-stage" id="nx-device-stage" data-device="phone" data-aspect="9:16">
           <div class="nx-device-bezel">
-            <div class="nx-device-notch" aria-hidden="true"></div>
-            <div class="nx-player" id="nx-player-box">
-              <div class="nx-poster-empty" id="nx-poster">
-                <div class="nx-poster-ring" aria-hidden="true">
-                  <svg class="nx-ico" style="width:22px;height:22px" viewBox="0 0 24 24"><path d="M8 6l10 6-10 6V6z" fill="currentColor" stroke="none"/></svg>
+            <div class="nx-device-shell">
+              <div class="nx-device-notch" aria-hidden="true"></div>
+              <div class="nx-player" id="nx-player-box">
+                <div class="nx-poster-empty" id="nx-poster">
+                  <img class="nx-poster-art" id="nx-poster-art" src="/assets/vyrola/preview-welcome.webp" alt="Illustration cinématographique d'accueil (clap et bobine de film)">
+                  <div class="nx-poster-scrim">
+                    <b id="nx-poster-title">Votre création apparaîtra ici.</b>
+                    <small id="nx-poster-sub">Illustration d'accueil · Aucun média généré</small>
+                    <button type="button" class="nx-poster-reset" id="nx-poster-reset" hidden>Revenir à l'illustration</button>
+                  </div>
                 </div>
-                <b>Votre création apparaîtra ici.</b>
-                <small id="nx-poster-sub">9:16 · 15 sec · Aucun contenu généré pour le moment.</small>
-              </div>
-              <img id="nx-preview-img" class="nx-preview-img" hidden alt="Aperçu réel de la scène">
-              <video id="nx-video" hidden playsinline preload="metadata"></video>
-              <div class="badge" id="nx-res-badge">EN ATTENTE</div>
-              <div class="nx-safezone" id="nx-safezone" hidden aria-hidden="true">
-                <div class="nx-safezone-inner"></div>
-                <span class="nx-safezone-tag" id="nx-safezone-tag">Simulation zones de sécurité</span>
+                <img id="nx-preview-img" class="nx-preview-img" hidden alt="Aperçu réel de la scène">
+                <video id="nx-video" hidden playsinline preload="metadata"></video>
+                <div class="badge is-sample" id="nx-res-badge">ILLUSTRATION D'ACCUEIL</div>
+                <div class="nx-export-mismatch" id="nx-export-mismatch" hidden></div>
+                <div class="nx-safezone" id="nx-safezone" hidden aria-hidden="true">
+                  <div class="nx-safezone-inner"></div>
+                  <span class="nx-safezone-tag" id="nx-safezone-tag">Simulation zones de sécurité</span>
+                </div>
               </div>
             </div>
           </div>
+          <div class="nx-device-stand" aria-hidden="true">
+            <div class="nx-device-neck"></div>
+            <div class="nx-device-base"></div>
+          </div>
         </div>
 
-        <!-- Real video player transport bar (§13) -->
-        <div class="nx-transport" id="nx-transport" aria-label="Contrôles de lecture">
+        <!-- Real video player transport bar (hidden when no video is loaded) -->
+        <div class="nx-transport" id="nx-transport" aria-label="Contrôles de lecture" hidden>
           <button type="button" class="nx-tr-btn" id="nx-tr-play" title="Lecture / Pause" aria-label="Lecture ou pause" disabled>
             <svg class="nx-ico nx-ico-sm" id="nx-tr-play-ico" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z" fill="currentColor" stroke="none"/></svg>
           </button>
@@ -806,16 +988,17 @@
           </button>
         </div>
 
-        <div class="nx-scene-switcher" id="nx-scene-switcher" aria-label="Navigation entre les scènes"></div>
+        <!-- Horizontal Cinematic Thumbnail Strip -->
+        <div class="nx-strip-wrap">
+          <div class="nx-strip-head">
+            <span id="nx-strip-label">Exemples d'inspiration</span>
+            <span class="nx-strip-tag" id="nx-strip-tag">Non générés</span>
+          </div>
+          <div class="nx-scene-switcher" id="nx-scene-switcher" aria-label="Exemples et scènes du projet"></div>
+        </div>
 
         <div class="nx-preview-foot">
-          <span class="nx-preview-spec" id="nx-play-note">9:16 · 15 sec · Automatique · HD 720p</span>
-          <div class="nx-aspect-pills" id="nx-aspect-pills" aria-label="Changer le format">
-            <button type="button" class="active" data-preview-aspect="9:16">9:16</button>
-            <button type="button" data-preview-aspect="16:9">16:9</button>
-            <button type="button" data-preview-aspect="1:1">1:1</button>
-            <button type="button" data-preview-aspect="4:5">4:5</button>
-          </div>
+          <span class="nx-preview-spec" id="nx-play-note">Durée cible : 0:15 · Aucune scène · Format : 9:16 · Qualité : Full HD</span>
         </div>
       </aside>
     </div>
