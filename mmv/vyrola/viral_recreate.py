@@ -43,7 +43,7 @@ def _dominant_palette(img_path: Path, count: int = 3) -> tuple[list[str], float]
     with Image.open(img_path) as im:
         small = im.convert("RGB").resize((96, 96))
         gray = small.convert("L")
-        pixels = list(gray.getdata())
+        pixels = list(gray.tobytes())
         mean_luma = round(sum(pixels) / max(1, len(pixels)), 1)
         quant = small.quantize(colors=max(2, count), method=Image.Quantize.MEDIANCUT).convert("RGB")
         colors = sorted(quant.getcolors(maxcolors=256) or [], reverse=True)[:count]

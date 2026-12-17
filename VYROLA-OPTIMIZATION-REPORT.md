@@ -1,72 +1,79 @@
-# VYROLA ULTIMATE — Rapport d'optimisation des performances
+# VYROLA ULTIMATE — Rapport d'optimisation (Magic Smart AI Engine V2)
 
 - **Date** : 17 décembre 2026
-- **Référence mesurée principale** : MacBook Air M2, 16 Go RAM unifiée, ARM64, macOS 26.5.1, FastMetal-1.3B-QAD (13,40 Go) et FastMetal-5B-QAD (19,52 Go).
+- **Branche** : `arena/339e66be-vyrola-music-video-studio`
+- **Machine de référence de l'audit réel** : MacBook Air M2, 16 Go de mémoire unifiée, ARM64, `27 %` de RAM libre, `5 654 Mo` de swap.
 
-> **Discipline de mesure** : les mesures ci-dessous distinguent strictement :
-> 1. **Cache froid / nouveau prompt** vs **prompt déjà en cache** (`prompt_embeds`).
-> 2. **Temps horloge total** (`wall_clock_seconds`) vs **temps interne** (`internal_total_seconds`).
-> 3. **Pic MLX GPU actif** (`peak_mlx_gib`) vs **RAM totale macOS** (jamais confondus).
-> 4. **Validé sur matériel réel** vs **implémenté & testé unitairement, en attente de mesure sur Mac M2 réel**.
+> **Règle d'honnêteté** : ce document sépare strictement (1) les décisions **réellement produites par `plan_fastmetal_run()`**, (2) les temps **mesurés en direct sur le Mac M2 de l'utilisateur**, et (3) les chiffres **externes publiés par FastVideo**. Aucun nouveau chronométrage MLX n'a été exécuté depuis Arena (sandbox Linux CPU sans Apple Silicon).
 
----
+## 1. Pourquoi l'audit réel a dépassé 16 minutes
 
-## 1. Diagnostic du goulot d'étranglement principal (~90 s sur M2)
+Sur le brief `5 s` (`2 × 2,5 s`), `16:9`, `Auto`, `HD 720p` :
+1. Le champ `resolution` envoyait `720p` au lieu de `auto`, forçant **`1280×704×61`**.
+2. `FastMetal-5B-QAD` était choisi avec **`--compile`** et **sans `--fast` (RIFE 2×)** alors que le Mac était en pression mémoire critique (`27 %` libre, `5 654 Mo` de swap).
+3. Le pré-encodeur batch UMT5 plantait à cause d'un décalage d'API avec `prompt_cache.py`, obligeant à recharger l'encodeur texte.
+4. Résultat réel observé : **scène 1 = `476,6 s`**, génération totale **`> 16 min` incomplète**.
 
-Mesures réelles utilisateur avant MISSION FINALE (33 frames @ 16 fps, `taehv`) :
+## 2. Planification adaptative FastMetal V2 (`plan_fastmetal_run`)
 
-| Modèle | Résolution | Condition | Encodage texte | Débruitage | Décodage TAEHV | Interne | Total horloge | Pic MLX |
-|---|---|---|---:|---:|---:|---:|---:|---:|
-| FastMetal-5B-QAD | `640×352` | Nouveau prompt (`fp16/cpu`) | **89,664 s** | 29,095 s | 2,281 s | 121,841 s | 127,55 s | 5,994 GiB |
-| FastMetal-5B-QAD | `1280×704` | Nouveau prompt (`fp16/cpu`) | **91,288 s** | 138,474 s | 2,784 s | 236,312 s | 243,54 s | 7,514 GiB |
-| FastMetal-1.3B-QAD | `640×352` | 1er run Wan VAE | *(inclus)* | *(inclus)* | — | — | 277,50 s | — |
-| FastMetal-1.3B-QAD | `640×352` | Prompt caché + TAEHV | *(caché)* | *(inclus)* | — | — | 56,84 s | — |
-| FastMetal-1.3B-QAD | `640×352` | Prompt caché + RIFE + TAEHV | *(caché)* | *(inclus)* | — | — | 35,73 s | — |
-| FastMetal-1.3B-QAD | `640×352` | Fast Spatial + RIFE + TAEHV | *(caché)* | *(inclus)* | — | — | 12,24 s *(❌ qualité dégradée)* | — |
-| FastMetal-1.3B-QAD | `640×352` | REFINE + TAEHV | *(caché)* | *(inclus)* | — | — | 45,60 s *(⚠️ gain non probant)* | — |
+Sorties **exactes** de `mmv.vyrola.video_engines.fastmetal.plan_fastmetal_run()` mesurées en Python dans `.venv` (`seconds=2.5`, `aspect="16:9"`, `decode_backend="taehv"`) :
 
-**Cause racine vérifiée dans le code source upstream `hao-ai-lab/FastVideo`** :
-1. Chaque exécution CLI lance un nouveau sous-processus Python qui recharge les ~11,36 Go de poids **UMT5-XXL** (`text_encoder/*.safetensors`) depuis le SSD.
-2. En 5B (`mlx_wan22_generate.py`), UMT5-XXL est exécuté par défaut en **`fp16` sur `cpu`** (validé upstream pour parité numérique et éviter le dépassement mémoire MPS, PR #1802).
-3. Sur un projet de 5 scènes, cela impose **5 × ~90 s = ~450 s** d'encodage texte avant même le débruitage.
-4. De plus, `mlx_wan22_generate.py` et `mlx_wan_prompt_to_video.py` disposent déjà d'un cache persistant d'embeddings (`~/.cache/fastvideo/prompt_embeds/`, géré par `fastvideo/mlx_runtime/prompt_cache.py`).
+| Profil matériel & pression simulée | Modèles locaux | Mode | Résolution demandée | Modèle choisi | Résolution native | RIFE 2× (`--fast`) | `--compile` |
+|---|---|---|---|---|---|---|---|
+| Mac 16 Go critique (`27 %` / `5 654 Mo` swap) | `1.3B + 5B` | `auto` | `auto` | `fastmetal_1_3b` | `640×352` (`61f@24`) | **Oui** (`2×`) | **Non** |
+| Mac 16 Go critique (`27 %` / `5 654 Mo` swap) | `1.3B + 5B` | `turbo` | `720p` | `fastmetal_1_3b` | `640×352` (`61f@24`) | **Oui** (`2×`) | **Non** |
+| Mac 16 Go critique (`27 %` / `5 654 Mo` swap) | `1.3B + 5B` | `express` | `auto` | `fastmetal_1_3b` | `640×352` (`61f@24`) | **Oui** (`2×`) | **Non** |
+| Mac 16 Go critique (`27 %` / `5 654 Mo` swap) | `1.3B + 5B` | `premium` | `auto` | `fastmetal_5b` | `640×352` (`61f@24`) | Non | **Non** |
+| Mac 16 Go élevé (`38 %` / `2 500 Mo` swap) | `1.3B + 5B` | `auto` | `auto` | `fastmetal_5b` | `832×480` (`61f@24`) | **Oui** (`2×`) | **Non** |
+| Mac 16 Go normal (`60 %` / `200 Mo` swap) | `1.3B + 5B` | `auto` | `auto` | `fastmetal_5b` | `832×480` (`61f@24`) | **Oui** (`2×`) | Oui |
+| Mac 16 Go normal (`60 %` / `200 Mo` swap) | `1.3B + 5B` | `turbo` | `auto` | `fastmetal_1_3b` | `640×352` (`61f@24`) | **Oui** (`2×`) | Oui |
+| Mac 16 Go normal (`60 %` / `200 Mo` swap) | `1.3B + 5B` | `premium` | `auto` | `fastmetal_5b` | `1280×704` (`61f@24`) | Non | Oui |
+| Mac 24 Go normal (`65 %` / `100 Mo` swap) | `1.3B + 5B` | `auto` | `auto` | `fastmetal_5b` | `832×480` (`61f@24`) | **Oui** (`2×`) | Oui |
+| Mac 24 Go normal (`65 %` / `100 Mo` swap) | `1.3B + 5B` | `premium` | `auto` | `fastmetal_5b` | `1280×704` (`61f@24`) | Non | Oui |
+| Mac 36 Go normal (`70 %` / `0 Mo` swap) | `1.3B + 5B` | `cinema` | `auto` | `fastmetal_5b` | `1280×704` (`61f@24`) | Non | Oui |
+| Mac 36 Go normal (`70 %` / `0 Mo` swap) | `1.3B + 5B + 14B` | `cinema` | `auto` | `fastmetal_14b` | `832×480` (`61f@24`) | Non | Oui |
 
----
+> En pression critique avec `resolution="720p"`, `adjustments_fr` informe explicitement l'utilisateur que le rendu natif est abaissé à `640×352` et que l'export final mettra la vidéo à la résolution cible.
+> Note : `--fast-spatial` n'est **jamais** activé automatiquement (très rapide — `12,2 s` sur M2 en `1.3B` — mais qualité visuelle floue confirmée par FastVideo et l'audit).
 
-## 2. Optimisations implémentées en Phase 5
+## 3. Mécanismes techniques ajoutés
 
-| Optimisation | Fichier | Effet attendu | Statut |
-|---|---|---|---|
-| **Pré-encodage batch UMT5-XXL** | `mmv/vyrola/video_engines/fastmetal_preencode.py` | Charge UMT5-XXL **une seule fois** pour les N scènes non cachées, écrit les `.npy` + `.npy.json` exacts (`wan22_<digest32>.npy` en `fp16` pour 5B, `<digest32>.npy` `bf16→fp32` pour 1.3B/14B) via `fastvideo.mlx_runtime.prompt_cache`, puis libère totalement la RAM en quittant le sous-processus avant MLX DiT. **Aucun remplacement par un encodeur incompatible.** | *Implémenté, câblé dans `/queue/{id}/start` & `/engines/fastmetal/preencode` — **en attente de mesure sur Mac M2 réel*** |
-| **Correction CLI upstream 5B** | `mmv/vyrola/video_engines/fastmetal.py` | Utilise `--mlx-checkpoint`, `--text-encoder-root`, `--vae-root`, `--decode-backend taehv`, `--prompt-cache`, `--compile`, `--metrics-json`, `HF_HUB_OFFLINE=1`. | *Testé unitairement (Linux) — à valider sur Mac réel* |
-| **TAEHV par défaut** | `mmv/vyrola/video_engines/fastmetal.py` | Décodage latent ~2,3 s au lieu de ~200 s (Wan VAE). | *Validé sur M2 (CLI)* |
-| **RIFE (`--fast`) uniquement en `TURBO`** | `mmv/vyrola/video_engines/fastmetal.py` | Réduit le temps de débruitage en divisant le nombre de frames générées (MS-SSIM ~0,97). Désactivé en `PREMIUM`/`CINEMA`. | *Option câblée* |
-| **`Fast Spatial` & `REFINE` OFF par défaut** | `mmv/vyrola/video_engines/fastmetal.py` | Évite la perte de qualité sévère de `--fast-spatial` et le surcoût sans gain probant de `--refine`. Reste activable uniquement en mode expert. | *Implémenté & testé* |
-| **Alignement grille + palier matériel** | `mmv/vyrola/video_engines/fastmetal.py` | Largeur/hauteur multiples de **32**, `num_frames % 4 == 1`, plafond adapté à 16 Go **sans brider** les Mac 24–128+ Go ni les PC GPU. | *Testé unitairement* |
-| **Mode subprocess encode (1.3B sur 16 Go)** | `mmv/vyrola/video_engines/fastmetal.py` | Passe `--prompt-encode-mode subprocess` sur Mac < 20 Go pour libérer PyTorch/UMT5 avant MLX DiT. | *Testé unitairement* |
-| **Cache étendu (`embedding`, `metrics`)** | `mmv/vyrola/cache.py` | Ajout des catégories `embedding` et `metrics` + inspection lecture seule de `~/.cache/fastvideo/prompt_embeds/`. | *Testé réellement* |
-| **Profil de performance persistant** | `mmv/vyrola/perf_profile.py` | Enregistre les vraies mesures dans `perf-profile.json`, en séparant `new_prompt` et `cached_prompt`, médiane/min/max. Ne fabrique jamais d'estimation à 0 échantillon. | *Testé réellement* |
-| **FFmpeg `zoompan` optimisé & non déformé** | `mmv/vyrola/video_engines/ffmpeg_motion.py` | Ajout de `:s={width}x{height}:fps={fps}` et supersampling maîtrisé (`1.5×` ≤ 720p, `1.15×` > 720p au lieu de `2×`). | *Testé réellement* |
+1. **Détection de pression mémoire multi-OS (`mmv/nexora/resources.py`)** :
+   - macOS : `vm_stat` + `sysctl -n vm.swapusage`.
+   - Linux : `/proc/meminfo` (`MemAvailable`, `SwapTotal`, `SwapFree`).
+   - Windows : `GlobalMemoryStatusEx` (`ullAvailExtendedVirtual` corrigé).
+   - Niveaux `normal`, `elevated`, `critical` + `smart_ram_recommendation()`.
+2. **Inspection des flags du script FastVideo (`inspect_script_flags`)** :
+   - Vérifie les options réellement supportées par `mlx_wan22_generate.py` et `mlx_wan_prompt_to_video.py` avant d'assembler la ligne de commande, afin d'éviter un crash silencieux en cas de version différente.
+   - `POST /api/vyrola/engines/fastmetal/plan` expose le plan avant lancement (utile pour l'UI et `tools/validate-local-mac.sh`).
+3. **Correction du pré-encodeur batch UMT5 (`fastmetal_preencode.py`)** :
+   - Aligné sur `hao-ai-lab/FastVideo/fastvideo/mlx_runtime/prompt_cache.py` :
+     - `text_encoder_fingerprint(Path(model_root))` avec `Path` (`.resolve()`).
+     - `save_prompt_cache(cache_path, embeds, fingerprint)` à **3 arguments exactement**.
+     - Troncature `seq_len`, padding zéro vers `max_sequence_length`, conversion `bf16 → float32`, tenseur CPU contigu `(1, max_sequence_length, dim)`.
+   - Permet de ne charger UMT5 qu'**une seule fois** pour toutes les scènes d'un storyboard via `POST /api/vyrola/engines/fastmetal/preencode` (avec `mode`).
+   - `GET /api/vyrola/engines/fastmetal/cache` expose les statistiques en lecture seule de `~/.cache/fastvideo/prompt_embeds/`.
+4. **Progression temps réel & arrêt propre** :
+   - `generate()` lit les logs en continu et met à jour `active_job` à chaque jalon FastVideo (`[wan22 fast]`, `[5B] prompt encoded`, `[5B] DiT loaded`, `[5B refine]`, `denoise step i/n`, `[5B] decoded via`).
+   - `GET /api/vyrola/engines/active-progress` est interrogé toutes les `1,5 s` par `home.js`.
+   - `stop_all_active()` interrompt immédiatement le processus actif depuis `POST /api/vyrola/queue/{id}/cancel`.
+5. **Estimation 3 niveaux (`mmv/vyrola/perf_profile.py`)** :
+   - Séparation des mesures par bucket (modèle / résolution / mode / `run_kind` : `cold`, `warm`, `cached`) afin qu'une exécution lente `5B 1280×704` à froid ne pollue plus l'ETA d'un rendu `1.3B 640×352` à chaud.
+6. **Gating strict T2V (`mmv/vyrola/hybrid_video.py`)** :
+   - Comme les scripts MLX FastMetal sont **T2V uniquement** (aucun flag `--image`), une scène imposant strictement une image de référence est routée vers `ffmpeg_motion` plutôt que d'ignorer silencieusement l'image.
+7. **Export V2 & recadrage intelligent (`mmv/vyrola/export.py`)** :
+   - `fit="smart_crop"` (`detect_smart_crop_focus()`) suit le sujet décentré lors de la conversion `16:9 → 9:16` / `1:1` / `4:5`.
+   - `probe_media()` vérifie résolution et flux audio/vidéo en sortie.
 
----
+## 4. Rappel des temps de référence (gain attendu à vérifier sur le Mac M2)
 
-## 3. Ce qui a été volontairement écarté (pour ne pas casser le produit)
-
-- **Remplacer UMT5-XXL par un encodeur plus petit (T5-base / CLIP / Qwen)** : **interdit** — les poids DiT de Wan 2.1/2.2 sont conditionnés sur l'espace d'embeddings exact d'UMT5-XXL ; un autre encodeur produirait du bruit incohérent.
-- **Fusionner les poids de deux modèles incompatibles** : **interdit**.
-- **Forcer `fast-spatial` par défaut** : **écarté** (qualité jugée insuffisante sur M2).
-- **Lancer deux moteurs IA lourds en parallèle** : **interdit** sur 16 Go (verrou `one_heavy_engine_at_a_time` + vérification `free_ram_gb()`).
-- **Annoncer un temps « prompt caché » comme un temps « nouveau prompt »** : **interdit** (`parse_fastmetal_metrics` et `perf_profile` étiquettent systématiquement `run_kind`).
-
----
-
-## 4. Protocole de mesure sur Mac M2 réel (à exécuter localement)
-
-1. Lancer `./tools/validate-local-mac.sh` (détecte automatiquement `~/AI-ENGINES/models/fastmetal/FastMetal-5B-QAD` et `1.3B-QAD`).
-2. Pour comparer **nouveau prompt** vs **prompt caché** :
-   ```bash
-   VYROLA_BENCH_SECOND_RUN=1 ./tools/validate-local-mac.sh
-   ```
-3. Pour tester le **pré-encodage batch** sur les 5 scènes SITEVORYX :
-   - Appeler `POST /api/vyrola/engines/fastmetal/preencode` (ou démarrer directement `POST /api/vyrola/queue/{project_id}/start`).
-   - Consulter `GET /api/vyrola/performance/profile` pour lire les médianes réelles séparées par `run_kind`.
+- **Audit VYROLA avant correctif** (M2 16 Go, 5B `1280×704×61`, `--compile`, sans RIFE, swap `5 654 Mo`) : **`476,6 s` scène 1** (`> 16 min` incomplet).
+- **Mesure directe FastMetal utilisateur** (même M2 16 Go, ~2 s) :
+  - `1.3B TAEHV + RIFE` : **`35,7 s`** (soit un ordre de grandeur nettement plus rapide que `476,6 s`, **à confirmer sur 2,5 s en pression réelle avec `tools/validate-local-mac.sh`**).
+  - `1.3B TAEHV` sans RIFE : **`56,8 s`**.
+  - `5B 640×352` : **`127,6 s`**.
+  - `5B 1280×704` : **`243,5 s`**.
+- **Références externes FastVideo** (`apple_silicon_fast_mode.md` / blog FastMetal) :
+  - M4 (`1.3B 480×832×81`) : `~90 s → ~35 s` avec `--fast` (+ `~1,4 s` RIFE, MS-SSIM `0,97`).
+  - M4 Max 36 Go (`5B 1280×704×81`) : `151,42 s` (`9,34 GiB`) → `--fast` `47,24 s` (`7,97 GiB`).
+  - M5 Air 24 Go (`5B 1280×704×81`) : `200,1 s` (`9,54 GiB`) → `--fast` `90,7 s` (`8,11 GiB`).

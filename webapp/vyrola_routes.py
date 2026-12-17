@@ -1064,6 +1064,7 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         """Preview the adaptive FastMetal execution plan for the current hardware & memory pressure."""
         from mmv.nexora import resources as nx_res
         from mmv.vyrola.video_engines import fastmetal as _fm
+        from mmv.vyrola.video_engines.base import GenerationRequest
         body = value or {}
         ram = float(body.get("ram_gb") or nx_res.total_ram_gb() or 0.0)
         mp = nx_res.memory_pressure()

@@ -9,14 +9,27 @@ $env:PYTHONPATH = $Root
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $Python)) { $Python = "python" }
 
-Write-Host "=== 1. Diagnostic matériel Windows ===" -ForegroundColor Cyan
-& $Python -m mmv.vyrola.diagnostics
+Write-Host "=== 1. Diagnostic matériel Windows (RAM, VRAM, pression mémoire & Ollama) ===" -ForegroundColor Cyan
+& $Python -c "
+import json
+from mmv.vyrola.diagnostics import run_diagnostics
+d = run_diagnostics()
+print(json.dumps({
+    'platform': d.get('platform'),
+    'ram_gb': d.get('ram_gb'),
+    'free_ram_gb': d.get('free_ram_gb'),
+    'memory_architecture': d.get('memory_architecture'),
+    'memory_pressure': d.get('memory_pressure'),
+    'gpu': d.get('gpu'),
+    'ollama': d.get('ollama'),
+}, indent=2, ensure_ascii=False))
+"
 
 Write-Host "`n=== 2. Vérification Protected Scheme Mondo ===" -ForegroundColor Cyan
 & $Python -c "from mmv import protected_scheme; bad = protected_scheme.check(); assert not bad, bad; print('OK - 23/23 fichiers proteges intacts')"
 
-Write-Host "`n=== 3. Suite de tests VYROLA Ultimate ===" -ForegroundColor Cyan
-& $Python -m pytest -o addopts="" tests/test_vyrola_ultimate.py tests/test_vyrola_estimates.py tests/test_vyrola_i18n.py tests/test_vyrola_export.py tests/test_vyrola_scenario.py tests/test_vyrola_ollama.py tests/test_vyrola_mission_finale.py -q
+Write-Host "`n=== 3. Suite de tests VYROLA Ultimate V2 & scénarios FFmpeg ===" -ForegroundColor Cyan
+& $Python -m pytest -o addopts="" tests/test_vyrola_ultimate.py tests/test_vyrola_estimates.py tests/test_vyrola_i18n.py tests/test_vyrola_export.py tests/test_vyrola_scenario.py tests/test_vyrola_ollama.py tests/test_vyrola_mission_finale.py tests/test_vyrola_ui_redesign.py tests/test_vyrola_ultimate_v2.py tests/test_vyrola_quality_scenarios.py -q
 
 Write-Host "`n=== 4. Test voix locale Windows SAPI ===" -ForegroundColor Cyan
 $TmpWav = Join-Path $env:TEMP ("vyrola-voice-" + [guid]::NewGuid().ToString("N") + ".wav")
@@ -52,5 +65,6 @@ with tempfile.TemporaryDirectory() as td:
     print('9:16:', res916['measured']['output_resolution'], res916['measured']['render_seconds'])
 "
 
-Write-Host "`nNOTE Windows natif: préférez WanGP / Diffusers / ComfyUI natifs avant WSL2. FastWan CUDA requiert Linux ou WSL2." -ForegroundColor Yellow
+Write-Host "`nNOTE Windows natif: préférez Diffusers / ComfyUI (GPL-3.0, outil externe) ou WanGP (WanGP Community License 2.0 — outil externe uniquement, non intégré commercialement) avant WSL2. FastWan CUDA requiert Linux ou WSL2." -ForegroundColor Yellow
+Write-Host "NOTE Licences LLM: Qwen2.5-3B est non-commercial (Qwen Research License). Préférez qwen3:4b, qwen3:1.7b, qwen2.5:1.5b ou qwen2.5:7b (Apache-2.0)." -ForegroundColor Yellow
 Write-Host "=== Validation locale Windows terminée ===" -ForegroundColor Green

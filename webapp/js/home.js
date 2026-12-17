@@ -1314,12 +1314,15 @@ function startFreshProject({ confirmIfDirty = true } = {}) {
   setProjectId(newProjectId());
   setProjectTitle(fr() ? "Nouveau projet" : "New project");
   state.scenario = null; state.scenarioId = ""; state.song = ""; state.songLabel = "";
-  state.uploadedVideos = []; state.sceneOutputs = {}; state.lastExport = "";
+  state.uploadedVideos = []; state.sceneOutputs = {}; state.lastExport = ""; state.activePreviewKey = "";
   state.narrationFile = ""; state.subtitlesUrl = ""; state.hybridPlan = null; state.demoMeta = null;
   if ($("#nx-prompt-text")) { $("#nx-prompt-text").value = ""; $("#nx-prompt-count").textContent = "0 / 4000"; }
   $("#nx-prompt-box")?.classList.remove("is-expanded");
   $("#nx-prompt-expand")?.setAttribute("aria-expanded", "false");
   if ($("#nx-brand-terms")) $("#nx-brand-terms").value = "";
+  if ($("#nx-publish-title")) $("#nx-publish-title").value = "";
+  if ($("#nx-publish-desc")) $("#nx-publish-desc").value = "";
+  if ($("#nx-publish-tags")) $("#nx-publish-tags").value = "";
   if ($("#nx-export-results")) $("#nx-export-results").innerHTML = "";
   if ($("#nx-download-mp4")) $("#nx-download-mp4").hidden = true;
   renderMediaBar();

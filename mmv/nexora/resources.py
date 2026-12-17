@@ -60,7 +60,7 @@ def total_ram_gb() -> float:
                     ("ullAvailPageFile", ctypes.c_ulonglong),
                     ("ullTotalVirtual", ctypes.c_ulonglong),
                     ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
                 ]
             st = _MEM(dwLength=ctypes.sizeof(_MEM))
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
@@ -106,7 +106,7 @@ def free_ram_gb() -> float:
                     ("ullAvailPageFile", ctypes.c_ulonglong),
                     ("ullTotalVirtual", ctypes.c_ulonglong),
                     ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
                 ]
             st = _MEM(dwLength=ctypes.sizeof(_MEM))
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
@@ -159,7 +159,7 @@ def swap_usage_mb() -> tuple[float, float]:
                     ("ullAvailPageFile", ctypes.c_ulonglong),
                     ("ullTotalVirtual", ctypes.c_ulonglong),
                     ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
                 ]
             st = _MEM(dwLength=ctypes.sizeof(_MEM))
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
