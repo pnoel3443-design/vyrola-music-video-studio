@@ -37,3 +37,30 @@
 - **Rendu navigateur réel (Chromium / Safari / Edge)** : aucun binaire Chromium/Playwright disponible dans le sandbox
 - **Comparaison visuelle à une nouvelle maquette image** : aucune nouvelle image n'était jointe au prompt (refonte réalisée selon la spécification textuelle §11)
 - **3 méta-tests récursifs** (`test_phase3_24_checks`, `test_phase4_magic_engine_universal`, `test_phase5_no_regression`) désélectionnés en routine car ils lancent des `pytest` imbriqués / `pip wheel` dépassant les timeouts courts
+
+---
+
+## 3. Addendum — FINAL PREMIUM UI REDESIGN (post-`b399dd7`, 17 décembre 2026)
+
+Refonte UI/UX exclusive d'après la maquette officielle fournie (`3402×1904` Retina, non utilisée en image de fond), sans modifier `main` ni les moteurs IA.
+
+### Checklist de validation (15 points)
+
+| # | Critère | Statut | Preuve |
+|---|---|---|---|
+| 1 | Fidélité structure & palette à la maquette officielle (vrais composants) | ✅ (code) / ⏳ (visuel navigateur) | `webapp/nexora.css`, `webapp/index.html` — à inspecter localement (pas de Chromium/Playwright dans le sandbox) |
+| 2 | Identité `VYROLA ULTIMATE`, `AI VIDEO STUDIO`, `POWERED BY NEXORA MAGIC AI ENGINE` | ✅ | `test_identity_spelling_and_no_credits_or_fake_stats` (`0` occurrence `VYLORA`/`VIROLA`) |
+| 3 | Suppression complète des crédits, achats de crédits, `AL / Mon compte` et abonnements | ✅ | `0` occurrence de `crédit`/`credit`/`Mon compte` dans `#nx-app` |
+| 4 | Barre latérale 9 entrées + pied (repliable + tiroir mobile) | ✅ | `test_layout_sidebar_topbar_stepper_and_step1_controls` |
+| 5 | Barre haute en langage simple (0 nom technique, pas de `Système prêt` factice) | ✅ | `test_layout_sidebar_topbar_stepper_and_step1_controls` + `evaluateReadiness()` |
+| 6 | Parcours 4 étapes (`Votre idée`, `Storyboard`, `Validation`, `Création`) + 4 CTA rouges proportionnés | ✅ | `webapp/index.html`, `webapp/js/home.js` |
+| 7 | Étape 1 : sous-titre exact, prompt, imports (texte/images/vidéo/audio), 11 idées populaires | ✅ | `test_layout_sidebar_topbar_stepper_and_step1_controls` |
+| 8 | `MAGIC PROMPT` sans altérer marques/slogans (correctif Ollama `prompt_optimizer.py:160`) | ✅ | `test_prompt_optimizer_ollama_preserves_brands_without_nameerror` (`SITEVORIX` → `SITEVORYX`) |
+| 9 | Durée (dont perso), Format (`9:16/16:9/1:1/4:5`), Style (9), Qualité (5), Résolution (natif vs export) | ✅ | `webapp/index.html`, `updateResolutionHint()` |
+| 10 | Options avancées repliées par défaut (`<details>` sans `open`) avec tous les réglages techniques | ✅ | `test_layout_sidebar_topbar_stepper_and_step1_controls` |
+| 11 | Grand aperçu smartphone adaptatif, 0 fausse stat/image, lecteur complet, zones de sécurité simulées opt-in | ✅ | `webapp/index.html`, `webapp/nexora.css`, `webapp/js/home.js` |
+| 12 | Storyboard sans troncature + édition durée + `move`/`duplicate`/`delete`/`add` corrigés | ✅ | `test_api_storyboard_duration_move_montage_srt_and_export_probe` |
+| 13 | Export multi-formats (`quality`), `.srt`, miniature, description/hashtags, audio séparé, sonde `Range: bytes=0-0` | ✅ | `test_api_storyboard_duration_move_montage_srt_and_export_probe` (HTTP `206` vérifié) |
+| 14 | Schéma protégé, `#nx-studio` intact, assistant d'installation & zéro téléchargement non autorisé | ✅ | `protected_scheme.check()` = `0`, `#nx-studio` identique (`132 453` car.) |
+| 15 | Suite de régression, audit statique & scan secrets | ✅ | `99 passed, 2 skipped, 3 deselected, 0 failed` ; `0` secret |
+

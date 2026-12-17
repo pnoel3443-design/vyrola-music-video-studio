@@ -363,7 +363,7 @@ def test_phase7_to_9_ui_redesign_and_no_truncation():
 
     # Official VYROLA ULTIMATE markers, 4+1 modes, adaptive preview, export pane, wizard button
     for marker in [
-        "VYROLA ULTIMATE", "NEXORA AI ENGINE", "nx-device-stage", "nx-aspect-pills",
+        "VYROLA ULTIMATE", "NEXORA MAGIC AI ENGINE", "nx-device-stage", "nx-aspect-pills",
         "nx-pane-4", "nx-expert-panel", "nx-wizard-btn", "nx-load-sitevoryx-btn",
         "MAGIC EXPRESS", "MAGIC TURBO", "MAGIC PREMIUM", "MAGIC CINEMA",
         "nx-scene-switcher", "nx-live-meta",
