@@ -1403,6 +1403,32 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         target = inside(store.home, str(value.get("path", "")))
         return smart_install.verify_sha256(target, str(value.get("sha256", "")))
 
+    @app.post("/api/vyrola/install/repair")
+    def install_repair() -> dict:
+        """Safe studio repair: refresh engine detection cache, remove 0-byte orphan renders,
+        and inspect FastMetal checkpoints — NEVER deletes user models or originals."""
+        from mmv.vyrola.video_engines import detect_all, invalidate_cache
+        from mmv.vyrola.video_engines.fastmetal import scan_local_models
+        invalidate_cache()
+        rdir = render_dir()
+        removed_orphans = 0
+        for p in list(rdir.glob("*.mp4")):
+            try:
+                if p.is_file() and p.stat().st_size == 0:
+                    p.unlink()
+                    removed_orphans += 1
+            except OSError:
+                pass
+        engines = detect_all(force=True)
+        return {
+            "ok": True,
+            "removed_empty_renders": removed_orphans,
+            "engines_refreshed": len(engines),
+            "fastmetal_checkpoints": scan_local_models(),
+            "message_fr": f"Réparation terminée : détection rafraîchie ({len(engines)} moteurs), {removed_orphans} fichier(s) vide(s) nettoyé(s). Vos modèles et originaux n'ont pas été modifiés.",
+            "message_en": f"Repair complete: detection refreshed ({len(engines)} engines), {removed_orphans} empty render(s) cleaned. User models and originals untouched.",
+        }
+
     @app.get("/api/vyrola/content/presets")
     def content_presets() -> dict:
         from mmv.vyrola import content_factory
