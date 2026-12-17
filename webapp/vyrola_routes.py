@@ -1333,6 +1333,8 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         _safety_guard(prompt, stage="image_prompt")
         out_name = identifier(str(value.get("name") or f"img-{int(__import__('time').time())}")) + ".png"
         out_path = store.home / "vyrola" / "images" / out_name
+        ref_file = str(value.get("reference_image") or "").strip()
+        ref_path = str(image_direct.resolve_image(store.home, ref_file)) if ref_file else None
         res = image_gen.generate_image(
             prompt, out_path,
             model_id=str(value.get("model_id") or "flux2_klein_4b"),
@@ -1340,12 +1342,23 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             height=int(value.get("height") or 576),
             steps=int(value["steps"]) if value.get("steps") else None,
             seed=int(value.get("seed") or 0),
+            reference_image=ref_path,
+            low_ram=bool(value.get("low_ram", False)),
             allow_download=bool(value.get("allow_download", False)),
         )
         if res.get("ok"):
             res["file"] = out_name
             res["url"] = f"/api/vyrola/images/file/{out_name}"
         return res
+
+    @app.post("/api/vyrola/image-gen/validate")
+    def image_gen_validate(value: dict) -> dict:
+        from mmv.vyrola import image_gen
+        fname = str(value.get("file") or "").strip()
+        if not fname:
+            raise ValueError("Image filename is required")
+        path = image_direct.resolve_image(store.home, fname)
+        return image_gen.validate_image_composition(path)
 
     @app.post("/api/vyrola/hybrid/plan")
     def hybrid_plan_route(value: dict) -> dict:

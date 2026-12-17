@@ -260,19 +260,69 @@ def build_scenario(
     }
 
 
-def _non_music_prompt(scene: dict, style_direction: str, title: str, project_type: str) -> str:
-    return (
-        f"VIDEO SCENE ({project_type}) for \"{title}\".\n"
-        f"Style: {style_direction.strip()}\n"
-        f"SCENE {scene['index'] + 1} — {scene['role_en'].upper()} "
-        f"({scene['start_second']}s to {scene['end_second']}s, mood: {scene['mood_en']}).\n"
-        f"Subjects: {scene.get('characters', 'subject matching the brief')}. "
-        f"Decor: {scene.get('decor', 'matching location')}.\n"
-        f"Shot: {scene['shot_scale']}. Camera: {scene['camera']}. Action: {scene['action']}.\n"
-        f"{CONTINUITY_RULES}\n"
-        f"All people shown are fictional adults, fully clothed. No nudity, sexual imagery, "
-        f"blood, gore or real-person likenesses."
+def _non_music_prompt(scene: dict, style_direction: str, title: str, project_type: str,
+                      *, description: str = "", analysis: dict | None = None) -> str:
+    """Build a concise, subject-aware visual prompt (no invented humans, no verbose headers)."""
+    from .prompt_optimizer import _clean_visual_core, _resolve_camera, detect_subject_and_constraints
+
+    raw_desc = (description or scene.get("description") or "").strip()
+    chars = str(scene.get("characters") or "").strip()
+    info = analysis or detect_subject_and_constraints(
+        f"{raw_desc} {title} {scene.get('action', '')}", characters=chars,
     )
+    has_humans = bool(info.get("has_humans"))
+    subject = str(info.get("subject") or "general")
+    cam = _resolve_camera(str(scene.get("camera") or "slow dolly-in"), info)
+    shot = str(scene.get("shot_scale") or "medium shot").strip()
+    core = _clean_visual_core(raw_desc) if raw_desc else _clean_visual_core(str(scene.get("action") or title))
+    decor = str(scene.get("decor") or "").strip()
+    # Avoid duplicating raw brief inside style/decor
+    clean_style = re.sub(r";\s*brief:.*$", "", style_direction or "", flags=re.I | re.S).strip()
+
+    idx = int(scene.get("index", 0))
+    pieces: list[str] = [f"{shot.capitalize()}, {cam}."]
+    if idx == 0:
+        pieces.append(core.rstrip(".") + ".")
+    else:
+        # Second+ shot maintains visual continuity with a fresh framing angle rather than repeating boilerplate.
+        if subject == "vehicle":
+            pieces.append(f"Same {core.rstrip('.')}, highlighting sculpted contours, wheels, and smooth reflections.")
+        elif subject == "product":
+            pieces.append(f"Same {core.rstrip('.')}, detailed angle emphasizing material texture and crisp highlights.")
+        elif subject == "food":
+            pieces.append(f"Same {core.rstrip('.')}, appetizing detail highlighting fresh texture and warmth.")
+        elif subject in ("architecture", "landscape"):
+            pieces.append(f"Same {core.rstrip('.')}, shifting perspective to reveal depth and atmosphere.")
+        elif subject == "animal":
+            pieces.append(f"Same {core.rstrip('.')}, intimate angle capturing natural movement and coat detail.")
+        else:
+            pieces.append(f"Same {core.rstrip('.')}, new camera angle continuing the moment seamlessly.")
+
+    if decor and decor.lower() not in (raw_desc or "").lower() and decor.lower() not in core.lower():
+        pieces.append(f"Setting: {_clean_visual_core(decor).rstrip('.')}.")
+    if has_humans and chars and chars.lower() not in ("subject matching the brief", "sujet du brief"):
+        pieces.append(f"Subject: {chars.rstrip('.')}.")
+    if clean_style:
+        pieces.append(clean_style.rstrip(".") + ".")
+
+    if has_humans:
+        pieces.append("Consistent appearance, lighting and lens across cuts.")
+    else:
+        pieces.append("Consistent subject finish, reflections, lighting and lens across cuts.")
+
+    clean_bits: list[str] = []
+    if info.get("no_people"):
+        clean_bits.append("empty scene with no people")
+    if info.get("no_text") and info.get("no_logo"):
+        clean_bits.append("clean frame with no text or logos")
+    elif info.get("no_text"):
+        clean_bits.append("clean frame with no text")
+    elif info.get("no_logo"):
+        clean_bits.append("clean unbranded surfaces with no logos")
+    if clean_bits:
+        pieces.append(", ".join(clean_bits).capitalize() + ".")
+
+    return " ".join(pieces)[:600].strip()
 
 
 def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
@@ -296,7 +346,11 @@ def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
         scene["prompt"] = _scene_prompt(scene, identity_block, resolved_style, scenario.get("title", "Untitled song"))
     else:
         ptype = scenario.get("project_type", "short_film")
-        scene["prompt"] = _non_music_prompt(scene, resolved_style, scenario.get("title", "Untitled video"), ptype)
+        scene["prompt"] = _non_music_prompt(
+            scene, resolved_style, scenario.get("title", "Untitled video"), ptype,
+            description=str(scenario.get("description") or ""),
+            analysis=scenario.get("subject_analysis"),
+        )
     scene["regenerated"] = True
     scene["state"] = "regenerated"
     return scenario
@@ -359,9 +413,13 @@ def edit_scene(scenario: dict, index: int, *, prompt: str | None = None,
             scene["prompt"] = _scene_prompt(scene, identity_block, resolved_style,
                                             scenario.get("title", "Untitled song"))
         else:
-            scene["prompt"] = _non_music_prompt(scene, resolved_style,
-                                                scenario.get("title", "Untitled video"),
-                                                scenario.get("project_type", "short_film"))
+            scene["prompt"] = _non_music_prompt(
+                scene, resolved_style,
+                scenario.get("title", "Untitled video"),
+                scenario.get("project_type", "short_film"),
+                description=str(scenario.get("description") or ""),
+                analysis=scenario.get("subject_analysis"),
+            )
     scene["state"] = "edited"
     return scenario
 
@@ -393,10 +451,17 @@ def swap_scene_staging(scenario: dict, index: int, offset: int) -> dict:
 # Storyboard scene operations (Phase 3 — Magic Storyboard)
 # ---------------------------------------------------------------------------
 def _reindex(scenario: dict) -> None:
+    import uuid
     scenes = scenario.get("scenes", [])
+    seen_ids: set[str] = set()
     for i, scene in enumerate(scenes):
         scene["index"] = i
         scene["number"] = i + 1
+        sid = str(scene.get("scene_id") or "").strip()
+        if not sid or sid in seen_ids:
+            sid = f"sc-{uuid.uuid4().hex[:10]}"
+            scene["scene_id"] = sid
+        seen_ids.add(sid)
     scenario["scene_count"] = len(scenes)
 
 
@@ -585,19 +650,32 @@ def build_simple_scenario(
     ollama_model: str | None = None,
 ) -> dict:
     """Build a non-musical video scenario with NO music-video or singer phrasing."""
+    import uuid
+    from .prompt_optimizer import _resolve_camera, detect_subject_and_constraints
+
     if not 3 <= duration_seconds <= 3600:
         raise ValueError("Duration must be between 3 and 3600 seconds")
     norm = _SIMPLE_TYPE_ALIASES.get((project_type or "").lower(), (project_type or "default").lower())
     template = _SIMPLE_BEATS.get(norm, _SIMPLE_BEATS["default"])
-    count = max(1, round(duration_seconds / max(2.5, scene_seconds)))
+    count = max(1, round(float(duration_seconds) / max(1.5, float(scene_seconds or 2.5))))
     rng = random.Random(seed or 42)
     desc = (description or "").strip()
+    analysis = detect_subject_and_constraints(f"{desc} {title}", characters=characters)
     decor_text = (decor or "").strip() or desc or f"{project_type} location"
-    char_text = (characters or "").strip() or (
-        "presenters / hands on subject" if norm == "cuisine"
-        else "wildlife / landscape" if norm == "doc"
-        else "subject matching the brief"
-    )
+    if (characters or "").strip():
+        char_text = characters.strip()
+    elif analysis["has_humans"]:
+        char_text = "presenters / hands on subject" if norm == "cuisine" else "subject matching the brief"
+    else:
+        char_text = (
+            "vehicle (no people)" if analysis["subject"] == "vehicle"
+            else "product (no people)" if analysis["subject"] == "product"
+            else "dish / food (no people)" if analysis["subject"] == "food"
+            else "animal / wildlife" if analysis["subject"] == "animal"
+            else "architecture / interior" if analysis["subject"] == "architecture"
+            else "landscape / nature" if analysis["subject"] == "landscape"
+            else "subject matching the brief (no people)"
+        )
     resolved_style = f"{style_direction.strip()}" + (f"; brief: {desc}" if desc and desc not in style_direction else "")
 
     # Try optional Ollama scene breakdown (strict JSON or numbered lines); never fabricate on failure.
@@ -624,7 +702,8 @@ def build_simple_scenario(
     scenes = []
     for i in range(count):
         beat_idx = min(len(template) - 1, int(i * len(template) / count))
-        role_en, role_fr, base_action, shot_scale, camera = template[beat_idx]
+        role_en, role_fr, base_action, shot_scale, raw_camera = template[beat_idx]
+        camera = _resolve_camera(raw_camera, analysis)
         start = round(duration_seconds * i / count, 3)
         end = round(duration_seconds * (i + 1) / count, 3)
         energy = round(min(0.95, 0.30 + 0.55 * (i / max(1, count - 1))), 3) if count > 1 else 0.5
@@ -642,16 +721,20 @@ def build_simple_scenario(
                 pass
         elif desc and language == "fr":
             action = (f"{role_fr.capitalize()} — {desc}" if i == 0
-                      else f"{role_fr.capitalize()} ({i + 1}/{count}) : plan visuel illustrant {desc}.")
+                      else f"{role_fr.capitalize()} ({i + 1}/{count}) : angle complémentaire, {desc}.")
         elif desc and i == 0:
             action = f"{base_action} — {desc}."
         else:
             action = f"{base_action}."
-        narration = (
-            f"{action.rstrip('.')}" if i < len(ollama_actions)
-            else (f"{desc}" if i == 0 and desc else f"{action.rstrip('.')}.")
-        )
+        if analysis["no_narration"]:
+            narration = ""
+        else:
+            narration = (
+                f"{action.rstrip('.')}" if i < len(ollama_actions)
+                else (f"{desc}" if i == 0 and desc else f"{action.rstrip('.')}.")
+            )
         scene = {
+            "scene_id": f"sc-{uuid.uuid4().hex[:10]}",
             "index": i,
             "number": i + 1,
             "start_second": start,
@@ -679,23 +762,32 @@ def build_simple_scenario(
             "state": "planned",
             "generation_state": "not_generated",
         }
-        scene["prompt"] = _non_music_prompt(scene, resolved_style, title, project_type)
+        scene["prompt"] = _non_music_prompt(
+            scene, resolved_style, title, project_type,
+            description=desc, analysis=analysis,
+        )
         scenes.append(scene)
 
     arc = " → ".join(s["role_fr" if language == "fr" else "role_en"] for s in scenes)
+    dur_str = f"{duration_seconds:g}"
     synopsis = (
-        f"« {title} » — vidéo {project_type} de {int(round(duration_seconds))} s en {count} scènes. "
+        f"« {title} » — vidéo {project_type} de {dur_str} s en {count} scènes. "
         f"{(desc + ' ') if desc else ''}Progression : {arc}."
         if language == "fr"
-        else f"\"{title}\" — a {int(round(duration_seconds))}s {project_type} video in {count} scenes. "
+        else f"\"{title}\" — a {dur_str}s {project_type} video in {count} scenes. "
         f"{(desc + ' ') if desc else ''}Arc: {arc}."
+    )
+    continuity_text = (
+        CONTINUITY_RULES if analysis["has_humans"]
+        else "Subject finish, lighting, reflections, decor and lens language must stay consistent across all scenes."
     )
     return {
         "title": title,
         "synopsis": synopsis,
         "synopsis_language": language,
-        "continuity": CONTINUITY_RULES,
-        "identity_block": f"SUBJECTS: {char_text}",
+        "continuity": continuity_text,
+        "identity_block": f"SUBJECTS: {char_text}" if analysis["has_humans"] else f"SUBJECT: {char_text}",
+        "subject_analysis": analysis,
         "style_direction": resolved_style,
         "music_required": False,
         "project_type": project_type,

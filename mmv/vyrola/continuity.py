@@ -21,17 +21,27 @@ DISCLAIMER = {
 }
 
 ASPECTS = {
-    "identity": {"en": "Character identity", "fr": "Identité des personnages"},
+    "identity": {"en": "Subject / character identity", "fr": "Identité du sujet / personnage"},
     "face": {"en": "Face", "fr": "Visage"},
     "hair": {"en": "Hair", "fr": "Coiffure"},
     "clothes": {"en": "Wardrobe", "fr": "Vêtements"},
     "accessories": {"en": "Accessories", "fr": "Accessoires"},
+    "subject": {"en": "Main subject", "fr": "Sujet principal"},
+    "finish": {"en": "Color / material / finish", "fr": "Couleur / matière / finition"},
     "decor": {"en": "Decor / set", "fr": "Décor"},
-    "lighting": {"en": "Lighting", "fr": "Éclairage"},
-    "position": {"en": "Character position", "fr": "Position des personnages"},
-    "actions": {"en": "Action coherence", "fr": "Cohérence des actions"},
+    "lighting": {"en": "Lighting & reflections", "fr": "Éclairage et reflets"},
+    "position": {"en": "Framing / position", "fr": "Cadrage / position"},
+    "actions": {"en": "Motion / action coherence", "fr": "Cohérence du mouvement"},
+    "camera": {"en": "Camera & lens consistency", "fr": "Cohérence caméra / optique"},
     "joins": {"en": "Scene joins", "fr": "Raccords entre scènes"},
 }
+
+_FINISH = re.compile(r"\b(?:silver|matte|gloss|glossy|metallic|chrome|black|white|red|gold|golden|glass|marble|wood|leather|carbon|steel|brushed|polished|"
+                     r"argenté|argentée|mat|brillant|métallisé|noir|blanc|rouge|doré|verre|marbre|bois|cuir|carbone|acier|poli|reflets|reflections)\b", re.I)
+_SUBJECT = re.compile(r"\b(?:car|sports car|vehicle|bottle|perfume|watch|product|phone|laptop|shoe|dish|meal|building|villa|mountain|ocean|beach|forest|dog|cat|animal|"
+                      r"voiture|véhicule|flacon|parfum|montre|produit|téléphone|ordinateur|plat|bâtiment|montagne|océan|plage|forêt|chien|chat)\b", re.I)
+_CAMERA = re.compile(r"\b(?:slow|gentle|dolly|orbit|pan|tilt|tracking|static|locked|35mm|50mm|85mm|wide|close-up|medium|lens|anamorphic|"
+                     r"lent|travelling|orbital|panoramique|fixe|plan large|gros plan|optique)\b", re.I)
 
 _HAIR = re.compile(r"\b(?:hair|blonde|brunette|redhead|ponytail|braid|curly|straight|"
                    r"long dark|short|cheveux|blonde|brune|rousse|chignon|tressé)\b", re.I)
@@ -85,46 +95,68 @@ def _aspect_check(name: str, per_scene_tokens: list[set[str]], prompts: list[str
 
 
 def check_continuity(scenario: dict) -> dict:
-    """Run every continuity aspect over the scenario's scenes."""
+    """Run subject-aware continuity checks over the scenario's scenes."""
+    from .prompt_optimizer import detect_subject_and_constraints
+
     scenes = scenario.get("scenes", [])
     prompts = [f"{s.get('prompt', '')} | {s.get('decor', '')} | {s.get('characters', '')} "
                f"| {s.get('action', '')}" for s in scenes]
+    combined = " ".join([
+        str(scenario.get("description") or ""),
+        str(scenario.get("title") or ""),
+        str(scenario.get("identity_block") or ""),
+    ] + prompts[:2])
+    analysis = detect_subject_and_constraints(combined)
+    has_humans = bool(scenario.get("music_required", False)) or bool(analysis["has_humans"])
+    subject = "person" if scenario.get("music_required", False) else analysis["subject"]
+
     checks = []
-    identity_block = scenario.get("identity_block", "") or ""
-    missing_identity = [i for i, prompt in enumerate(prompts)
-                        if identity_block and identity_block.split(".")[0][:40] not in prompt]
-    checks.append({
-        "aspect": "identity",
-        "label_en": ASPECTS["identity"]["en"], "label_fr": ASPECTS["identity"]["fr"],
-        "status": "warning" if missing_identity else "ok",
-        "shared_tokens": [],
-        "detail_en": ("identity block missing in scene(s) "
-                      f"{[i + 1 for i in missing_identity]}") if missing_identity else "identity block present in every scene",
-        "detail_fr": ("bloc identité absent des scènes "
-                      f"{[i + 1 for i in missing_identity]}") if missing_identity else "bloc identité présent dans chaque scène",
-    })
-    for name, pattern in (("face", _FACE), ("hair", _HAIR), ("clothes", _CLOTHES),
-                          ("accessories", _ACCESSORY), ("decor", _DECOR),
-                          ("lighting", _LIGHT), ("position", _POSITION),
-                          ("actions", _ACTION)):
+    if has_humans:
+        identity_block = scenario.get("identity_block", "") or ""
+        missing_identity = [i for i, prompt in enumerate(prompts)
+                            if identity_block and identity_block.split(".")[0][:40] not in prompt]
+        checks.append({
+            "aspect": "identity",
+            "label_en": ASPECTS["identity"]["en"], "label_fr": ASPECTS["identity"]["fr"],
+            "status": "warning" if missing_identity else "ok",
+            "shared_tokens": [],
+            "detail_en": ("identity block missing in scene(s) "
+                          f"{[i + 1 for i in missing_identity]}") if missing_identity else "identity block present in every scene",
+            "detail_fr": ("bloc identité absent des scènes "
+                          f"{[i + 1 for i in missing_identity]}") if missing_identity else "bloc identité présent dans chaque scène",
+        })
+        aspect_pairs = (
+            ("face", _FACE), ("hair", _HAIR), ("clothes", _CLOTHES),
+            ("accessories", _ACCESSORY), ("decor", _DECOR),
+            ("lighting", _LIGHT), ("position", _POSITION), ("actions", _ACTION),
+        )
+    else:
+        aspect_pairs = (
+            ("subject", _SUBJECT), ("finish", _FINISH), ("decor", _DECOR),
+            ("lighting", _LIGHT), ("camera", _CAMERA),
+        )
+
+    for name, pattern in aspect_pairs:
         checks.append(_aspect_check(name, [_tokens(pattern, p) for p in prompts], prompts))
 
-    # Scene joins: consecutive scenes must share characters and decor.
+    # Scene joins: consecutive scenes must share subject/characters and decor.
     join_issues = []
     for i in range(len(scenes) - 1):
         a, b = scenes[i], scenes[i + 1]
         if (a.get("characters", "") != b.get("characters", "")
                 or a.get("decor", "") != b.get("decor", "")):
             join_issues.append(i + 1)
+    noun_en = "characters/decor" if has_humans else "subject/decor"
+    noun_fr = "personnages/décor" if has_humans else "sujet/décor"
     checks.append({
         "aspect": "joins",
         "label_en": ASPECTS["joins"]["en"], "label_fr": ASPECTS["joins"]["fr"],
         "status": "warning" if join_issues else "ok",
         "shared_tokens": [],
-        "detail_en": (f"characters/decor change between scenes {join_issues}"
-                      if join_issues else "characters and decor continuous across cuts"),
-        "detail_fr": (f"personnages/décor changent entre les scènes {join_issues}"
-                      if join_issues else "personnages et décor continus entre les plans"),
+        "detail_en": (f"{noun_en} change between scenes {join_issues}"
+                      if join_issues else f"{noun_en} continuous across cuts"),
+        "detail_fr": (f"{noun_fr} changent entre les scènes {join_issues}"
+                      if join_issues else f"{noun_fr} continus entre les plans"),
     })
 
     warnings = sum(1 for c in checks if c["status"] == "warning")
@@ -133,8 +165,14 @@ def check_continuity(scenario: dict) -> dict:
         "kind": "textual",
         "check_type": "textual_only",
         "visual_checked": False,
+        "subject": subject,
+        "has_humans": has_humans,
         "disclaimer_en": DISCLAIMER["en"],
         "disclaimer_fr": DISCLAIMER["fr"],
+        "honesty_note_fr": ("Sans modèle vision local (VLM), l'identité visuelle exacte entre deux clips T2V indépendants "
+                            "(ex. FastMetal) n'est pas garantie à 100 %. Pour un objet/visage fixe, utilisez Image First + I2V ou le même clip."),
+        "honesty_note_en": ("Without a local vision model (VLM), exact visual identity across independent T2V clips "
+                            "(e.g. FastMetal) is not 100% guaranteed. For a locked object/face, use Image First + I2V or reuse one clip."),
         "checks": checks,
         "warnings": warnings,
         "score": score,

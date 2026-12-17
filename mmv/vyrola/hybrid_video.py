@@ -146,18 +146,32 @@ def plan_scene_strategy(
             "reason_en": f"No local AI I2V engine ready.{note_fm} Honest fallback to FFmpeg camera motion.",
         }
 
-    if want_style == "t2i_to_i2v" and has_t2i and i2v_eng:
+    if want_style == "t2i_to_i2v":
+        if has_t2i and i2v_eng:
+            return {
+                "strategy": "t2i_to_i2v",
+                "engine": i2v_eng["name"],
+                "image_engine": "mflux",
+                "is_ai_video": True,
+                "steps": ["t2i:mflux", f"i2v:{i2v_eng['name']}", "apply_overlays"],
+                "fallback_used": False,
+                "label_fr": f"Image IA → Vidéo IA ({i2v_eng['name']})",
+                "label_en": f"AI image → AI video ({i2v_eng['name']})",
+                "reason_fr": "Chaîne T2I → I2V disponible pour un contrôle visuel maximal.",
+                "reason_en": "T2I → I2V chain available for maximum visual fidelity.",
+            }
+        # Never silently send an Image First request to T2V-only FastMetal pretending it animates the image!
         return {
-            "strategy": "t2i_to_i2v",
-            "engine": i2v_eng["name"],
-            "image_engine": "mflux",
-            "is_ai_video": True,
-            "steps": ["t2i:mflux", f"i2v:{i2v_eng['name']}", "apply_overlays"],
-            "fallback_used": False,
-            "label_fr": f"Image IA → Vidéo IA ({i2v_eng['name']})",
-            "label_en": f"AI image → AI video ({i2v_eng['name']})",
-            "reason_fr": "Chaîne T2I → I2V disponible pour un contrôle visuel maximal.",
-            "reason_en": "T2I → I2V chain available for maximum visual fidelity.",
+            "strategy": "cinematic_image_animation",
+            "engine": "ffmpeg_motion",
+            "image_engine": "mflux" if has_t2i else "",
+            "is_ai_video": False,
+            "steps": (["t2i:mflux"] if has_t2i else ["render_storyboard_card"]) + ["ffmpeg_camera_motion", "apply_overlays"],
+            "fallback_used": True,
+            "label_fr": "Image d'abord → Animation caméra FFmpeg (pas d'I2V IA prêt)",
+            "label_en": "Image first → FFmpeg camera animation (no AI I2V ready)",
+            "reason_fr": "FastMetal MLX est T2V uniquement et aucun moteur I2V IA (Phosphene/WanGP/FastWan TI2V) n'est prêt. L'image validée sera animée proprement par FFmpeg.",
+            "reason_en": "FastMetal MLX is T2V-only and no AI I2V engine (Phosphene/WanGP/FastWan TI2V) is ready. Your approved image will be animated cleanly via FFmpeg.",
         }
 
     if t2v_eng:
