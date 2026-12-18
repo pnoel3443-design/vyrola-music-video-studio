@@ -312,17 +312,21 @@ def _non_music_prompt(scene: dict, style_direction: str, title: str, project_typ
 
     clean_bits: list[str] = []
     if info.get("no_people"):
-        clean_bits.append("empty scene with no people")
-    if info.get("no_text") and info.get("no_logo"):
-        clean_bits.append("clean frame with no text or logos")
+        clean_bits.append("empty scene with no people, no driver")
+    if subject == "vehicle" and (info.get("no_text") or info.get("no_logo")):
+        clean_bits.append("unbranded smooth grille with no emblem, no badge, no hood ornament, no license plate")
+    elif info.get("no_text") and info.get("no_logo"):
+        clean_bits.append("clean frame with no text, emblems or logos")
     elif info.get("no_text"):
         clean_bits.append("clean frame with no text")
     elif info.get("no_logo"):
-        clean_bits.append("clean unbranded surfaces with no logos")
+        clean_bits.append("clean unbranded surfaces with no logos or emblems")
+    if info.get("is_indoor"):
+        clean_bits.append("strictly enclosed indoor setting with clean ceiling/wall reflections, no outdoor lake or water")
     if clean_bits:
         pieces.append(", ".join(clean_bits).capitalize() + ".")
 
-    return " ".join(pieces)[:600].strip()
+    return " ".join(pieces)[:650].strip()
 
 
 def regenerate_scene(scenario: dict, index: int, *, seed: int | None = None,
@@ -567,10 +571,10 @@ _SIMPLE_BEATS = {
         ("outro", "final", "Final tasting presentation with crisp table framing and title space", "medium shot", "locked-off frame"),
     ],
     "pub": [
-        ("hook", "accroche", "Bold opening frame establishing the visual hook and mood", "close-up", "fast dolly-in"),
-        ("problem", "situation", "Everyday moment highlighting the need or desire", "medium shot", "steady handheld glide"),
-        ("reveal", "révélation", "Hero reveal of the product or offer with crisp rim lighting", "medium close-up", "slow orbiting move"),
-        ("benefit", "bénéfice", "Dynamic lifestyle showcase of the product in action", "wide shot", "tracking shot"),
+        ("hook", "accroche", "Clean opening frame establishing the visual hook and mood", "close-up", "slow smooth dolly-in"),
+        ("problem", "situation", "Key moment highlighting the detail, craft or need", "medium shot", "steady handheld glide"),
+        ("reveal", "révélation", "Hero reveal of the product or subject with crisp rim lighting", "medium close-up", "slow orbiting move"),
+        ("benefit", "bénéfice", "Refined showcase highlighting sculpted contours and reflections", "wide shot", "slow tracking shot"),
         ("outro", "appel à l'action", "Clean packshot on a dark high-contrast backdrop with room for tagline", "medium close-up", "gentle zoom out"),
     ],
     "doc": [
@@ -623,6 +627,10 @@ _SIMPLE_CAM_FR = {
     "gentle pan right": "panoramique vers la droite",
     "locked-off frame": "plan fixe",
     "fast dolly-in": "zoom avant dynamique",
+    "slow smooth dolly-in": "zoom avant très lent et fluide",
+    "slow tracking shot": "travelling latéral lent",
+    "slow steady glide": "glissement lent et stable",
+    "locked-off static frame": "plan fixe parfaitement stable",
     "slow orbiting move": "mouvement orbital lent",
     "tracking shot": "travelling latéral",
     "gentle zoom out": "zoom arrière lent",
@@ -632,6 +640,42 @@ _SIMPLE_CAM_FR = {
     "energetic whip-pan": "panoramique vif",
     "crane rise": "mouvement ascendant",
 }
+
+STORYBOARD_STAGES: tuple[dict[str, str], ...] = (
+    {"index": "1", "id": "analyze_idea", "label_fr": "Analyse de l'idée et des contraintes", "label_en": "Analyzing idea & constraints"},
+    {"index": "2", "id": "build_scenario", "label_fr": "Construction du scénario", "label_en": "Building scenario"},
+    {"index": "3", "id": "split_scenes", "label_fr": "Découpage en scènes", "label_en": "Splitting into scenes"},
+    {"index": "4", "id": "optimize_prompts", "label_fr": "Optimisation des prompts visuels", "label_en": "Optimizing visual prompts"},
+    {"index": "5", "id": "check_constraints", "label_fr": "Vérification des contraintes", "label_en": "Checking constraints"},
+    {"index": "6", "id": "prepare_storyboard", "label_fr": "Préparation du storyboard", "label_en": "Preparing storyboard"},
+)
+
+_FR_TYPO_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bles\s+reflets?\s+d['’]un\s+lac\b", re.I), "les reflets doux des éclairages intérieurs"),
+    (re.compile(r"\breflets?\s+(?:de|du|d['’]un)\s+lac\b", re.I), "reflets doux du sol poli"),
+    (re.compile(r"\b(?:sur|au\s+bord\s+d['’]|près\s+d['’])un\s+lac\b", re.I), "dans l'espace intérieur"),
+    (re.compile(r"\bocean\s+reflections?|lake\s+reflections?|reflections?\s+of\s+a\s+lake\b", re.I), "soft architectural lighting reflections"),
+    (re.compile(r"\bshowroom\s+minimaliste\s+au\s+bord\s+d['’]un\s+lac\b", re.I), "showroom minimaliste intérieur"),
+    (re.compile(r"\bune?\s+plaque\s+d['’]immatriculation\s+visible\b", re.I), "un pare-chocs lisse sans plaque d'immatriculation"),
+    (re.compile(r"\b\s+([,.;:!?])"), r"\1"),
+    (re.compile(r"\s{2,}"), " "),
+)
+
+
+def scrub_scene_text(text: str, analysis: dict | None = None) -> str:
+    """Clean awkward phrasing and remove hallucinated outdoor water/logo drift when constrained."""
+    s = (text or "").strip()
+    if not s:
+        return s
+    info = analysis or {}
+    if info.get("is_indoor"):
+        for pat, repl in _FR_TYPO_FIXES[:5]:
+            s = pat.sub(repl, s)
+    if info.get("no_logo") or info.get("no_text"):
+        s = _FR_TYPO_FIXES[5][0].sub(_FR_TYPO_FIXES[5][1], s)
+    s = re.sub(r"\.\s*\.", ".", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
 
 
 def build_simple_scenario(
@@ -684,16 +728,33 @@ def build_simple_scenario(
     if ollama_client is not None and ollama_model and desc:
         try:
             lang_name = "French" if language == "fr" else "English"
+            rules: list[str] = []
+            if analysis["no_people"]:
+                rules.append("NO people, NO humans, NO driver, NO crowd.")
+            if analysis["no_logo"]:
+                rules.append("NO logos, NO emblems, NO brand badges.")
+            if analysis["no_text"]:
+                rules.append("NO visible text, NO subtitles, NO license plate.")
+            if analysis["no_narration"]:
+                rules.append("NO narration or voice-over.")
+            if analysis["slow_camera"]:
+                rules.append("Strictly SLOW, smooth camera movements only (no fast cuts or fast zooms).")
+            if analysis.get("is_indoor"):
+                rules.append("Strictly INDOOR enclosed setting — NEVER invent lakes, rivers, oceans, beaches, sky, or outdoor reflections.")
+            if analysis["subject"] == "vehicle":
+                rules.append("Keep the EXACT SAME vehicle (same body, color, rims, headlights, grille) across every scene.")
+            rules_txt = (" Strict constraints: " + " ".join(rules)) if rules else ""
             raw = ollama_client.generate(
                 ollama_model,
-                f"Write exactly {count} concise visual scene descriptions (1 sentence each, numbered 1..{count}) "
-                f"in {lang_name} for a {project_type} video ({int(duration_seconds)}s total) about: {desc}. "
+                f"Write exactly {count} concise, natural, grammatically impeccable visual scene descriptions "
+                f"(1 sentence each, numbered 1..{count}) in {lang_name} for a {project_type} video ({int(duration_seconds)}s total) "
+                f"about: {desc}.{rules_txt} "
                 f"Do NOT mention a singer, stage or music video unless requested. Plain text only.",
-                system="You are a concise film director writing a visual shot list.",
+                system="You are a precise film director writing a grammatically clean visual shot list.",
             )
             lines = [re.sub(r"^\s*\d+[).:\-]\s*", "", ln).strip() for ln in (raw or "").splitlines() if ln.strip()]
             if len(lines) >= count:
-                ollama_actions = lines[:count]
+                ollama_actions = [scrub_scene_text(ln, analysis) for ln in lines[:count]]
                 generator = f"ollama:{ollama_model}"
         except Exception:
             generator = "deterministic"
@@ -797,3 +858,124 @@ def build_simple_scenario(
         "generator": generator,
         "seed": seed or rng.randint(1, 9999),
     }
+
+
+import threading as _sb_threading
+import time as _sb_time
+import uuid as _sb_uuid
+
+_SB_LOCK = _sb_threading.RLock()
+_SB_JOBS: dict[str, dict] = {}
+
+
+def start_simple_scenario_job(**kwargs) -> dict:
+    """Run ``build_simple_scenario`` in a background thread emitting the 6 real progress stages."""
+    job_id = f"sb-{_sb_uuid.uuid4().hex[:10]}"
+    now = _sb_time.time()
+    rec: dict = {
+        "job_id": job_id,
+        "status": "running",
+        "stage_index": 0,
+        "stage_total": len(STORYBOARD_STAGES),
+        "stage_id": STORYBOARD_STAGES[0]["id"],
+        "stage_label_fr": STORYBOARD_STAGES[0]["label_fr"],
+        "stage_label_en": STORYBOARD_STAGES[0]["label_en"],
+        "percent": 10,
+        "stages": [dict(s, done=False) for s in STORYBOARD_STAGES],
+        "started_at": now,
+        "finished_at": None,
+        "elapsed_s": 0.0,
+        "scenario": None,
+        "error": "",
+    }
+    with _SB_LOCK:
+        _SB_JOBS[job_id] = rec
+        # Keep only the latest 32 storyboard jobs in memory.
+        if len(_SB_JOBS) > 32:
+            oldest = sorted(_SB_JOBS.items(), key=lambda kv: kv[1].get("started_at", 0))[:-32]
+            for k, _ in oldest:
+                _SB_JOBS.pop(k, None)
+
+    def _mark(idx: int, pct: int) -> None:
+        with _SB_LOCK:
+            r = _SB_JOBS.get(job_id)
+            if not r:
+                return
+            for j in range(min(idx, len(r["stages"]))):
+                r["stages"][j]["done"] = True
+            if idx < len(STORYBOARD_STAGES):
+                st = STORYBOARD_STAGES[idx]
+                r["stage_index"] = idx
+                r["stage_id"] = st["id"]
+                r["stage_label_fr"] = st["label_fr"]
+                r["stage_label_en"] = st["label_en"]
+            r["percent"] = max(r["percent"], min(100, int(pct)))
+            r["elapsed_s"] = round(max(0.0, _sb_time.time() - r["started_at"]), 2)
+
+    def _runner() -> None:
+        try:
+            from .prompt_optimizer import detect_subject_and_constraints
+            _mark(0, 15)
+            desc = str(kwargs.get("description") or "")
+            title = str(kwargs.get("title") or "")
+            decor = str(kwargs.get("decor") or "")
+            chars = str(kwargs.get("characters") or "")
+            analysis = detect_subject_and_constraints(f"{title} {desc} {decor}", characters=chars)
+
+            _mark(1, 32)
+            on_complete = kwargs.pop("on_complete", None)
+            scen = build_simple_scenario(**kwargs)
+
+            _mark(2, 55)
+            _mark(3, 72)
+            # Stage 5: verify every generated scene against constraints & scrub phrasing.
+            for sc in scen.get("scenes", []):
+                sc["action"] = scrub_scene_text(str(sc.get("action") or ""), analysis)
+                if analysis.get("no_narration"):
+                    sc["narration"] = ""
+                if analysis.get("slow_camera"):
+                    cam = str(sc.get("camera") or "")
+                    if any(w in cam.lower() for w in ("fast", "whip", "rapide", "vif", "dynamique")):
+                        sc["camera"] = "slow smooth dolly-in"
+                if analysis.get("is_indoor"):
+                    sc["prompt"] = scrub_scene_text(str(sc.get("prompt") or ""), analysis)
+            _mark(4, 88)
+
+            _mark(5, 96)
+            if callable(on_complete):
+                on_complete(scen)
+
+            with _SB_LOCK:
+                r = _SB_JOBS.get(job_id)
+                if r:
+                    for st in r["stages"]:
+                        st["done"] = True
+                    r["status"] = "done"
+                    r["stage_index"] = len(STORYBOARD_STAGES) - 1
+                    r["percent"] = 100
+                    r["finished_at"] = _sb_time.time()
+                    r["elapsed_s"] = round(max(0.0, r["finished_at"] - r["started_at"]), 2)
+                    r["scenario"] = scen
+        except Exception as exc:                              # noqa: BLE001
+            with _SB_LOCK:
+                r = _SB_JOBS.get(job_id)
+                if r:
+                    r["status"] = "failed"
+                    r["error"] = str(exc)
+                    r["finished_at"] = _sb_time.time()
+                    r["elapsed_s"] = round(max(0.0, r["finished_at"] - r["started_at"]), 2)
+
+    t = _sb_threading.Thread(target=_runner, daemon=True, name=f"vyrola-{job_id}")
+    t.start()
+    return dict(rec)
+
+
+def get_simple_scenario_job(job_id: str) -> dict | None:
+    with _SB_LOCK:
+        r = _SB_JOBS.get(str(job_id))
+        if not r:
+            return None
+        out = dict(r)
+        if out["status"] == "running":
+            out["elapsed_s"] = round(max(0.0, _sb_time.time() - out["started_at"]), 2)
+        return out

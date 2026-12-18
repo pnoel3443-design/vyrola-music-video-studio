@@ -100,13 +100,15 @@ _SUBJECT_PATTERNS: list[tuple[str, re.Pattern]] = [
     )),
 ]
 
-_NO_PEOPLE_RE = re.compile(r"\b(?:sans\s+(?:personne|personnages?|humains?|gens|visages?|conducteur)|no\s+(?:people|humans?|person|persons|crowd|faces?|driver)|empty\s+(?:room|showroom|street)|vide\s+de\s+monde)\b", re.I)
-_NO_TEXT_RE = re.compile(r"\b(?:sans\s+(?:texte|textes|sous-titres|titres|écriture|lettres)|no\s+(?:text|titles?|captions?|subtitles?|words?|letters?)|textless)\b", re.I)
-_NO_LOGO_RE = re.compile(r"\b(?:sans\s+(?:logo|logos|marque|filigrane|watermark)|no\s+(?:logo|logos|brand|branding|watermark)|unbranded)\b", re.I)
-_NO_NARRATION_RE = re.compile(r"\b(?:sans\s+(?:narration|voix(?:\s*off)?|dialogue|paroles)|no\s+(?:narration|voice(?:\s*over)?|dialogue|speech)|silent|muet)\b", re.I)
-_SLOW_CAM_RE = re.compile(r"\b(?:caméra\s+lent|mouvement\s+(?:de\s+)?caméra\s+lent|lentement|slow\s+(?:camera|motion|dolly|pan|orbit|move|movement|tracking)|gentle\s+camera|smooth\s+slow)\b", re.I)
+_NO_PEOPLE_RE = re.compile(r"\b(?:sans\s+(?:personne|personnages?|humains?|gens|visages?|conducteur|public|foule)|no\s+(?:people|humans?|person|persons|crowd|faces?|driver|characters?)|empty\s+(?:room|showroom|street)|vide\s+de\s+monde)\b", re.I)
+_NO_TEXT_RE = re.compile(r"\b(?:sans\s+(?:texte|textes|sous-titres|titres|écriture|lettres|plaque|immatriculation)|no\s+(?:text|titles?|captions?|subtitles?|words?|letters?|license\s+plates?)|textless)\b", re.I)
+_NO_LOGO_RE = re.compile(r"\b(?:sans\s+(?:logo|logos|marque|marques|emblème|embleme|badge|sigle|filigrane|watermark)|no\s+(?:logo|logos|brand|branding|emblem|badge|hood\s+ornament|watermark)|unbranded)\b", re.I)
+_NO_NARRATION_RE = re.compile(r"\b(?:sans\s+(?:narration|voix(?:\s*off)?|dialogue|paroles|commentaire)|no\s+(?:narration|voice(?:\s*over)?|dialogue|speech)|silent|muet)\b", re.I)
+_SLOW_CAM_RE = re.compile(r"\b(?:caméra\s+lente?|mouvements?\s+(?:de\s+caméra\s+)?(?:très\s+)?lents?|plans?\s+lents?|travelling\s+lent|lentement|doucement|au\s+ralenti|slow\s+(?:camera|motion|dolly|pan|orbit|move|movement|tracking|glide|push|pull)|gentle\s+(?:camera|motion|move|movement|drift)|smooth\s+slow|very\s+slow)\b", re.I)
 _FAST_CAM_RE = re.compile(r"\b(?:rapide|dynamique|nerveux|frénétique|fast\s+(?:camera|dolly|cuts?|pace)|whip[\s-]pan|energetic)\b", re.I)
 _STATIC_CAM_RE = re.compile(r"\b(?:plan\s+fixe|caméra\s+fixe|statique|locked[\s-]off|static\s+camera|tripod)\b", re.I)
+_INDOOR_RE = re.compile(r"\b(?:showroom|studio|intérieur|interieur|indoor|galerie|gallery|musée|musee|salon|bureau|office|appartement|cuisine|kitchen|boutique|magasin|garage|atelier|entrepôt|warehouse|hall|lobby)\b", re.I)
+_OUTDOOR_WATER_RE = re.compile(r"\b(?:lac|lacs|lake|lakes|rivière|river|océan|ocean|mer|sea|plage|beach|étang|pond|cascade|waterfall)\b", re.I)
 
 # Simple FR→EN visual glossary for concise deterministic T2V fallback prompts when Ollama is off.
 _FR_TO_EN_VISUAL = [
@@ -159,6 +161,7 @@ def detect_subject_and_constraints(text: str, *, characters: str = "") -> dict:
     slow_camera = bool(_SLOW_CAM_RE.search(combined))
     fast_camera = bool(_FAST_CAM_RE.search(combined)) and not slow_camera
     static_camera = bool(_STATIC_CAM_RE.search(combined))
+    is_indoor = bool(_INDOOR_RE.search(combined)) and not bool(_OUTDOOR_WATER_RE.search(combined))
 
     # Strip negated clauses before detecting subject so "sans personne" does not trigger "person".
     stripped = _NO_PEOPLE_RE.sub(" ", combined)
@@ -199,6 +202,9 @@ def detect_subject_and_constraints(text: str, *, characters: str = "") -> dict:
     elif fast_camera:
         constraints.append("fast_camera")
 
+    if is_indoor:
+        constraints.append("indoor_setting")
+
     return {
         "subject": subject,
         "has_humans": has_humans,
@@ -209,6 +215,7 @@ def detect_subject_and_constraints(text: str, *, characters: str = "") -> dict:
         "slow_camera": slow_camera,
         "fast_camera": fast_camera,
         "static_camera": static_camera,
+        "is_indoor": is_indoor,
         "constraints": constraints,
     }
 
@@ -345,15 +352,18 @@ def optimize_prompt(
             pieces.append(f"{continuity.strip().rstrip('.')}.")
         # Positive-framing constraint cues (critical when engine lacks --negative-prompt).
         clean_bits: list[str] = []
-        if analysis["no_people"] or not analysis["has_humans"]:
-            if analysis["no_people"]:
-                clean_bits.append("empty scene with no people")
-        if analysis["no_text"] and analysis["no_logo"]:
-            clean_bits.append("clean surfaces with no visible text or logos")
+        if analysis["no_people"]:
+            clean_bits.append("empty scene with no people, no driver, no bystanders")
+        if analysis["subject"] == "vehicle" and (analysis["no_logo"] or analysis["no_text"]):
+            clean_bits.append("completely unbranded smooth grille with no emblem, no badge, no hood ornament, no license plate, clean empty bumper")
+        elif analysis["no_text"] and analysis["no_logo"]:
+            clean_bits.append("clean surfaces with no visible text, emblems, badges, or logos")
         elif analysis["no_text"]:
             clean_bits.append("clean frame with no visible text")
         elif analysis["no_logo"]:
-            clean_bits.append("clean unbranded surfaces with no logos")
+            clean_bits.append("clean unbranded surfaces with no logos, emblems, or badges")
+        if analysis.get("is_indoor"):
+            clean_bits.append("strictly enclosed indoor architecture with clean ceiling and wall reflections, no outdoor lakes or water")
         if clean_bits:
             pieces.append(", ".join(clean_bits).capitalize() + ".")
         assembled = " ".join(pieces)
@@ -408,6 +418,19 @@ def optimize_prompt(
         base_neg = negative_prompt if negative_prompt is not None else DEFAULT_NEGATIVE
         if not analysis["has_humans"]:
             base_neg = re.sub(r",?\s*(?:distorted anatomy|extra limbs)", "", base_neg).strip(", ")
+        extra_neg: list[str] = []
+        if analysis["no_logo"]:
+            extra_neg += ["logo", "emblem", "badge", "brand mark", "hood ornament", "watermark"]
+        if analysis["no_text"]:
+            extra_neg += ["text", "letters", "numbers", "caption", "subtitle", "distorted text"]
+        if analysis["subject"] == "vehicle" and (analysis["no_logo"] or analysis["no_text"]):
+            extra_neg += ["license plate", "number plate", "car badge", "deformed grille"]
+        if analysis["no_people"]:
+            extra_neg += ["person", "people", "human", "driver", "face", "hand"]
+        if analysis.get("is_indoor"):
+            extra_neg += ["lake", "river", "ocean", "outdoor trees", "rain", "sky"]
+        if extra_neg:
+            base_neg = f"{base_neg}, {', '.join(extra_neg)}".strip(", ")
         neg = base_neg.strip()
 
     out = OptimizedPrompt(

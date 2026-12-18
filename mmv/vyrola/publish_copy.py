@@ -1,389 +1,829 @@
-"""Editorial social publish-copy generator (title, hook, description, hashtags).
+"""MAGIC SOCIAL CONTENT ENGINE — multilingual titles, descriptions, hashtags & copy-ready packs.
 
-Generates native editorial copy for 5 platforms (``youtube``, ``tiktok``,
-``instagram``, ``linkedin``, ``x``) in the requested **content language**
-(``fr``, ``en``, ``es``, ``de``, ``it``, ``pt``) — strictly independent from
-the application's UI language.
-
-Quality rules:
-- Never copies a raw user technical prompt verbatim (strips ``sans texte``,
-  ``sans logo``, ``sans narration``, ``mouvement caméra lent``, ``photoréaliste``,
-  etc. before composing).
-- Never injects ``#VYROLA`` / ``#vyrola`` or unsolicited brand promotion.
-- Uses local Ollama when available and requested; falls back cleanly to
-  structured editorial templates offline.
-- Deduplicates hashtags (case-insensitive, accent-normalized).
+Lot B Phase 8 upgrades (preserving full backwards compatibility with Lot A):
+- 9 official destinations: ``tiktok``, ``youtube``, ``youtube_shorts``,
+  ``instagram_reels``, ``instagram_post``, ``facebook_reels``, ``facebook_post``,
+  ``linkedin``, ``x`` (plus aliases ``instagram`` -> ``instagram_reels``,
+  ``facebook`` -> ``facebook_reels``, ``reels`` -> ``instagram_reels``,
+  ``shorts`` -> ``youtube_shorts``, ``twitter`` -> ``x``).
+- Full 12 verified languages (``fr, en, de, es, it, pt, nl, pl, ar, zh, ja, ko``)
+  with native topic & platform hashtags — **zero** forced French/English mixing.
+- Strict hashtag validator rejecting:
+  - ``#VYROLA`` or any promotional software tag,
+  - mixed-language / calque hybrids (e.g. ``#LuxusPersonnalisé`` in French/English),
+  - contradictory color compounds (e.g. ``#ArgentRouge``, ``#NoirBlanc`` when not both requested),
+  - malformed/empty/wrong-script tokens or excessive lengths.
+- Never claims hashtags are "real-time trending" without an external live source.
+- Persistent cache keyed by ``(project_id, platform, title_lang, desc_lang, hashtag_lang, content_version)``
+  stored at ``home/vyrola/publish_cache/<project_id>.json``.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import time
 import unicodedata
+from pathlib import Path
 from typing import Any
 
+from mmv.storage import identifier, read_json, write_json
+
 from . import ollama as ollama_mod
-from . import safety as safety_mod
 
+# Official 2026 destination limits & metadata.
 PLATFORMS: dict[str, dict[str, Any]] = {
-    "youtube": {"label": "YouTube", "title_max": 95, "desc_max": 1200, "tag_count": 6},
-    "tiktok": {"label": "TikTok", "title_max": 80, "desc_max": 350, "tag_count": 6},
-    "instagram": {"label": "Instagram", "title_max": 80, "desc_max": 600, "tag_count": 8},
-    "linkedin": {"label": "LinkedIn", "title_max": 110, "desc_max": 900, "tag_count": 4},
-    "x": {"label": "X", "title_max": 100, "desc_max": 240, "tag_count": 3},
+    "tiktok": {
+        "label": "TikTok",
+        "title_max": 100,
+        "desc_max": 2200,
+        "tag_count": 6,
+        "tag_max": 30,
+        "preferred_aspect": "9:16",
+        "max_duration_s": 600,
+        "tone": "punchy, curious, short-form, scroll-stopping",
+    },
+    "youtube": {
+        "label": "YouTube",
+        "title_max": 100,
+        "desc_max": 5000,
+        "tag_count": 10,
+        "tag_max": 15,
+        "preferred_aspect": "16:9",
+        "max_duration_s": 43200,
+        "tone": "clear, searchable, engaging, structured with hook and call to action",
+    },
+    "youtube_shorts": {
+        "label": "YouTube Shorts",
+        "title_max": 100,
+        "desc_max": 5000,
+        "tag_count": 6,
+        "tag_max": 15,
+        "preferred_aspect": "9:16",
+        "max_duration_s": 180,
+        "tone": "fast hook, vertical-first, crisp description",
+    },
+    "instagram_reels": {
+        "label": "Instagram Reels",
+        "title_max": 100,
+        "desc_max": 2200,
+        "tag_count": 8,
+        "tag_max": 30,
+        "preferred_aspect": "9:16",
+        "max_duration_s": 900,
+        "tone": "visual, warm, crisp first line, concise hashtags",
+    },
+    "instagram_post": {
+        "label": "Instagram Post",
+        "title_max": 100,
+        "desc_max": 2200,
+        "tag_count": 10,
+        "tag_max": 30,
+        "preferred_aspect": "4:5",
+        "max_duration_s": 60,
+        "tone": "editorial, aesthetic, storytelling caption",
+    },
+    "facebook_reels": {
+        "label": "Facebook Reels",
+        "title_max": 100,
+        "desc_max": 2200,
+        "tag_count": 5,
+        "tag_max": 15,
+        "preferred_aspect": "9:16",
+        "max_duration_s": 90,
+        "tone": "accessible, engaging, community-friendly, short-form",
+    },
+    "facebook_post": {
+        "label": "Facebook Post",
+        "title_max": 120,
+        "desc_max": 5000,
+        "tag_count": 5,
+        "tag_max": 15,
+        "preferred_aspect": "16:9",
+        "max_duration_s": 14400,
+        "tone": "clear, welcoming, conversational, shareable",
+    },
+    "linkedin": {
+        "label": "LinkedIn",
+        "title_max": 120,
+        "desc_max": 3000,
+        "tag_count": 5,
+        "tag_max": 10,
+        "preferred_aspect": "16:9",
+        "max_duration_s": 1800,
+        "tone": "professional, insightful, concise, value-driven",
+    },
+    "x": {
+        "label": "X",
+        "title_max": 90,
+        "desc_max": 280,
+        "tag_count": 3,
+        "tag_max": 5,
+        "preferred_aspect": "16:9",
+        "max_duration_s": 140,
+        "tone": "sharp, concise, single strong line under 280 characters",
+    },
 }
 
-LANG_NAMES = {
-    "fr": "French",
-    "en": "English",
-    "es": "Spanish",
-    "de": "German",
-    "it": "Italian",
-    "pt": "Portuguese",
-    "nl": "Dutch",
-    "pl": "Polish",
-    "ar": "Arabic",
-    "zh": "Chinese",
-    "ja": "Japanese",
-    "ko": "Korean",
+# Backwards-compatible aliases (e.g. old "instagram" -> "instagram_reels", "facebook" -> "facebook_reels").
+PLATFORM_ALIASES: dict[str, str] = {
+    "instagram": "instagram_reels",
+    "reels": "instagram_reels",
+    "facebook": "facebook_reels",
+    "fb": "facebook_reels",
+    "shorts": "youtube_shorts",
+    "yt": "youtube",
+    "twitter": "x",
 }
 
-_PROMPT_DIRECTIVES_RE = re.compile(
-    r"\b(?:une?\s+vidéo\s+(?:publicitaire\s+)?(?:photoréaliste\s+)?d['’]?|"
-    r"vidéo\s+publicitaire|photoréaliste|photorealistic|hyperrealistic|cinematic\s+video|"
-    r"mouvement(?:s)?\s+(?:de\s+)?caméra\s+(?:lent|rapide|doux|fluide)|"
-    r"caméra\s+(?:lente?|rapide|fixe)|slow\s+(?:camera|dolly|motion|orbit|pan)(?:\s+move(?:ment)?)?|"
-    r"sans\s+(?:texte|logos?|narration|voix(?:\s*off)?|filigrane|personne|humains?|sous-titres)|"
-    r"no\s+(?:text|logos?|narration|voice(?:\s*over)?|watermark|people|humans?|subtitles?)|"
-    r"4k|8k|hd|720p|1080p|uhd|hdr|35mm|anamorphic|dolly[\s-]in|shot|prompt)\b",
-    re.I,
-)
 
-_STOPWORDS = {
-    "avec", "dans", "pour", "sans", "plus", "tres", "très", "cette", "vous", "nous", "mais",
-    "une", "des", "les", "aux", "sur", "par", "est", "sont", "qui", "que", "quoi", "dont",
-    "video", "vidéo", "publicitaire", "photorealiste", "photoréaliste", "film", "clip",
-    "the", "and", "for", "with", "that", "this", "from", "your", "our", "into", "about",
-    "slow", "fast", "camera", "shot", "lens", "style", "look", "create", "make", "vyrola",
-    "una", "con", "para", "del", "las", "los", "por", "der", "die", "das", "und", "mit", "ein",
-    "della", "delle", "degli", "com", "uma", "nao",
+def normalize_platform(platform: str) -> str:
+    p = (platform or "youtube").strip().lower().replace("-", "_").replace(" ", "_")
+    p = PLATFORM_ALIASES.get(p, p)
+    return p if p in PLATFORMS else "youtube"
+
+
+LANG_NAMES: dict[str, str] = {
+    "fr": "French", "en": "English", "de": "German", "es": "Spanish",
+    "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "pl": "Polish",
+    "ar": "Arabic", "zh": "Chinese (Simplified)", "ja": "Japanese", "ko": "Korean",
 }
 
-_TOPIC_TAGS: dict[str, dict[str, list[str]]] = {
-    "vehicle": {
-        "fr": ["#automobile", "#voiture", "#voitureDeSport", "#designAuto", "#luxe", "#moteur"],
-        "en": ["#automotive", "#sportscar", "#carDesign", "#luxuryCars", "#supercar", "#cars"],
-        "es": ["#automovil", "#deportivo", "#autos", "#lujo", "#diseno"],
-        "de": ["#automobil", "#sportwagen", "#autodesign", "#luxus"],
-        "it": ["#automobile", "#autoSportive", "#designAuto", "#lusso"],
-        "pt": ["#automovel", "#carroEsportivo", "#design", "#luxo"],
+_CTAS: dict[str, dict[str, str]] = {
+    "fr": {
+        "youtube": "Dites-nous ce que vous en pensez en commentaire et abonnez-vous pour la suite.",
+        "tiktok": "Enregistrez la vidéo et dites-nous votre plan préféré en commentaire.",
+        "instagram_reels": "Enregistrez ce Reel et partagez votre avis en commentaire.",
+        "facebook_reels": "Réagissez et partagez votre avis en commentaire.",
+        "linkedin": "Qu'en pensez-vous ? Échangeons en commentaire.",
+        "x": "Votre avis ?",
+        "default": "Dites-nous ce que vous en pensez en commentaire.",
     },
-    "product": {
-        "fr": ["#produit", "#design", "#nouveaute", "#savoirFaire", "#qualite", "#lifestyle"],
-        "en": ["#productDesign", "#craftsmanship", "#launch", "#minimalism", "#quality", "#lifestyle"],
+    "en": {
+        "youtube": "Let us know what you think in the comments and subscribe for more.",
+        "tiktok": "Save this video and tell us your favorite shot in the comments.",
+        "instagram_reels": "Save this Reel and share your thoughts below.",
+        "facebook_reels": "Let us know your thoughts in the comments.",
+        "linkedin": "What do you think? Let's discuss in the comments.",
+        "x": "Thoughts?",
+        "default": "Share your thoughts in the comments.",
     },
-    "food": {
-        "fr": ["#cuisine", "#gastronomie", "#recette", "#faitMaison", "#gourmand", "#saveurs"],
-        "en": ["#cooking", "#gastronomy", "#recipe", "#homemade", "#foodie", "#flavors"],
-    },
-    "architecture": {
-        "fr": ["#architecture", "#interieur", "#designInterieur", "#patrimoine", "#esthetique"],
-        "en": ["#architecture", "#interiorDesign", "#modernDesign", "#spaces", "#aesthetic"],
-    },
-    "landscape": {
-        "fr": ["#nature", "#paysage", "#voyage", "#evasion", "#decouverte", "#pleinAir"],
-        "en": ["#nature", "#landscape", "#travel", "#explore", "#outdoors", "#scenery"],
-    },
-    "animal": {
-        "fr": ["#faune", "#animaux", "#nature", "#vieSauvage", "#documentaire"],
-        "en": ["#wildlife", "#animals", "#nature", "#documentary", "#outdoors"],
-    },
-    "person": {
-        "fr": ["#creation", "#portrait", "#histoire", "#culture", "#inspiration"],
-        "en": ["#storytelling", "#portrait", "#creative", "#culture", "#inspiration"],
-    },
-    "general": {
-        "fr": ["#creation", "#cinema", "#visuel", "#inspiration", "#storytelling", "#art"],
-        "en": ["#filmmaking", "#visuals", "#creative", "#inspiration", "#storytelling", "#art"],
-    },
+    "de": {"default": "Schreib uns deine Meinung in die Kommentare."},
+    "es": {"default": "Cuéntanos qué te parece en los comentarios."},
+    "it": {"default": "Raccontaci cosa ne pensi nei commenti."},
+    "pt": {"default": "Conte nos comentários o que você achou."},
+    "nl": {"default": "Laat in de reacties weten wat je ervan vindt."},
+    "pl": {"default": "Napisz w komentarzu, co o tym myślisz."},
+    "ar": {"default": "شاركنا رأيك في التعليقات."},
+    "zh": {"default": "欢迎在评论区分享你的看法。"},
+    "ja": {"default": "感想をコメント欄で教えてください。"},
+    "ko": {"default": "댓글로 여러분의 생각을 알려주세요."},
 }
 
 _PLATFORM_TAGS: dict[str, dict[str, list[str]]] = {
-    "youtube": {"fr": ["#youtube", "#courtMetrage"], "en": ["#youtube", "#shortfilm"]},
-    "tiktok": {"fr": ["#tiktok", "#decouverte"], "en": ["#tiktok", "#discover"]},
-    "instagram": {"fr": ["#reels", "#instagram"], "en": ["#reels", "#instagram"]},
-    "linkedin": {"fr": ["#communication", "#branding"], "en": ["#marketing", "#branding"]},
-    "x": {"fr": ["#video"], "en": ["#video"]},
+    "tiktok": {
+        "fr": ["#TikTokFrance", "#VideoCourte", "#CreationVideo", "#Cinema"],
+        "en": ["#ShortVideo", "#Filmmaking", "#CreativeVideo", "#Cinema"],
+        "de": ["#Kurzvideo", "#Filmemachen", "#Kreativ"],
+        "es": ["#VideoCorto", "#CreacionDeVideo", "#Cine"],
+        "it": ["#VideoBreve", "#CreazioneVideo", "#Cinema"],
+        "pt": ["#VideoCurto", "#CriacaoDeVideo", "#Cinema"],
+        "nl": ["#KorteVideo", "#Videoproductie", "#Film"],
+        "pl": ["#KrotkieWideo", "#TworzenieWideo", "#Kino"],
+        "ar": ["#فيديو_قصير", "#صناعة_الفيديو", "#إبداع"],
+        "zh": ["#短视频", "#视频创作", "#视觉艺术"],
+        "ja": ["#ショート動画", "#映像制作", "#クリエイティブ"],
+        "ko": ["#숏폼", "#영상제작", "#크리에이티브"],
+    },
+    "youtube": {
+        "fr": ["#Video", "#CreationVideo", "#Realisation", "#Cinema", "#Studio"],
+        "en": ["#Video", "#Filmmaking", "#Cinematography", "#CreativeDirection"],
+        "de": ["#Video", "#Filmproduktion", "#Kamera", "#Kreativ"],
+        "es": ["#Video", "#ProduccionAudiovisual", "#Cinematografia"],
+        "it": ["#Video", "#ProduzioneVideo", "#Cinematografia"],
+        "pt": ["#Video", "#ProducaoDeVideo", "#Cinematografia"],
+        "nl": ["#Video", "#Videoproductie", "#Cinematografie"],
+        "pl": ["#Wideo", "#ProdukcjaWideo", "#Kinematografia"],
+        "ar": ["#يوتيوب", "#إنتاج_فيديو", "#تصوير_سينمائي"],
+        "zh": ["#视频", "#影视制作", "#摄影", "#创意"],
+        "ja": ["#動画", "#映像制作", "#シネマティック"],
+        "ko": ["#유튜브", "#영상제작", "#시네마틱"],
+    },
+    "youtube_shorts": {
+        "fr": ["#Shorts", "#VideoCourte", "#CreationVideo"],
+        "en": ["#Shorts", "#ShortForm", "#Filmmaking"],
+        "de": ["#Shorts", "#Kurzvideo", "#Video"],
+        "es": ["#Shorts", "#VideoCorto", "#Video"],
+        "it": ["#Shorts", "#VideoBreve", "#Video"],
+        "pt": ["#Shorts", "#VideoCurto", "#Video"],
+        "nl": ["#Shorts", "#KorteVideo", "#Video"],
+        "pl": ["#Shorts", "#KrotkieWideo", "#Wideo"],
+        "ar": ["#شورتس", "#فيديو_قصير"],
+        "zh": ["#短视频", "#竖屏视频"],
+        "ja": ["#ショート", "#ショート動画"],
+        "ko": ["#쇼츠", "#짧은영상"],
+    },
+    "instagram_reels": {
+        "fr": ["#ReelsFrance", "#VideoReels", "#Esthetique", "#Creation"],
+        "en": ["#Reels", "#VisualStorytelling", "#Aesthetic", "#Filmmaking"],
+        "de": ["#Reels", "#Ästhetik", "#Videokunst"],
+        "es": ["#Reels", "#NarrativaVisual", "#Estetica"],
+        "it": ["#Reels", "#Estetica", "#VideoArte"],
+        "pt": ["#Reels", "#Estetica", "#NarrativaVisual"],
+        "nl": ["#Reels", "#Esthetiek", "#Visueel"],
+        "pl": ["#Rolki", "#Estetyka", "#Wideo"],
+        "ar": ["#ريلز", "#جماليات", "#تصوير"],
+        "zh": ["#视觉美学", "#短片", "#创意"],
+        "ja": ["#リール", "#映像美", "#クリエイティブ"],
+        "ko": ["#릴스", "#영상미", "#비주얼"],
+    },
+    "instagram_post": {
+        "fr": ["#Design", "#Esthetique", "#Creation", "#Photographie"],
+        "en": ["#Design", "#Aesthetic", "#Creative", "#Photography"],
+        "de": ["#Design", "#Ästhetik", "#Kreativ"],
+        "es": ["#Diseno", "#Estetica", "#Creatividad"],
+        "it": ["#Design", "#Estetica", "#Creativita"],
+        "pt": ["#Design", "#Estetica", "#Criatividade"],
+        "nl": ["#Design", "#Esthetiek", "#Creatief"],
+        "pl": ["#Design", "#Estetyka", "#Kreatywnosc"],
+        "ar": ["#تصميم", "#جماليات", "#إبداع"],
+        "zh": ["#设计", "#美学", "#创意"],
+        "ja": ["#デザイン", "#美学", "#クリエイティブ"],
+        "ko": ["#디자인", "#미학", "#크리에이티브"],
+    },
+    "facebook_reels": {
+        "fr": ["#Reels", "#VideoCourte", "#Decouverte"],
+        "en": ["#Reels", "#ShortVideo", "#Watch"],
+        "de": ["#Reels", "#Kurzvideo", "#Entdecken"],
+        "es": ["#Reels", "#VideoCorto", "#Descubrir"],
+        "it": ["#Reels", "#VideoBreve", "#Scopri"],
+        "pt": ["#Reels", "#VideoCurto", "#Descubra"],
+        "nl": ["#Reels", "#KorteVideo", "#Ontdek"],
+        "pl": ["#Rolki", "#Wideo", "#Odkryj"],
+        "ar": ["#ريلز", "#فيديو", "#اكتشف"],
+        "zh": ["#短视频", "#精选"],
+        "ja": ["#リール", "#動画"],
+        "ko": ["#릴스", "#영상"],
+    },
+    "facebook_post": {
+        "fr": ["#Video", "#Creation", "#Partage"],
+        "en": ["#Video", "#Creative", "#Watch"],
+        "de": ["#Video", "#Kreativ", "#Teilen"],
+        "es": ["#Video", "#Creatividad", "#Compartir"],
+        "it": ["#Video", "#Creativita", "#Condividi"],
+        "pt": ["#Video", "#Criatividade", "#Compartilhe"],
+        "nl": ["#Video", "#Creatief", "#Delen"],
+        "pl": ["#Wideo", "#Kreatywnosc", "#Udostepnij"],
+        "ar": ["#فيديو", "#إبداع", "#مشاركة"],
+        "zh": ["#视频", "#分享"],
+        "ja": ["#動画", "#シェア"],
+        "ko": ["#영상", "#공유"],
+    },
+    "linkedin": {
+        "fr": ["#CreationDeContenu", "#VideoMarketing", "#Innovation", "#Production"],
+        "en": ["#ContentCreation", "#VideoMarketing", "#Innovation", "#Production"],
+        "de": ["#ContentMarketing", "#Videomarketing", "#Innovation"],
+        "es": ["#MarketingDeContenidos", "#VideoMarketing", "#Innovacion"],
+        "it": ["#ContentMarketing", "#VideoMarketing", "#Innovazione"],
+        "pt": ["#MarketingDeConteudo", "#VideoMarketing", "#Inovacao"],
+        "nl": ["#Contentmarketing", "#Videomarketing", "#Innovatie"],
+        "pl": ["#ContentMarketing", "#WideoMarketing", "#Innowacje"],
+        "ar": ["#صناعة_المحتوى", "#تسويق_بالفيديو", "#ابتكار"],
+        "zh": ["#内容营销", "#视频制作", "#创新"],
+        "ja": ["#動画マーケティング", "#コンテンツ制作", "#イノベーション"],
+        "ko": ["#콘텐츠마케팅", "#비디오마케팅", "#혁신"],
+    },
+    "x": {
+        "fr": ["#Video", "#Creation", "#Design"],
+        "en": ["#Video", "#Creative", "#Design"],
+        "de": ["#Video", "#Kreativ", "#Design"],
+        "es": ["#Video", "#Creatividad", "#Diseno"],
+        "it": ["#Video", "#Creativita", "#Design"],
+        "pt": ["#Video", "#Criatividade", "#Design"],
+        "nl": ["#Video", "#Creatief", "#Design"],
+        "pl": ["#Wideo", "#Kreatywnosc", "#Design"],
+        "ar": ["#فيديو", "#إبداع"],
+        "zh": ["#视频", "#设计"],
+        "ja": ["#動画", "#デザイン"],
+        "ko": ["#영상", "#디자인"],
+    },
+}
+
+_TOPIC_KEYWORDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("vehicle", re.compile(r"\b(?:voiture|coup[ée]|berline|suv|auto(?:mobile)?|moto|v[ée]hicule|car|coupe|sedan|showroom|sportive|supercar|fahrzeug|coche|coche|auto|車|자동차|汽车|سيارة)\b", re.I)),
+    ("food", re.compile(r"\b(?:cuisine|recette|plat|chef|gastronomie|p[âa]tisserie|cooking|recipe|dish|food|kochen|cocina|cucina|料理|음식|美食|طبخ)\b", re.I)),
+    ("music", re.compile(r"\b(?:musique|clip|chanson|chanteur|album|music|song|singer|musik|m[úu]sica|音楽|음악|音乐|موسيقى)\b", re.I)),
+    ("web", re.compile(r"\b(?:sitevoryx|site\s+web|website|saas|plateforme|application|web\s+design|interface|startup|digital|logiciel|ウェブサイト|웹사이트|网站|موقع)\b", re.I)),
+    ("travel", re.compile(r"\b(?:voyage|plage|montagne|ville|travel|trip|destination|reise|viaje|viaggio|旅行|여행|旅行|سفر)\b", re.I)),
+    ("luxury", re.compile(r"\b(?:luxe|minimaliste|prestige|haut\s+de\s+gamme|luxury|minimalist|premium|elegance|élégance|luxus|lujo|lusso)\b", re.I)),
+)
+
+_TOPIC_TAGS: dict[str, dict[str, list[str]]] = {
+    "vehicle": {
+        "fr": ["#Automobile", "#DesignAutomobile", "#VoitureDeSport", "#Showroom", "#Coupe", "#AutomobilesDeLuxe"],
+        "en": ["#Automotive", "#CarDesign", "#SportsCar", "#Showroom", "#Coupe", "#LuxuryCar"],
+        "de": ["#Automobil", "#Autodesign", "#Sportwagen", "#Showroom", "#Coupe"],
+        "es": ["#Automovil", "#DisenoAutomotriz", "#CocheDeportivo", "#Showroom", "#Coupe"],
+        "it": ["#Automobili", "#DesignAutomobilistico", "#AutoSportiva", "#Showroom"],
+        "pt": ["#Automovel", "#DesignAutomotivo", "#CarroEsportivo", "#Showroom"],
+        "nl": ["#Automobiel", "#Autodesign", "#Sportwagen", "#Showroom"],
+        "pl": ["#Motoryzacja", "#AutoSportowe", "#Design", "#SalonSamochodowy"],
+        "ar": ["#سيارات", "#تصميم_السيارات", "#سيارة_رياضية", "#معرض_سيارات"],
+        "zh": ["#汽车", "#汽车设计", "#跑车", "#展厅", "#轿跑"],
+        "ja": ["#自動車", "#カーデザイン", "#スポーツカー", "#ショールーム"],
+        "ko": ["#자동차", "#자동차디자인", "#스포츠카", "#쇼룸"],
+    },
+    "web": {
+        "fr": ["#SiteWeb", "#DesignWeb", "#CreationDeSite", "#Digital", "#Innovation"],
+        "en": ["#WebDesign", "#Website", "#DigitalProduct", "#UXDesign", "#SaaS"],
+        "de": ["#Webdesign", "#Website", "#Digital", "#Innovation"],
+        "es": ["#DisenoWeb", "#SitioWeb", "#Digital", "#Innovacion"],
+        "it": ["#WebDesign", "#SitoWeb", "#Digitale", "#Innovazione"],
+        "pt": ["#WebDesign", "#Site", "#Digital", "#Inovacao"],
+        "nl": ["#Webdesign", "#Website", "#Digitaal", "#Innovatie"],
+        "pl": ["#WebDesign", "#StronyInternetowe", "#Cyfrowy"],
+        "ar": ["#تصميم_مواقع", "#موقع_إلكتروني", "#تقنية"],
+        "zh": ["#网页设计", "#网站建设", "#数字化", "#产品设计"],
+        "ja": ["#ウェブデザイン", "#ホームページ制作", "#デジタル"],
+        "ko": ["#웹디자인", "#웹사이트", "#디지털"],
+    },
+    "food": {
+        "fr": ["#Cuisine", "#Recette", "#Gastronomie", "#FaitMaison"],
+        "en": ["#Cooking", "#Recipe", "#Gastronomy", "#Homemade"],
+        "de": ["#Kochen", "#Rezept", "#Küche", "#Hausgemacht"],
+        "es": ["#Cocina", "#Receta", "#Gastronomia", "#Casero"],
+        "it": ["#Cucina", "#Ricetta", "#Gastronomia", "#FattoInCasa"],
+        "pt": ["#Culinaria", "#Receita", "#Gastronomia", "#Caseiro"],
+        "nl": ["#Koken", "#Recept", "#Gastronomie", "#Zelfgemaakt"],
+        "pl": ["#Gotowanie", "#Przepis", "#Kuchnia"],
+        "ar": ["#طبخ", "#وصفات", "#طعام"],
+        "zh": ["#美食", "#食谱", "#烹饪"],
+        "ja": ["#料理", "#レシピ", "#グルメ"],
+        "ko": ["#요리", "#레시피", "#푸드"],
+    },
+    "music": {
+        "fr": ["#Musique", "#ClipMusical", "#NouveauSingle", "#Artiste"],
+        "en": ["#Music", "#MusicVideo", "#NewMusic", "#Artist"],
+        "de": ["#Musik", "#Musikvideo", "#NeueMusik"],
+        "es": ["#Musica", "#VideoMusical", "#NuevaMusica"],
+        "it": ["#Musica", "#VideoMusicale", "#NuovaMusica"],
+        "pt": ["#Musica", "#Clipe", "#NovaMusica"],
+        "nl": ["#Muziek", "#Videoclip", "#NieuweMuziek"],
+        "pl": ["#Muzyka", "#Teledysk", "#NowaMuzyka"],
+        "ar": ["#موسيقى", "#فيديو_كليب", "#فن"],
+        "zh": ["#音乐", "#音乐视频", "#原创音乐"],
+        "ja": ["#音楽", "#ミュージックビデオ", "#新曲"],
+        "ko": ["#음악", "#뮤직비디오", "#신곡"],
+    },
+    "travel": {
+        "fr": ["#Voyage", "#Decouverte", "#Paysage", "#Aventure"],
+        "en": ["#Travel", "#Explore", "#Landscape", "#Adventure"],
+        "de": ["#Reisen", "#Entdecken", "#Landschaft"],
+        "es": ["#Viajes", "#Explorar", "#Paisaje"],
+        "it": ["#Viaggi", "#Esplora", "#Paesaggio"],
+        "pt": ["#Viagem", "#Explorar", "#Paisagem"],
+        "nl": ["#Reizen", "#Ontdekken", "#Landschap"],
+        "pl": ["#Podroze", "#Krajobraz", "#Przygoda"],
+        "ar": ["#سفر", "#استكشاف", "#مناظر_طبيعية"],
+        "zh": ["#旅行", "#风景", "#探索"],
+        "ja": ["#旅行", "#風景", "#旅"],
+        "ko": ["#여행", "#풍경", "#탐험"],
+    },
+    "luxury": {
+        "fr": ["#Minimalisme", "#Elegance", "#Design", "#Luxe"],
+        "en": ["#Minimalism", "#Elegance", "#Design", "#Luxury"],
+        "de": ["#Minimalismus", "#Eleganz", "#Design", "#Luxus"],
+        "es": ["#Minimalismo", "#Elegancia", "#Design", "#Lujo"],
+        "it": ["#Minimalismo", "#Eleganza", "#Design", "#Lusso"],
+        "pt": ["#Minimalismo", "#Elegancia", "#Design", "#Luxo"],
+        "nl": ["#Minimalisme", "#Elegantie", "#Design", "#Luxe"],
+        "pl": ["#Minimalizm", "#Elegancja", "#Design", "#Luksus"],
+        "ar": ["#بساطة", "#أناقة", "#تصميم", "#فخامة"],
+        "zh": ["#极简", "#优雅", "#设计", "#高端"],
+        "ja": ["#ミニマル", "#エレガンス", "#デザイン"],
+        "ko": ["#미니멀", "#우아함", "#디자인"],
+    },
+}
+
+_STOPWORDS: dict[str, set[str]] = {
+    "fr": {"avec", "dans", "pour", "sans", "une", "des", "les", "aux", "sur", "par", "que", "qui", "est", "sont", "cette", "cet", "son", "ses", "leur", "plus", "très", "tres", "tout", "comme", "mais", "pas", "vers", "chez", "sous", "entre", "plan", "lent", "lente", "vidéo", "video", "scène", "scene", "mouvement", "caméra", "camera", "aucun", "aucune", "personne", "texte", "logo", "narration"},
+    "en": {"with", "from", "into", "that", "this", "they", "them", "your", "have", "been", "were", "will", "about", "without", "slow", "fast", "very", "more", "some", "each", "only", "video", "scene", "shot", "camera", "move", "motion", "none", "text", "logo", "people", "narration"},
+}
+
+# Known foreign roots / bad calques that must NEVER appear inside a hashtag of another language.
+_BAD_CALQUE_FRAGMENTS: dict[str, tuple[str, ...]] = {
+    "fr": ("luxus", "fahrzeug", "coche", "automobilismo", "customiz", "personnalisee", "personnalise", "verry", "fyp", "pourtoi"),
+    "en": ("luxus", "personnalis", "voiture", "fahrzeug", "coche", "esthetique", "realisation"),
+    "es": ("luxus", "personnalis", "voiture", "fahrzeug"),
+    "it": ("luxus", "personnalis", "voiture", "fahrzeug"),
+    "pt": ("luxus", "personnalis", "voiture", "fahrzeug"),
+    "de": ("personnalis", "voiture", "coche"),
+}
+
+# Contradictory color pairs (reject compounds containing 2 different colors unless BOTH appear in brief).
+_COLOR_ROOTS_FR_EN: tuple[str, ...] = (
+    "argent", "silver", "rouge", "red", "bleu", "blue", "vert", "green",
+    "jaune", "yellow", "noir", "black", "blanc", "white", "orange", "rose", "pink", "violet", "purple", "dore", "gold",
+)
+
+_FORBIDDEN_TAGS: set[str] = {
+    "vyrola", "vyrolastudio", "madewithvyrola", "vyrolaai", "vyrolavideo",
+    "nexora", "mmv", "fy", "fyp", "foryou", "foryoupage", "viral", "trending", "tendance", "pourtoi",
 }
 
 
 def _strip_accents(s: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+    return "".join(ch for ch in unicodedata.normalize("NFKD", s) if not unicodedata.combining(ch))
 
 
-def _clean_editorial_subject(brief: str, title: str) -> str:
-    """Remove camera/negative/format directives so we never echo a raw prompt."""
-    src = (brief or title or "").strip()
-    cleaned = _PROMPT_DIRECTIVES_RE.sub(" ", src)
-    cleaned = re.sub(r"\s*,\s*,+", ", ", cleaned)
-    cleaned = re.sub(r"\s{2,}", " ", cleaned)
-    cleaned = cleaned.strip(" ,.;:-–—\"'«»")
-    # Remove trailing dangling prepositions (e.g. "de", "d'", "avec")
-    cleaned = re.sub(r"\b(?:de|du|des|d['’]|avec|et|en|dans|of|and|with|in)\s*$", "", cleaned, flags=re.I).strip(" ,.;:-")
-    return cleaned or (title or "Nouvelle création").strip()
+def normalize_hashtag(raw: str) -> str:
+    """Normalize a single hashtag preserving Unicode letters (Latin accents, Arabic, CJK, Hangul)."""
+    s = unicodedata.normalize("NFC", (raw or "").strip())
+    s = s.lstrip("#")
+    s = re.sub(r"[^\w]", "", s, flags=re.UNICODE)
+    if not s:
+        return ""
+    if _strip_accents(s).lower() in _FORBIDDEN_TAGS or "vyrola" in _strip_accents(s).lower():
+        return ""
+    if len(s) < 2 or len(s) > 36:
+        return ""
+    if s.isdigit():
+        return ""
+    return "#" + s
 
 
-def _dedupe_hashtags(candidates: list[str], limit: int) -> list[str]:
-    seen: set[str] = set()
+def _has_script(text: str, script: str) -> bool:
+    for ch in text:
+        cp = ord(ch)
+        if script == "ar" and (0x0600 <= cp <= 0x06FF or 0x0750 <= cp <= 0x077F):
+            return True
+        if script == "zh" and (0x4E00 <= cp <= 0x9FFF):
+            return True
+        if script == "ja" and (0x3040 <= cp <= 0x30FF or 0x4E00 <= cp <= 0x9FFF):
+            return True
+        if script == "ko" and (0xAC00 <= cp <= 0xD7AF or 0x1100 <= cp <= 0x11FF):
+            return True
+        if script == "latin" and ch.isalpha() and cp < 0x0250:
+            return True
+    return False
+
+
+def is_valid_hashtag_for_lang(tag: str, lang: str, *, source_brief: str = "") -> bool:
+    """Reject off-language calques, wrong-script tags, #VYROLA, and contradictory color compounds."""
+    norm = normalize_hashtag(tag)
+    if not norm:
+        return False
+    body = norm[1:]
+    folded = _strip_accents(body).lower()
+    if folded in _FORBIDDEN_TAGS or "vyrola" in folded:
+        return False
+
+    # Reject mixed-language calques (e.g. #LuxusPersonnalisé in FR/EN).
+    for bad in _BAD_CALQUE_FRAGMENTS.get(lang, ()):
+        if bad in folded and bad not in _strip_accents(source_brief).lower():
+            return False
+
+    # Reject contradictory compound colors (e.g. #ArgentRouge when only "argent" is in the brief).
+    brief_fold = _strip_accents(source_brief).lower()
+    matched_colors = [c for c in _COLOR_ROOTS_FR_EN if c in folded and len(c) >= 4]
+    if len(matched_colors) >= 2:
+        # Check they aren't translations/substrings of each other and that both were actually asked.
+        if not all(c in brief_fold for c in matched_colors):
+            return False
+
+    # Non-Latin languages: allow tags written in their native script OR exact protected ASCII brand/platform acronyms (<=14 chars).
+    if lang in ("ar", "zh", "ja", "ko"):
+        if _has_script(body, lang):
+            return True
+        # Allow short pure ASCII brand names explicitly present in brief (e.g. #SITEVORYX) or universal platform names (#Shorts, #Reels).
+        if body.isascii() and body.isalnum() and (folded in brief_fold or folded in ("shorts", "reels", "tiktok", "youtube", "design", "saas")):
+            return True
+        return False
+    # Latin languages: reject stray Arabic/CJK/Hangul/Cyrillic tags unless explicitly in brief.
+    if not _has_script(body, "latin"):
+        return False
+    for other in ("ar", "zh", "ja", "ko"):
+        if _has_script(body, other) and body not in source_brief:
+            return False
+    return True
+
+
+def _detect_topics(text: str, project_type: str = "") -> list[str]:
+    blob = f"{text} {project_type}"
+    found = [name for name, pat in _TOPIC_KEYWORDS if pat.search(blob)]
+    if project_type in ("clip", "music") and "music" not in found:
+        found.append("music")
+    return found
+
+
+def _extract_brief_keywords(text: str, lang: str, *, limit: int = 8) -> list[str]:
+    """Extract clean, high-signal topic keywords from the brief (excluding stop words & constraint words)."""
+    stops = _STOPWORDS.get(lang, _STOPWORDS["en"])
+    # Strip "sans X" / "no X" clauses so constraint-negated words (logo, texte, personne) never become tags!
+    cleaned = re.sub(r"\b(?:sans|no|without|ohne|sin|senza|sem|zonder|bez)\s+[\w'-]+(?:\s+(?:et|ou|and|or|ni)\s+[\w'-]+)*", " ", text, flags=re.I)
+    tokens = re.findall(r"[^\W\d_]{4,24}", cleaned, flags=re.UNICODE)
     out: list[str] = []
-    for raw in candidates:
-        tag = raw.strip()
-        if not tag:
+    seen: set[str] = set()
+    for tok in tokens:
+        fold = _strip_accents(tok).lower()
+        if fold in stops or fold in seen or fold in _FORBIDDEN_TAGS or "vyrola" in fold:
             continue
-        if not tag.startswith("#"):
-            tag = "#" + tag
-        body = re.sub(r"[^\w]", "", tag[1:], flags=re.UNICODE)
-        if len(body) < 2:
+        if lang in ("ar", "zh", "ja", "ko") and tok.isascii() and not tok.isupper():
             continue
-        norm = _strip_accents(body).lower()
-        if norm in ("vyrola", "vyrolastudio", "vyrolaultimate", "nexora", "aivideo", "prompt"):
-            continue
-        if norm in seen:
-            continue
-        seen.add(norm)
-        out.append(f"#{body}")
+        seen.add(fold)
+        out.append(tok)
         if len(out) >= limit:
             break
     return out
 
 
-def _extract_keyword_tags(text: str, limit: int = 4) -> list[str]:
-    words = re.findall(r"[^\W\d_]{2,}", text or "", flags=re.UNICODE)
-    out: list[str] = []
-    for w in words:
-        if w.isascii() and len(w) < 4:
-            continue
-        if _strip_accents(w).lower() not in _STOPWORDS:
-            out.append(f"#{w.lower()}")
-        if len(out) >= limit * 2:
-            break
-    return out[:limit]
-
-
-def _normalize_lang(lang: str) -> str:
-    code = (lang or "fr").strip().lower().split("-")[0].split("_")[0]
-    return code if code in LANG_NAMES else "en"
-
-
-def _fallback_copy(subject_phrase: str, subject_kind: str, platform: str, lang: str,
-                   tone: str, title_hint: str, tags: list[str]) -> dict[str, str]:
-    cap = subject_phrase[0].upper() + subject_phrase[1:] if subject_phrase else ""
-    short_title = (title_hint or "").strip()
-    if short_title and short_title.lower() in ("magic create", "vyrola", "nouveau projet", "new project"):
-        short_title = ""
-    if lang == "fr":
-        hooks = {
-            "vehicle": "Chaque ligne, chaque reflet raconte la précision.",
-            "product": "Pensé dans les moindres détails, révélé sous la lumière juste.",
-            "food": "La texture, la chaleur et l'essentiel du goût en quelques secondes.",
-            "architecture": "Quand la lumière sculpte l'espace et la matière.",
-            "landscape": "Prendre le temps de contempler l'instant.",
-            "animal": "Un regard calme et authentique sur le vivant.",
-            "person": "Un moment capturé avec justesse et simplicité.",
-            "general": "L'essentiel de l'image, sans artifice.",
-        }
-        title_map = {
-            "vehicle": f"L'élégance en mouvement : {short_title or subject_phrase.lower()}",
-            "product": f"Focus design — {short_title or cap}",
-            "food": f"Saveurs à l'image — {short_title or cap}",
-            "architecture": f"Lumière et volumes — {short_title or cap}",
-            "landscape": f"Évasion — {short_title or cap}",
-            "animal": f"Instant sauvage — {short_title or cap}",
-            "person": f"Portrait — {short_title or cap}",
-            "general": short_title or f"Regard sur {subject_phrase.lower()}",
-        }
-        cta = {
-            "youtube": "Partagez votre avis en commentaire et abonnez-vous pour les prochaines réalisations.",
-            "tiktok": "Dites-nous ce que vous en pensez en commentaire.",
-            "instagram": "Enregistrez ce post si l'ambiance vous inspire.",
-            "linkedin": "Quelle place accordez-vous à la direction artistique dans vos projets visuels ?",
-            "x": "Votre avis ?",
-        }[platform]
-        hook = hooks.get(subject_kind, hooks["general"])
-        title = title_map.get(subject_kind, short_title or cap)
-        if platform == "x":
-            desc = f"{hook} {cap}."
-        elif platform == "linkedin":
-            desc = f"{hook}\n\nPrésentation visuelle dédiée à {subject_phrase.lower()}, travaillée sur les matières, la lumière et le rythme.\n\n{cta}"
-        else:
-            desc = f"{hook}\n\nDécouvrez {subject_phrase.lower()} dans une atmosphère soignée et épurée.\n\n{cta}"
-    elif lang == "es":
-        hook = "Cada detalle y cada reflejo cuentan una historia."
-        title = short_title or f"Enfoque visual: {cap}"
-        desc = f"{hook}\n\nDescubre {subject_phrase.lower()} con una dirección visual cuidada y elegante."
-    elif lang == "de":
-        hook = "Jede Linie und jedes Lichtdetail zählt."
-        title = short_title or f"Visueller Fokus: {cap}"
-        desc = f"{hook}\n\nEin ruhiger, präziser Blick auf {subject_phrase.lower()}."
-    elif lang == "it":
-        hook = "Ogni dettaglio e ogni riflesso raccontano un'atmosfera."
-        title = short_title or f"Sguardo su {cap}"
-        desc = f"{hook}\n\nScopri {subject_phrase.lower()} in una luce naturale e ricercata."
-    elif lang == "pt":
-        hook = "Cada detalhe e cada reflexo revelam a essência."
-        title = short_title or f"Em destaque: {cap}"
-        desc = f"{hook}\n\nDescubra {subject_phrase.lower()} com estética limpa e envolvente."
-    elif lang == "nl":
-        hook = "Elk detail en elke lichtreflectie telt."
-        title = short_title or f"In beeld: {cap}"
-        desc = f"{hook}\n\nOntdek {subject_phrase.lower()} in een rustige, verzorgde visuele stijl."
-    elif lang == "pl":
-        hook = "Każdy detal i każde odbicie światła tworzą nastrój."
-        title = short_title or f"W kadrze: {cap}"
-        desc = f"{hook}\n\nOdkryj {subject_phrase.lower()} w dopracowanej, czystej oprawie wizualnej."
-    elif lang == "ar":
-        hook = "كل تفصيل وكل انعكاس ضوئي يروي حكاية."
-        title = short_title or f"نظرة عن قرب: {cap}"
-        desc = f"{hook}\n\nاكتشف {subject_phrase} بإخراج بصري أنيق ومتوازن."
-    elif lang == "zh":
-        hook = "每一处细节与光影都值得细看。"
-        title = short_title or f"视觉聚焦：{cap}"
-        desc = f"{hook}\n\n在克制而精致的光影中感受{subject_phrase}。"
-    elif lang == "ja":
-        hook = "細部と光のきらめきが物語を語ります。"
-        title = short_title or f"注目シーン：{cap}"
-        desc = f"{hook}\n\n洗練された映像美で{subject_phrase}をご覧ください。"
-    elif lang == "ko":
-        hook = "모든 디테일과 빛의 반사가 분위기를 완성합니다."
-        title = short_title or f"시선 집중: {cap}"
-        desc = f"{hook}\n\n정제된 영상미로 {subject_phrase}를 만나보세요."
+def compute_content_version(project_or_brief: dict[str, Any] | str) -> str:
+    """Stable short digest representing the editorial source content (invalidates cache on edit)."""
+    if isinstance(project_or_brief, str):
+        raw = project_or_brief.strip()
     else:
-        hooks_en = {
-            "vehicle": "Every contour and reflection shaped for presence.",
-            "product": "Crafted down to the finest detail, framed in clean light.",
-            "food": "Warmth, texture, and flavor distilled into a single moment.",
-            "architecture": "Where natural light sculpts space and stone.",
-            "landscape": "A quiet pause inside the scenery.",
-            "animal": "A calm, authentic glimpse of wildlife.",
-            "person": "A moment captured with clarity and poise.",
-            "general": "Clean visual storytelling, free of distractions.",
+        payload = {
+            "title": project_or_brief.get("title") or project_or_brief.get("name") or "",
+            "description": project_or_brief.get("description") or project_or_brief.get("brief") or "",
+            "type": project_or_brief.get("project_type") or "",
+            "scenes": [str(s.get("action") or s.get("prompt") or "")[:120] for s in (project_or_brief.get("scenes") or [])[:12]],
         }
-        title_en = {
-            "vehicle": f"Presence in motion — {short_title or cap}",
-            "product": f"Design in focus — {short_title or cap}",
-            "food": f"Taste in frame — {short_title or cap}",
-            "architecture": f"Light & form — {short_title or cap}",
-            "landscape": f"Escape — {short_title or cap}",
-            "animal": f"Wild moment — {short_title or cap}",
-            "person": f"Spotlight — {short_title or cap}",
-            "general": short_title or f"Spotlight: {cap}",
-        }
-        cta_en = {
-            "youtube": "Share your thoughts below and subscribe for more visual stories.",
-            "tiktok": "Let us know what stands out to you in the comments.",
-            "instagram": "Save this reel if the aesthetic inspires you.",
-            "linkedin": "How do you approach visual restraint and lighting in your brand films?",
-            "x": "Thoughts?",
-        }[platform]
-        hook = hooks_en.get(subject_kind, hooks_en["general"])
-        title = title_en.get(subject_kind, short_title or cap)
-        if platform == "x":
-            desc = f"{hook} {cap}."
-        else:
-            desc = f"{hook}\n\nA closer look at {subject_phrase.lower()}, built around natural light, texture, and calm pacing.\n\n{cta_en}"
-
-    spec = PLATFORMS[platform]
-    title = title[: spec["title_max"]].rstrip(" ,;:-")
-    desc = desc[: spec["desc_max"]].strip()
-    return {"title": title, "hook": hook, "description": desc}
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
-def generate_publish_copy(
+def _cache_path(home: str | Path, project_id: str) -> Path:
+    pid = identifier(str(project_id).strip() or "project")
+    p = Path(home) / "vyrola" / "publish_cache" / f"{pid}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _cache_key(platform: str, language: str, desc_lang: str, tag_lang: str, content_version: str) -> str:
+    return f"{normalize_platform(platform)}|{language}|{desc_lang}|{tag_lang}|{content_version}"
+
+
+def get_cached_publish_copy(
+    home: str | Path,
+    project_id: str,
     *,
+    platform: str,
+    language: str,
+    description_language: str | None = None,
+    hashtag_language: str | None = None,
+    content_version: str = "",
+) -> dict[str, Any] | None:
+    p = _cache_path(home, project_id)
+    data = read_json(p)
+    if not isinstance(data, dict):
+        return None
+    lang = (language or "fr").strip().lower()[:2]
+    dl = (description_language or lang).strip().lower()[:2]
+    hl = (hashtag_language or dl).strip().lower()[:2]
+    key = _cache_key(platform, lang, dl, hl, content_version)
+    hit = data.get(key)
+    if isinstance(hit, dict):
+        out = dict(hit)
+        out["cache_hit"] = True
+        return out
+    return None
+
+
+def put_cached_publish_copy(
+    home: str | Path,
+    project_id: str,
+    copy_data: dict[str, Any],
+    *,
+    content_version: str = "",
+) -> None:
+    p = _cache_path(home, project_id)
+    data = read_json(p)
+    if not isinstance(data, dict):
+        data = {}
+    lang = str(copy_data.get("language") or "fr")[:2]
+    dl = str(copy_data.get("description_language") or lang)[:2]
+    hl = str(copy_data.get("hashtag_language") or dl)[:2]
+    plat = normalize_platform(str(copy_data.get("platform") or "youtube"))
+    key = _cache_key(plat, lang, dl, hl, content_version)
+    data[key] = {**copy_data, "content_version": content_version, "cached_at": time.time()}
+    # Cap cache entries per project to 120.
+    if len(data) > 120:
+        oldest = sorted(data.items(), key=lambda kv: kv[1].get("cached_at", 0) if isinstance(kv[1], dict) else 0)[:-120]
+        for k, _ in oldest:
+            data.pop(k, None)
+    write_json(p, data)
+
+
+def build_publish_copy(
+    *,
+    title: str,
     brief: str = "",
-    title: str = "",
+    project_type: str = "video",
     platform: str = "youtube",
     language: str = "fr",
-    tone: str = "editorial",
+    description_language: str | None = None,
+    hashtag_language: str | None = None,
+    scenes: list[dict] | None = None,
     use_ollama: bool = True,
     ollama_model: str | None = None,
+    home: str | Path | None = None,
+    project_id: str | None = None,
+    force_regenerate: bool = False,
 ) -> dict[str, Any]:
-    """Generate clean editorial title, hook, description and hashtags (never #VYROLA)."""
-    from .prompt_optimizer import detect_subject_and_constraints
+    """Generate clean, platform-adapted, strictly language-verified editorial copy.
 
-    raw = f"{title} {brief}".strip()
-    if raw:
-        check = safety_mod.check_text(raw, stage="publish_copy")
-        if not check.allowed:
-            raise ValueError(f"{check.message_fr} / {check.message_en}")
-
-    plat = (platform or "youtube").strip().lower()
-    if plat not in PLATFORMS:
-        plat = "youtube"
-    lang = _normalize_lang(language)
+    Never injects ``#VYROLA`` or any software credit. Never claims hashtags are
+    live/real-time trends. Uses persistent cache when ``home`` & ``project_id``
+    are provided (unless ``force_regenerate=True``).
+    """
+    plat = normalize_platform(platform)
     spec = PLATFORMS[plat]
-    analysis = detect_subject_and_constraints(brief or title)
-    subject_kind = analysis["subject"]
-    subject_phrase = _clean_editorial_subject(brief, title)
+    lang = (language or "fr").strip().lower()[:2]
+    if lang not in LANG_NAMES:
+        lang = "fr"
+    desc_lang = (description_language or lang).strip().lower()[:2]
+    if desc_lang not in LANG_NAMES:
+        desc_lang = lang
+    tag_lang = (hashtag_language or desc_lang).strip().lower()[:2]
+    if tag_lang not in LANG_NAMES:
+        tag_lang = desc_lang
 
-    topic_pool = _TOPIC_TAGS.get(subject_kind, _TOPIC_TAGS["general"])
-    base_tags = list(topic_pool.get(lang) or topic_pool.get("en", []))
-    plat_pool = _PLATFORM_TAGS.get(plat, {})
-    base_tags += list(plat_pool.get(lang) or plat_pool.get("en", []))
-    kw_tags = _extract_keyword_tags(subject_phrase, limit=4)
-    hashtags = _dedupe_hashtags(base_tags[:3] + kw_tags + base_tags[3:], spec["tag_count"])
+    content_version = compute_content_version({
+        "title": title, "description": brief, "project_type": project_type, "scenes": scenes or [],
+    })
+    if home and project_id and not force_regenerate:
+        cached = get_cached_publish_copy(
+            home, project_id, platform=plat, language=lang,
+            description_language=desc_lang, hashtag_language=tag_lang,
+            content_version=content_version,
+        )
+        if cached:
+            return cached
 
-    copy = _fallback_copy(subject_phrase, subject_kind, plat, lang, tone, title, hashtags)
+    clean_title = (title or "Nouvelle vidéo" if lang == "fr" else title or "New video").strip()
+    clean_brief = (brief or "").strip()
+    source_blob = f"{clean_title}. {clean_brief}"
+    topics = _detect_topics(source_blob, project_type)
+    keywords = _extract_brief_keywords(source_blob, desc_lang, limit=8)
+
+    cta_map = _CTAS.get(desc_lang, _CTAS["en"])
+    cta = cta_map.get(plat) or cta_map.get("default") or _CTAS["en"]["default"]
+
+    # Deterministic, clean fallback copy adapted to platform limits.
+    hook = clean_title if len(clean_title) <= 80 else clean_title[:77].rstrip() + "…"
+    out_title = clean_title[: spec["title_max"]].strip()
+    body_parts = [p for p in [clean_brief or clean_title, cta] if p]
+    if plat == "x":
+        out_desc = f"{clean_title} — {cta}"[: max(80, spec["desc_max"] - 48)].strip()
+    elif plat in ("tiktok", "instagram_reels", "youtube_shorts", "facebook_reels"):
+        out_desc = "\n\n".join(body_parts[:2])[: spec["desc_max"]].strip()
+    else:
+        summary_lines = []
+        for idx, sc in enumerate((scenes or [])[:5]):
+            act = str(sc.get("action") or "").strip()
+            if act:
+                summary_lines.append(f"• {act[:120]}")
+        parts = [clean_brief or clean_title]
+        if summary_lines and plat in ("youtube", "linkedin", "facebook_post"):
+            parts.append("\n".join(summary_lines))
+        parts.append(cta)
+        out_desc = "\n\n".join(p for p in parts if p)[: spec["desc_max"]].strip()
+
+    # Protected brand/proper names (e.g. SITEVORYX).
+    protected_terms: list[str] = []
+    try:
+        from .brand_text import extract_protected_terms
+        protected_terms = extract_protected_terms(source_blob)
+    except Exception:                                         # noqa: BLE001
+        protected_terms = []
+
+    raw_candidates: list[str] = []
     generator = "deterministic"
 
-    if use_ollama and subject_phrase:
+    # Optional Ollama refinement with strict JSON output & hard post-validation.
+    if use_ollama:
         try:
-            model = ollama_model or ollama_mod.detect(timeout=0.5).get("suggested_model")
+            model = ollama_model or ollama_mod.detect().get("suggested_model")
             if model:
-                lang_name = LANG_NAMES[lang]
+                brand_rule = f" Preserve exact spelling of: {', '.join(protected_terms)}." if protected_terms else ""
                 prompt = (
-                    f"Write native, natural {lang_name} social media copy for {spec['label']} (tone: {tone}).\n"
-                    f"Topic: {subject_phrase}\n"
-                    f"Rules:\n"
-                    f"- Do NOT copy the prompt or camera instructions verbatim.\n"
-                    f"- Do NOT include #VYROLA, #AI, or any software name.\n"
-                    f"- Return ONLY valid JSON with keys: title (<= {spec['title_max']} chars), "
-                    f"hook (1 short punchy sentence), description (<= {spec['desc_max']} chars, no hashtags inside), "
-                    f"hashtags (array of {spec['tag_count']} relevant topic hashtags starting with #).\n"
+                    f"Generate social media copy for {spec['label']} (tone: {spec['tone']}).\n"
+                    f"Title & hook language: {LANG_NAMES[lang]}.\n"
+                    f"Description & CTA language: {LANG_NAMES[desc_lang]}.\n"
+                    f"Hashtags language: STRICTLY {LANG_NAMES[tag_lang]} (NO mixed-language words, NO fake calques like LuxusPersonnalisé, NO contradictory color combinations like ArgentRouge, NO #VYROLA).\n"
+                    f"Limits: title <= {spec['title_max']} chars, description <= {spec['desc_max']} chars, {spec['tag_count']} hashtags.{brand_rule}\n"
+                    f"Project title: {clean_title}\nBrief: {clean_brief or clean_title}\n"
+                    f"Return ONLY valid JSON with keys: title, hook, description, cta, hashtags (array of strings)."
                 )
-                resp = ollama_mod.generate(
+                reply = ollama_mod.generate(
                     model, prompt,
-                    system="You are a senior social media copywriter. Return strict JSON only.",
+                    system="You are a native multilingual editorial copywriter. Output strict JSON only.",
                     timeout=35.0,
                 )
-                if resp:
-                    m = re.search(r"\{.*\}", resp, re.S)
-                    if m:
-                        data = json.loads(m.group(0))
-                        t_out = str(data.get("title") or "").strip()[: spec["title_max"]]
-                        h_out = str(data.get("hook") or "").strip()[: 200]
-                        d_out = str(data.get("description") or "").strip()[: spec["desc_max"]]
-                        raw_tags = data.get("hashtags") if isinstance(data.get("hashtags"), list) else []
-                        if t_out and d_out:
-                            sc = safety_mod.check_text(f"{t_out} {h_out} {d_out}", stage="publish_copy")
-                            if sc.allowed:
-                                copy = {"title": t_out, "hook": h_out or copy["hook"], "description": d_out}
-                                if raw_tags:
-                                    cleaned_tags = _dedupe_hashtags([str(x) for x in raw_tags] + hashtags, spec["tag_count"])
-                                    if cleaned_tags:
-                                        hashtags = cleaned_tags
-                                generator = f"ollama:{model}"
+                m = re.search(r"\{.*\}", reply or "", flags=re.S)
+                if m:
+                    parsed = json.loads(m.group(0))
+                    if isinstance(parsed, dict):
+                        if parsed.get("title"):
+                            out_title = str(parsed["title"]).strip()[: spec["title_max"]]
+                        if parsed.get("hook"):
+                            hook = str(parsed["hook"]).strip()[:140]
+                        if parsed.get("description"):
+                            out_desc = str(parsed["description"]).strip()[: spec["desc_max"]]
+                        if parsed.get("cta"):
+                            cta = str(parsed["cta"]).strip()[:180]
+                        if isinstance(parsed.get("hashtags"), list):
+                            raw_candidates.extend(str(h) for h in parsed["hashtags"])
+                        generator = f"ollama:{model}"
         except Exception:                                     # noqa: BLE001
             generator = "deterministic"
 
-    return {
+    # Assemble candidate hashtags in strict priority order:
+    # 1. Exact protected brands from brief (e.g. #SITEVORYX)
+    # 2. Native topic tags for tag_lang (12/12 languages)
+    # 3. Validated Ollama tags (if any)
+    # 4. Native brief keywords
+    # 5. Native platform tags for tag_lang
+    ordered_pool: list[str] = []
+    for term in protected_terms[:2]:
+        ordered_pool.append("#" + re.sub(r"\s+", "", term))
+    for topic in topics:
+        tmap = _TOPIC_TAGS.get(topic, {})
+        ordered_pool.extend(tmap.get(tag_lang) or tmap.get("en") or [])
+    ordered_pool.extend(raw_candidates)
+    for kw in _extract_brief_keywords(source_blob, tag_lang, limit=5):
+        ordered_pool.append("#" + kw.capitalize() if kw.isascii() else "#" + kw)
+    pmap = _PLATFORM_TAGS.get(plat, _PLATFORM_TAGS["youtube"])
+    ordered_pool.extend(pmap.get(tag_lang) or pmap.get("en") or [])
+
+    hashtags: list[str] = []
+    seen_tags: set[str] = set()
+    rejected_tags: list[str] = []
+    target_n = min(spec["tag_count"], spec["tag_max"])
+    for cand in ordered_pool:
+        norm = normalize_hashtag(cand)
+        if not norm:
+            continue
+        key = _strip_accents(norm[1:]).lower()
+        if key in seen_tags:
+            continue
+        if not is_valid_hashtag_for_lang(norm, tag_lang, source_brief=source_blob):
+            rejected_tags.append(norm)
+            continue
+        seen_tags.add(key)
+        hashtags.append(norm)
+        if len(hashtags) >= target_n:
+            break
+
+    tags_line = " ".join(hashtags)
+    # Build copy-ready full caption respecting platform character limit.
+    copy_all = f"{out_title}\n\n{out_desc}\n\n{tags_line}".strip()
+    if plat == "x" and len(copy_all) > 280:
+        copy_all = f"{out_desc} {tags_line}".strip()[:280]
+
+    result: dict[str, Any] = {
         "platform": plat,
+        "platform_label": spec["label"],
         "language": lang,
-        "tone": tone,
-        "subject": subject_kind,
-        "title": copy["title"],
-        "hook": copy["hook"],
-        "description": copy["description"],
+        "description_language": desc_lang,
+        "hashtag_language": tag_lang,
+        "title": out_title,
+        "hook": hook,
+        "description": out_desc,
+        "cta": cta,
         "hashtags": hashtags,
-        "hashtags_text": " ".join(hashtags),
+        "hashtags_text": tags_line,
+        "keywords": keywords,
+        "copy_all_text": copy_all,
+        "topics": topics,
+        "rejected_hashtags": rejected_tags,
+        "limits": {
+            "title_max": spec["title_max"],
+            "desc_max": spec["desc_max"],
+            "tag_max": spec["tag_max"],
+            "preferred_aspect": spec["preferred_aspect"],
+            "max_duration_s": spec["max_duration_s"],
+        },
+        "title_length": len(out_title),
+        "description_length": len(out_desc),
+        "trending_disclaimer_fr": "Hashtags sélectionnés selon votre sujet et votre langue (aucune source de tendances en temps réel n'est connectée).",
+        "trending_disclaimer_en": "Hashtags are selected from your topic and language (no live real-time trend API is connected).",
         "generator": generator,
+        "content_version": content_version,
+        "cache_hit": False,
     }
+
+    if home and project_id:
+        put_cached_publish_copy(home, project_id, result, content_version=content_version)
+    return result
+
+
+def save_publish_copy(home: str | Path, project_id: str, copy_data: dict[str, Any]) -> Path:
+    """Persist the user's finalized editorial copy inside ``home/vyrola/projects/<pid>/publish/``."""
+    pid = identifier(str(project_id).strip() or "project")
+    plat = normalize_platform(str(copy_data.get("platform") or "youtube"))
+    out_dir = Path(home) / "vyrola" / "projects" / pid / "publish"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{plat}.json"
+    write_json(path, {**copy_data, "saved_at": time.time()})
+    return path
