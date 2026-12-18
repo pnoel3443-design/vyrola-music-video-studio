@@ -3315,3 +3315,13 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             strength=payload.get("strength"),
             prompt=str(payload.get("prompt") or ""),
         )
+
+    # --- Chantier 3: Dual-platform compatibility & NVIDIA readiness ---
+    @app.get("/api/vyrola/platform/compatibility")
+    def vyrola_platform_compatibility() -> dict:
+        from mmv.vyrola.platform_compat import check_path_safety, compatibility_matrix, evaluate_nvidia_readiness
+        return {
+            "matrix": compatibility_matrix(),
+            "nvidia_readiness": evaluate_nvidia_readiness(),
+            "path_safety": check_path_safety(store.home),
+        }

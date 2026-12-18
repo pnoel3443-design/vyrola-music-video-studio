@@ -186,11 +186,22 @@ def _gpu_report() -> dict:
     if not accelerations:
         accelerations.append("cpu_only")
 
+    try:
+        from .video_engines.fastwan import inspect_nvidia_gpu
+        nv_detail = inspect_nvidia_gpu()
+    except Exception:
+        nv_detail = {}
+
     return {
         "nvidia_smi": nvidia_smi,
         "nvidia_gpus": nvidia_gpus,
         "nvidia_vram_gb": nvidia_vram_gb,
         "nvidia_free_vram_gb": nvidia_free_vram_gb,
+        "nvidia_driver_version": nv_detail.get("driver_version", ""),
+        "nvidia_cuda_version": nv_detail.get("cuda_version", ""),
+        "nvidia_compute_sm": nv_detail.get("compute_sm", 0),
+        "nvidia_supports_fp8": bool(nv_detail.get("supports_fp8", False)),
+        "nvidia_supports_bf16": bool(nv_detail.get("supports_bf16", False)),
         "rocm_smi": rocm_smi,
         "amd_gpus": amd_gpus,
         "amd_vram_gb": 0.0,
@@ -255,12 +266,23 @@ def run_diagnostics(home: str | Path | None = None, *, settings: dict | None = N
         free_ram_pct=mp.get("free_ram_pct"),
         swap_used_mb=mp.get("swap_used_mb"),
     )
+    from .platform_compat import check_path_safety, evaluate_nvidia_readiness
+    nv_ready = evaluate_nvidia_readiness({
+        "has_nvidia": bool(gpu.get("nvidia_gpus")),
+        "vram_gb": gpu.get("nvidia_vram_gb", 0.0),
+        "compute_sm": gpu.get("nvidia_compute_sm", 0),
+        "driver_version": gpu.get("nvidia_driver_version", ""),
+        "cuda_version": gpu.get("nvidia_cuda_version", ""),
+        "is_wsl": _is_wsl(),
+    })
     report = {
         "app": "Vyrola Music Video Studio",
         "platform": platform.system(),
         "platform_release": platform.release(),
         "architecture": platform.machine(),
         "is_wsl": _is_wsl(),
+        "nvidia_readiness": nv_ready,
+        "path_safety": check_path_safety(disk_root),
         "cpu": _cpu_report(),
         "python": platform.python_version(),
         "python_executable": sys.executable,

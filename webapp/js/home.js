@@ -2921,6 +2921,11 @@ function openModal(kind, opts = {}) {
           </div>
           <p id="nx-wiz-out" class="nx-muted" style="margin-top:8px"></p>
         </div>
+        <div class="nx-wizard-step" id="nx-wiz-compat-wrap">
+          <h4 data-ui="platform.compat_title">5. Compatibilité plateformes (Mac / Windows)</h4>
+          <p class="nx-muted" id="nx-wiz-nv-msg" style="font-size:12px">Chargement du diagnostic plateformes…</p>
+          <div id="nx-wiz-compat-table" style="overflow-x:auto;font-size:11.5px;margin-top:6px"></div>
+        </div>
       `);
       modal.querySelectorAll("[data-confirm-model]").forEach(btn => {
         btn.onclick = async () => {
@@ -2946,6 +2951,16 @@ function openModal(kind, opts = {}) {
       });
       modal.querySelector("#nx-wiz-perf")?.addEventListener("click", () => openModal("perf"));
       modal.querySelector("#nx-wiz-models")?.addEventListener("click", () => openModal("models"));
+      api("/api/vyrola/platform/compatibility").then(r => r.json()).then(cd => {
+        const msg = modal.querySelector("#nx-wiz-nv-msg");
+        if (msg && cd?.nvidia_readiness) msg.textContent = cd.nvidia_readiness.message_fr || "";
+        const tbl = modal.querySelector("#nx-wiz-compat-table");
+        if (tbl && Array.isArray(cd?.matrix)) {
+          tbl.innerHTML = `<table><tr><th>Fonction</th><th>Mac 16 Go</th><th>Windows NVIDIA</th><th>Linux CPU</th></tr>` +
+            cd.matrix.map(r => `<tr><td>${esc(r.feature_fr)}</td><td>${esc(r.mac_m2_16gb)}</td><td>${esc(r.windows_nvidia)}</td><td>${esc(r.linux_cpu_sandbox)}</td></tr>`).join("") +
+            `</table>`;
+        }
+      }).catch(() => {});
     },
     models: async () => {
       const data = await api("/api/vyrola/models").then(r => r.json());

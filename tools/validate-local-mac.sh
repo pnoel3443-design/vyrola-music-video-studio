@@ -152,7 +152,19 @@ print('Locales actives:', rep['active_count'], '/', rep['total_languages'], rep[
 print('mflux Python:', find_mflux_python() or 'non détecté')
 print('sd-cli (MIT):', json.dumps(detect_sd_cpp(), ensure_ascii=False))
 "
+echo ">>> Vérification chemin espaces/accents & suite vitesse/LoRA/plateforme..."
+"$PYTHON" -c "
+import json
+from mmv.vyrola import export as vy_exp
+from mmv.vyrola.platform_compat import check_path_safety
+print('Encodeurs matériels (vérif runtime):', json.dumps(vy_exp.detect_hardware_encoders(refresh=True, verify_runtime=True), ensure_ascii=False))
+print('Chemin projet:', json.dumps(check_path_safety('.'), ensure_ascii=False))
+"
+"$PYTHON" -m pytest tests/test_vyrola_speed.py tests/test_vyrola_lora.py tests/test_vyrola_platform_compat.py tests/test_vyrola_cloud.py -n 0 -q 2>/dev/null || \
+  "$PYTHON" -m pytest tests/test_vyrola_speed.py tests/test_vyrola_lora.py tests/test_vyrola_platform_compat.py -n 0 -q
+
 echo "Benchmarks reproductibles disponibles :"
+echo "  $PYTHON tools/bench-speed.py --engine fastmetal --runs 3 --out bench-results/bench-speed-mac.json"
 echo "  $PYTHON tools/bench-vyrola-scenarios.py"
 echo "  $PYTHON tools/bench-flux2-m2.py          # offline par défaut, float16 = baseline M2"
 echo "  $PYTHON tools/bench-flux2-m2.py --include-experimental-kv  # A/B Flux2KVCache (OFF par défaut)"

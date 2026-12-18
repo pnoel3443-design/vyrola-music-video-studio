@@ -371,5 +371,6 @@
   "speed.where_time": "時間の内訳",
   "lora.title": "Vyrola スタイル（LoRA・任意）",
   "lora.subtitle": "既定でオフ。自動ダウンロードや学習は行いません。",
-  "lora.strength": "スタイルの強さ"
+  "lora.strength": "スタイルの強さ",
+  "platform.compat_title": "5. プラットフォーム互換性（Mac / Windows）"
 }

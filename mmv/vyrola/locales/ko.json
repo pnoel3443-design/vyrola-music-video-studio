@@ -371,5 +371,6 @@
   "speed.where_time": "시간 소요 내역",
   "lora.title": "Vyrola 스타일 (LoRA · 선택)",
   "lora.subtitle": "기본 꺼짐. 자동 다운로드나 학습을 하지 않습니다.",
-  "lora.strength": "스타일 강도"
+  "lora.strength": "스타일 강도",
+  "platform.compat_title": "5. 플랫폼 호환성 (Mac / Windows)"
 }

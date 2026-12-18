@@ -371,5 +371,6 @@
   "speed.where_time": "Gdzie ucieka czas",
   "lora.title": "Styl Vyrola (LoRA · opcjonalny)",
   "lora.subtitle": "Domyślnie wyłączony. Brak automatycznego pobierania lub trenowania.",
-  "lora.strength": "Siła stylu"
+  "lora.strength": "Siła stylu",
+  "platform.compat_title": "5. Zgodność platform (Mac / Windows)"
 }

@@ -371,5 +371,6 @@
   "speed.where_time": "Onde vai o tempo",
   "lora.title": "Estilo Vyrola (LoRA · opcional)",
   "lora.subtitle": "Desativado por padrão. Sem downloads ou treinamento automáticos.",
-  "lora.strength": "Força do estilo"
+  "lora.strength": "Força do estilo",
+  "platform.compat_title": "5. Compatibilidade de plataformas (Mac / Windows)"
 }

@@ -371,5 +371,6 @@
   "speed.where_time": "Waar de tijd blijft",
   "lora.title": "Vyrola-stijl (LoRA · optioneel)",
   "lora.subtitle": "Standaard uit. Geen automatische downloads of training.",
-  "lora.strength": "Stijlsterkte"
+  "lora.strength": "Stijlsterkte",
+  "platform.compat_title": "5. Platformcompatibiliteit (Mac / Windows)"
 }

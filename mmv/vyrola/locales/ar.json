@@ -371,5 +371,6 @@
   "speed.where_time": "أين يذهب الوقت",
   "lora.title": "نمط Vyrola (LoRA · اختياري)",
   "lora.subtitle": "متوقف افتراضيًا. لا تنزيلات ولا تدريب تلقائي.",
-  "lora.strength": "قوة النمط"
+  "lora.strength": "قوة النمط",
+  "platform.compat_title": "5. توافق المنصات (Mac / Windows)"
 }

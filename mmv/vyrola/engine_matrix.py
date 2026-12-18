@@ -123,6 +123,36 @@ MATRIX = [
         "evidence": EXPECTED_M2,
         "notes": "Wan 2.2 weights Apache-2.0; verify wrapper license. Complements T2V-only FastMetal MLX. Not tested on hardware yet.",
     },
+    {
+        "task": "video_t2v", "engine": "FastMetal-QAD (FastVideo MLX, persistent worker + Lot A fallback)",
+        "mac_m2_16gb": "recommended (1.3B/5B INT8 QAD, T2V-only, no LoRA)", "windows_11": "not_applicable (macOS MLX)",
+        "evidence": EXPECTED_M2,
+        "notes": "Apache-2.0 weights; TAEHV/rife-mlx MIT. No --lora support in quantized QAD weights.",
+    },
+    {
+        "task": "video_ti2v", "engine": "FastWan / FastVideo CUDA (Linux / Windows WSL2)",
+        "mac_m2_16gb": "not_applicable (CUDA only)", "windows_11": "recommended_wsl2 (NVIDIA >= 8 GB; FP8 on sm>=89)",
+        "evidence": EXPECTED_M2,
+        "notes": "Apache-2.0. Requires WSL2 on Windows 11. Supports 1.3B, 5B, --lora-path.",
+    },
+    {
+        "task": "video_ti2v", "engine": "stable-diffusion.cpp (FastWan 2.2 TI2V-5B GGUF, I2V)",
+        "mac_m2_16gb": "optional (Metal, not benchmarked here)", "windows_11": "recommended_native (CUDA/Vulkan, no WSL2 needed)",
+        "evidence": EXPECTED_M2,
+        "notes": "MIT binary, Apache-2.0 weights. Supports --lora-model-dir + <lora:name:w>.",
+    },
+    {
+        "task": "video_ti2v", "engine": "WanGP / Wan2GP (native Windows bridge, external)",
+        "mac_m2_16gb": "not_applicable", "windows_11": "optional_native (personal/non-hosted use only)",
+        "evidence": EXPECTED_M2,
+        "notes": "WanGP Community License 2.0 — bans paid wrapping/hosted service. Supports activated_loras.",
+    },
+    {
+        "task": "video_t2v", "engine": "LightX2V (CUDA optional, FP8/INT8/NVFP4)",
+        "mac_m2_16gb": "not_applicable", "windows_11": "optional_wsl2_or_native (not tested here)",
+        "evidence": EXPECTED_M2,
+        "notes": "Apache-2.0 code. Kept optional behind universal_engine selector.",
+    },
 ]
 
 

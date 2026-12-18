@@ -371,5 +371,6 @@
   "speed.where_time": "Where the time goes",
   "lora.title": "Vyrola Style (LoRA · optional)",
   "lora.subtitle": "Off by default. No automatic downloads or training.",
-  "lora.strength": "Style strength"
+  "lora.strength": "Style strength",
+  "platform.compat_title": "5. Platform compatibility (Mac / Windows)"
 }

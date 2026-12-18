@@ -1,67 +1,84 @@
-# VYROLA ULTIMATE — Guide d'installation macOS & Windows
+# Installation & validation — Mac Apple Silicon et Windows 11 + NVIDIA
 
-> **Principe fondamental** : 100 % local, achat unique, aucun compte ni abonnement obligatoire, **aucun téléchargement massif silencieux** (chaque modèle multi-Go demande votre confirmation explicite et les fichiers existants sont réutilisés automatiquement).
+VYROLA fonctionne **100 % en local par défaut** et **ne télécharge aucun modèle automatiquement**. Chaque moteur est isolé dans son propre module derrière `engine_select.py` et `engine_matrix.py`.
 
 ---
 
-## 1. Installation rapide de l'application VYROLA
+## 1. Mac Apple Silicon (ex. MacBook Air M2 16 Go)
 
-### macOS (Apple Silicon M1/M2/M3/M4, macOS 14+)
-```bash
-git clone https://github.com/pnoel3443-design/vyrola-music-video-studio.git
-cd vyrola-music-video-studio
-./install.sh
-./start.sh
-```
-*(Ou double-cliquez sur `Vyrola Studio.command`.)*
+1. Installez Python 3.11+ et FFmpeg (ex. `brew install python@3.11 ffmpeg`).
+2. Créez l'environnement et installez VYROLA :
+   ```bash
+   python3.11 -m venv .venv && source .venv/bin/activate
+   pip install -e ".[test]"
+   ```
+3. Moteurs IA recommandés sur Mac :
+   - **Image :** `mflux` `0.24.0` + `FLUX.2-klein-4B-mflux-4bit` *(réutilisé depuis `~/AI-ENGINES/models/mflux/` si présent)*.
+   - **Vidéo T2V :** `FastMetal-QAD` (MLX, `1.3B` ou `5B`, worker persistant + repli Lot A).
+   - **Vidéo I2V (optionnel) :** `stable-diffusion.cpp` (`sd-cli`, `FastWan2.2-TI2V-5B-Q6_K.gguf`, ~9,7 Go).
+   - **Encodage matériel :** `h264_videotoolbox` / `hevc_videotoolbox` *(vérifié à l'exécution, repli `libx264`)*.
+4. Validation & benchmark A/B sur Mac :
+   ```bash
+   ./tools/validate-local-mac.sh
+   python tools/bench-speed.py --engine fastmetal --runs 3 --out bench-results/bench-speed-mac.json
+   ```
 
-### Windows 10 / 11 (natif — pas d'obligation WSL2)
+---
+
+## 2. Windows 11 + NVIDIA : natif vs WSL2
+
+| Critère | **Windows natif** (`sd.cpp` / `WanGP`) | **WSL2 Ubuntu** (`FastWan` / `FastVideo`) |
+|---|---|---|
+| Complexité | Simple (PowerShell, pas de VM Linux) | Moyenne (activer WSL2 + Ubuntu + CUDA Toolkit) |
+| Moteurs recommandés | `sd.cpp` (CUDA/Vulkan, **MIT**), `WanGP` *(externe, licence Community 2.0 — **usage perso uniquement, pas de service payant**)* | `FastWan` / `FastVideo` (**Apache-2.0**, `1.3B`/`5B`, FP8/NVFP4) |
+| Entraînement LoRA | `musubi-tuner` / `ai-toolkit` (VRAM `>= 24 Go`) | `musubi-tuner` / `ai-toolkit` / `DiffSynth-Studio` (plus fluide) |
+| Encodage matériel | `h264_nvenc` / `hevc_nvenc` *(repli `libx264`)* | `h264_nvenc` *(si FFmpeg WSL compilé CUDA)* ou `libx264` |
+
+### Prérequis Windows 11 (natif)
+- Pilote NVIDIA à jour (vérifier `nvidia-smi` dans PowerShell — VRAM, pilote et version CUDA affichés).
+  - `< 8 Go` VRAM ou pas de GPU NVIDIA → VYROLA bascule proprement en **mode FFmpeg sans IA** (aucun crash silencieux).
+  - `sm >= 89` (RTX 40xx/50xx/L40S) → précision auto **FP8** ; `sm >= 80` (RTX 30xx/A100) → **BF16** ; sinon **FP16**.
+- **Chemins longs, espaces & accents :** installez de préférence VYROLA et les modèles dans un chemin court ASCII (ex. `C:\vyrola\`), ou activez `LongPathsEnabled` (PowerShell admin) :
+  ```powershell
+  New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force
+  ```
+- Installation & validation Windows :
+  ```powershell
+  py -3.11 -m venv .venv
+  .\.venv\Scripts\Activate.ps1
+  pip install -e ".[test]"
+  .\tools\validate-local-windows.ps1
+  python tools\bench-speed.py --engine auto --runs 3 --out bench-results\bench-speed-windows.json
+  ```
+
+### WSL2 (optionnel pour FastWan / FastVideo)
 ```powershell
-git clone https://github.com/pnoel3443-design/vyrola-music-video-studio.git
-cd vyrola-music-video-studio
-.\install.ps1   # ou install.bat
-.\start.ps1     # ou Vyrola Studio.bat
+wsl --install -d Ubuntu-24.04
 ```
-
-Ouvrez ensuite l'interface dans votre navigateur (généralement `http://127.0.0.1:8000`) et cliquez sur **🪄 Assistant d'installation**.
+Puis dans Ubuntu WSL2 : vérifiez `nvidia-smi` *(doit fonctionner via le pilote Windows, ne pas installer de pilote Linux dans WSL2)*, puis suivez les instructions `FastWanEngine.install_instructions()` (venv isolé `~/vyrola-engines/fastvideo/.venv`).
 
 ---
 
-## 2. Moteurs vidéo IA locaux (environnements isolés)
+## 3. Tableau de compatibilité honnête (`fonction × plateforme × statut`)
 
-### macOS Apple Silicon — FastMetal-QAD (Apache-2.0)
-Si vous possédez déjà `~/AI-ENGINES/FastVideo` et `~/AI-ENGINES/models/fastmetal/FastMetal-{1.3B,5B}-QAD`, **VYROLA les détecte et les réutilise automatiquement sans rien re-télécharger**.
+*(Également affiché dans **Paramètres** via `/api/vyrola/platform/compatibility`.)*
 
-Sinon (venv Python 3.12 **isolé** recommandé) :
-```bash
-mkdir -p ~/AI-ENGINES/models/fastmetal && cd ~/AI-ENGINES
-git clone https://github.com/hao-ai-lab/FastVideo.git && cd FastVideo
-uv venv --python 3.12 .venv && source .venv/bin/activate
-uv pip install -e '.[mlx]'
-
-# Choisissez un modèle (tailles complètes incluant UMT5-XXL ~11,4 Go) :
-# 1.3B (~13,4 Go total, DiT 1,5 Go) :
-hf download FastVideo/FastMetal-1.3B-QAD --local-dir ~/AI-ENGINES/models/fastmetal/FastMetal-1.3B-QAD
-# 5B (~19,5 Go total, DiT 5,3 Go) :
-hf download FastVideo/FastMetal-5B-QAD --local-dir ~/AI-ENGINES/models/fastmetal/FastMetal-5B-QAD
-```
-> **Variables optionnelles** : `VYROLA_FASTVIDEO_REPO`, `VYROLA_FASTVIDEO_MLX_VENV`, `VYROLA_FASTMETAL_MODELS`, `VYROLA_FASTMETAL_MODEL`.
-
-### macOS Apple Silicon — Images IA locales via `mflux` (MIT, optionnel)
-```bash
-uv tool install mflux
-# Modèles Apache-2.0 uniquement (NE PAS installer FLUX.2-klein-9B non commercial) :
-# FLUX.2-klein-4B (~4,3 Go 4-bit) ou Z-Image-Turbo (~5,5 Go 4-bit)
-```
-
-### Windows natif — WanGP (NVIDIA GTX 10XX+ / AMD RDNA 2–4)
-Installez **WanGP** séparément dans son propre dossier depuis son dépôt officiel (licence externe **WanGP Community License 2.0**, jamais embarquée dans VYROLA). VYROLA privilégie automatiquement les moteurs natifs Windows avant WSL2.
-
-### Linux / Windows WSL2 — FastWan (CUDA 12.6/13.0, Apache-2.0)
-Consultez l'assistant graphique **🪄 Assistant d'installation** pour les commandes exactes dans un venv isolé (`~/vyrola-engines/fastvideo/.venv`).
-
----
-
-## 3. Scripts de validation locale
-- **macOS** : `./tools/validate-local-mac.sh` (ajoutez `VYROLA_BENCH_SECOND_RUN=1` pour comparer nouveau prompt vs prompt caché).
-- **Windows** : `.\tools\validate-local-windows.ps1`.
+| Fonction | Mac M2 16 Go | Windows 11 + NVIDIA | Bac à sable Linux CPU |
+|---|---|---|---|
+| Interface Web & 12 langues (RTL arabe) | `non testé` | `non testé` | `testé` |
+| Animation caméra FFmpeg (sans IA) & montage `-c copy` | `non testé` | `non testé` | `testé` |
+| Upscale Lanczos passe unique (FFmpeg) | `non testé` | `non testé` | `testé` |
+| Encodage matériel VideoToolbox (macOS) | `non testé` | `non applicable` | `non applicable` |
+| Encodage matériel NVENC (`h264`/`hevc`) | `non applicable` | `non testé` | `non applicable` |
+| Vidéo IA FastMetal-QAD (MLX, worker persistant) | `non testé` | `non applicable` | `simulé` |
+| Vidéo IA FastWan / FastVideo (CUDA / WSL2) | `non applicable` | `non testé` | `simulé` |
+| Vidéo IA WanGP (natif Windows, bridge JSON) | `non applicable` | `non testé` | `simulé` |
+| Vidéo IA `sd.cpp` (FastWan 2.2 TI2V-5B I2V) | `non testé` | `non testé` | `simulé` |
+| Vidéo IA LightX2V (CUDA optionnel) | `non applicable` | `non testé` | `simulé` |
+| Profil `TURBO` / garde `--compile` / FPS réduit + RIFE | `non testé` | `non testé` | `testé` |
+| Découpe scènes `> 3 s` & extraction dernière frame | `non testé` | `non testé` | `testé` |
+| Bench A/B `tools/bench-speed.py` (JSON + HTML) | `non testé` | `non testé` | `testé` |
+| LoRA : préparation dataset, QC, manifeste `DROITS` | `non testé` | `non testé` | `testé` |
+| LoRA : inférence `.safetensors` (`sd_cpp`/`fastwan`/`wangp`) | `non testé` | `non testé` | `simulé` |
+| LoRA : inférence sur FastMetal-QAD MLX | `non applicable` | `non applicable` | `non applicable` |
+| Rendu cloud optionnel RunPod (désactivé par défaut) | `non testé` | `non testé` | `simulé` |

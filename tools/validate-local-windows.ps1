@@ -74,6 +74,17 @@ rep = audit_locales()
 print('Locales actives:', rep['active_count'], '/', rep['total_languages'], rep['active_languages'])
 print('sd-cli (MIT):', json.dumps(detect_sd_cpp(), ensure_ascii=False))
 "
+Write-Host ">>> Verification GPU NVIDIA (VRAM/pilote/CUDA), NVENC, chemins longs & tests vitesse/LoRA/plateforme..." -ForegroundColor Cyan
+& $Python -c "
+import json
+from mmv.vyrola import export as vy_exp
+from mmv.vyrola.platform_compat import check_path_safety, evaluate_nvidia_readiness
+print('NVIDIA:', json.dumps(evaluate_nvidia_readiness(), ensure_ascii=False))
+print('Encodeurs (runtime):', json.dumps(vy_exp.detect_hardware_encoders(refresh=True, verify_runtime=True), ensure_ascii=False))
+print('Chemin:', json.dumps(check_path_safety('.', assume_windows=True), ensure_ascii=False))
+"
+& $Python -m pytest tests/test_vyrola_speed.py tests/test_vyrola_lora.py tests/test_vyrola_platform_compat.py -n 0 -q
+Write-Host "Benchmark A/B vitesse: $Python tools\bench-speed.py --engine auto --runs 3 --out bench-results\bench-speed-windows.json" -ForegroundColor Cyan
 Write-Host "Benchmark 8 scénarios: $Python tools/bench-vyrola-scenarios.py" -ForegroundColor Cyan
 
 Write-Host "`nNOTE Windows natif: préférez Diffusers / ComfyUI (GPL-3.0, outil externe) ou WanGP (WanGP Community License 2.0 — outil externe uniquement, non intégré commercialement) avant WSL2. FastWan CUDA requiert Linux ou WSL2." -ForegroundColor Yellow
