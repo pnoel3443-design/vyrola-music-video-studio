@@ -79,3 +79,7 @@ overview.md
 
 # Vyrola generated artifacts (test outputs, renders)
 artifacts/
+lora-datasets/
+lora-outputs/
+bench-results/*.tmp
+bench-results/*.html

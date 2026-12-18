@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "platform_id": "linux-cpu-sandbox",
+  "timestamp_utc": "2026-12-18T23:06:57Z",
+  "gpu_executed": false,
+  "ai_video_executed": false,
+  "engine": "ffmpeg_motion",
+  "note": "Bac a sable Linux x86_64 CPU seul (sans Mac Apple Silicon ni GPU NVIDIA). Mesure uniquement le chemin FFmpeg (non IA) sur 3 runs 5 s 832x480.",
+  "environment": {
+    "system": "Linux",
+    "release": "6.1.158+",
+    "machine": "x86_64",
+    "python": "3.11.2",
+    "ram_gb": 3.8
+  },
+  "prompt": "A luxury silver sports car inside a minimalist white marble showroom, slow smooth push-in, soft daylight",
+  "seed": 42,
+  "seconds": 5.0,
+  "resolution": "832x480",
+  "fps": 24,
+  "runs": [
+    {
+      "run": "cold",
+      "seed": 42,
+      "wall_s": 1.777,
+      "measured": {
+        "detect_seconds": 0.028,
+        "render_seconds": 0.47,
+        "montage_seconds": 0.288,
+        "export_seconds": 0.987,
+        "render_fps": 255.32,
+        "output_fps": 24,
+        "realtime_factor": 0.094,
+        "output_resolution": "832x480",
+        "output_bytes": 32133,
+        "output_mb": 0.03,
+        "peak_rss_mb": 30.2,
+        "wall_clock_seconds": 1.773,
+        "prompt_cache_hit": null,
+        "run_kind": "n/a",
+        "engine_stages": {}
+      }
+    },
+    {
+      "run": "warm",
+      "seed": 42,
+      "wall_s": 1.687,
+      "measured": {
+        "detect_seconds": 0.023,
+        "render_seconds": 0.38,
+        "montage_seconds": 0.293,
+        "export_seconds": 0.986,
+        "render_fps": 315.79,
+        "output_fps": 24,
+        "realtime_factor": 0.076,
+        "output_resolution": "832x480",
+        "output_bytes": 32133,
+        "output_mb": 0.03,
+        "peak_rss_mb": 30.2,
+        "wall_clock_seconds": 1.685,
+        "prompt_cache_hit": null,
+        "run_kind": "n/a",
+        "engine_stages": {}
+      }
+    },
+    {
+      "run": "successive",
+      "seed": 42,
+      "wall_s": 1.755,
+      "measured": {
+        "detect_seconds": 0.023,
+        "render_seconds": 0.4,
+        "montage_seconds": 0.298,
+        "export_seconds": 1.034,
+        "render_fps": 300.0,
+        "output_fps": 24,
+        "realtime_factor": 0.08,
+        "output_resolution": "832x480",
+        "output_bytes": 32133,
+        "output_mb": 0.03,
+        "peak_rss_mb": 30.2,
+        "wall_clock_seconds": 1.754,
+        "prompt_cache_hit": null,
+        "run_kind": "n/a",
+        "engine_stages": {}
+      }
+    }
+  ],
+  "other_platforms": {
+    "mac_apple_silicon_16gb": {
+      "status": "not_measured_in_sandbox",
+      "command": "python tools/bench-speed.py --baseline-only --out bench-results/baseline-mac.json"
+    },
+    "windows_11_nvidia": {
+      "status": "not_measured_in_sandbox",
+      "command": "python tools\\bench-speed.py --baseline-only --out bench-results\\baseline-windows.json"
+    }
+  }
+}
