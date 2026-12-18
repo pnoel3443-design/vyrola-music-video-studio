@@ -42,7 +42,7 @@ include = ["mmv*", "webapp*"]
 
 [tool.setuptools.package-data]
 webapp = ["*.html", "*.js", "*.css", "*.ico", "*.svg", "*.json", "js/*.js", "vendor/wavesurfer/*.js", "vendor/wavesurfer/LICENSE", "vendor/wavesurfer/plugins/*.js"]
-mmv = ["assets/props/*/manifest.json", "assets/props/*/references/*/*.png", "assets/props/README.md"]
+mmv = ["assets/props/*/manifest.json", "assets/props/*/references/*/*.png", "assets/props/README.md", "vyrola/locales/*.json"]
 "mmv.engine" = ["config/*.json", "prompts/*.md", "workflows/*.json"]
 "mmv.engine.validators" = ["laya/*.py", "laya/*.md"]
 

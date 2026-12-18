@@ -4,7 +4,7 @@
 // social stats or export completion.
 
 import { $, api, copyToClipboard, notice as coreNotice, upload } from "./core.js";
-import { loadLanguage } from "./i18n.js";
+import { currentCatalog, currentLang, currentUi, loadLanguage, t as i18nT } from "./i18n.js";
 
 const PROJECT_STORAGE_KEY = "vyrola-nx-project";
 
@@ -435,16 +435,30 @@ function closeDrawer() {
 }
 
 function applyUiLang() {
-  const dict = UI_STRINGS[lang()] || UI_STRINGS.fr;
+  const code = (currentLang() || document.documentElement.lang || "fr").toLowerCase().slice(0, 2);
+  const fallback = UI_STRINGS[code] || (code === "fr" ? UI_STRINGS.fr : UI_STRINGS.en);
+  const dict = { ...fallback, ...currentUi() };
   document.querySelectorAll("[data-ui]").forEach(el => {
     const val = dict[el.dataset.ui];
     if (val) el.textContent = val;
   });
   const h1 = $("#nx-hero-title");
   if (h1) {
-    h1.innerHTML = fr()
-      ? 'Que voulez-vous <span class="nx-accent">créer ?</span>'
-      : 'What do you want to <span class="nx-accent">create?</span>';
+    const heroMap = {
+      fr: 'Que voulez-vous <span class="nx-accent">créer ?</span>',
+      en: 'What do you want to <span class="nx-accent">create?</span>',
+      de: 'Was möchtest du <span class="nx-accent">erstellen?</span>',
+      es: '¿Qué quieres <span class="nx-accent">crear?</span>',
+      it: 'Cosa vuoi <span class="nx-accent">creare?</span>',
+      pt: 'O que você quer <span class="nx-accent">criar?</span>',
+      nl: 'Wat wil je <span class="nx-accent">maken?</span>',
+      pl: 'Co chcesz <span class="nx-accent">stworzyć?</span>',
+      ar: 'ماذا تريد أن <span class="nx-accent">تُنشئ؟</span>',
+      zh: '你想<span class="nx-accent">创作</span>什么？',
+      ja: '何を<span class="nx-accent">作成</span>しますか？',
+      ko: '무엇을 <span class="nx-accent">만들까요?</span>',
+    };
+    h1.innerHTML = heroMap[code] || heroMap.en;
   }
   if (state.currentPreviewKind === "empty") {
     const label = fr() ? "Votre création apparaîtra ici." : "Your creation will appear here.";
@@ -455,12 +469,13 @@ function applyUiLang() {
   }
   const toggle = $("#nx-lang-toggle");
   if (toggle) {
-    toggle.textContent = fr() ? "FR ▾" : "EN ▾";
-    toggle.title = fr() ? "Changer la langue de l'interface" : "Switch interface language";
-    toggle.setAttribute("aria-label", fr() ? "Langue de l'interface" : "Interface language");
+    toggle.textContent = `${code.toUpperCase()} ▾`;
+    const lbl = i18nT("ui.lang.picker_title", i18nT("lang.label", "Language"));
+    toggle.title = lbl;
+    toggle.setAttribute("aria-label", lbl);
   }
   const retBtn = $("#nx-creation-return");
-  if (retBtn) retBtn.textContent = fr() ? "← Retour à la création" : "← Back to creation";
+  if (retBtn) retBtn.textContent = i18nT("nx.return_creation", fr() ? "← Retour à la création" : "← Back to creation");
   renderStyleMenu();
   updateStyleTrigger();
   updateModeHint();
@@ -2844,7 +2859,26 @@ function bind() {
   $("#nx-help-btn")?.addEventListener("click", () => openModal("help"));
   $("#nx-side-help-btn")?.addEventListener("click", () => { closeDrawer(); openModal("help"); });
   $("#nx-notif-btn")?.addEventListener("click", () => openModal("notifications"));
-  $("#nx-lang-toggle")?.addEventListener("click", () => loadLanguage(fr() ? "en" : "fr"));
+  $("#nx-lang-toggle")?.addEventListener("click", e => {
+    e.stopPropagation();
+    toggleLangMenu();
+  });
+  $("#nx-live-banner")?.addEventListener("click", () => {
+    const dr = $("#nx-live-drawer");
+    if (dr) dr.hidden = !dr.hidden;
+  });
+  $("#nx-live-close-btn")?.addEventListener("click", () => {
+    const dr = $("#nx-live-drawer");
+    if (dr) dr.hidden = true;
+  });
+  $("#nx-live-cancel-btn")?.addEventListener("click", cancelActiveLiveJob);
+  document.addEventListener("click", e => {
+    const menu = $("#nx-lang-menu");
+    if (menu && !menu.hidden && !menu.contains(e.target) && e.target !== $("#nx-lang-toggle")) {
+      menu.hidden = true;
+      $("#nx-lang-toggle")?.setAttribute("aria-expanded", "false");
+    }
+  });
   $("#nx-back-home")?.addEventListener("click", showHome);
   $("#nx-brand-home")?.addEventListener("click", e => { e.preventDefault(); showHome(); });
 
@@ -3181,4 +3215,138 @@ export function initNxHome() {
   }, 60_000);
 }
 
-document.addEventListener("DOMContentLoaded", initNxHome);
+let _activeLiveJobId = "";
+
+function toggleLangMenu() {
+  const menu = $("#nx-lang-menu");
+  const btn = $("#nx-lang-toggle");
+  if (!menu || !btn) return;
+  if (!menu.hidden) {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    return;
+  }
+  const catalog = currentCatalog().length ? currentCatalog() : [
+    { code: "fr", native_name: "Français" }, { code: "en", native_name: "English" },
+  ];
+  const cur = (currentLang() || document.documentElement.lang || "fr").toLowerCase().slice(0, 2);
+  menu.innerHTML = catalog.map(item => (
+    `<button type="button" class="nx-lang-opt${item.code === cur ? " is-active" : ""}" role="menuitem" data-lang="${esc(item.code)}">`
+    + `<span class="nx-lang-code">${esc(item.code.toUpperCase())}</span>`
+    + `<span>${esc(item.native_name || item.english_name || item.code)}</span>`
+    + `</button>`
+  )).join("");
+  menu.querySelectorAll("[data-lang]").forEach(el => {
+    el.addEventListener("click", async () => {
+      menu.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+      await loadLanguage(el.dataset.lang);
+    });
+  });
+  menu.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+}
+
+function renderLiveProduction(data) {
+  const banner = $("#nx-live-banner");
+  const drawer = $("#nx-live-drawer");
+  if (!banner) return;
+  const active = Boolean(data && data.active && data.job);
+  const job = active ? data.job : null;
+  _activeLiveJobId = job ? String(job.job_id || "") : "";
+  // Show permanent red banner on all pages while either backend live job OR local state.rendering is active.
+  const isBusy = active || Boolean(state.rendering);
+  banner.hidden = !isBusy;
+  document.body.classList.toggle("nx-has-live-job", isBusy);
+  // Mirror the permanent red banner when #nx-studio (Studio Pro) is visible so it appears on ALL pages.
+  const studioHidden = Boolean($("#nx-studio")?.hidden ?? true);
+  let portal = $("#nx-live-banner-studio");
+  if (isBusy && !studioHidden) {
+    if (!portal) {
+      portal = document.createElement("button");
+      portal.type = "button";
+      portal.id = "nx-live-banner-studio";
+      portal.className = "nx-live-banner nx-live-banner-fixed";
+      portal.onclick = () => { showHome(); const dr = $("#nx-live-drawer"); if (dr) dr.hidden = false; };
+      document.body.prepend(portal);
+    }
+    portal.textContent = i18nT("ui.live.banner", "CRÉATION EN COURS — VOIR MA VIDÉO ET SA PROGRESSION");
+    portal.hidden = false;
+  } else if (portal) {
+    portal.hidden = true;
+  }
+  if (!isBusy) return;
+
+  const meta = $("#nx-live-banner-meta");
+  if (meta) {
+    if (job && job.total_scenes > 0) {
+      meta.textContent = `${job.completed_scenes || 0}/${job.total_scenes} · ${fmtClock(job.elapsed_s || 0)}`;
+    } else if (job) {
+      meta.textContent = fmtClock(job.elapsed_s || 0);
+    } else {
+      meta.textContent = "";
+    }
+  }
+  if (!job || !drawer) return;
+  const nameEl = $("#nx-live-job-name");
+  if (nameEl) nameEl.textContent = job.title || job.project_id || job.job_id || "";
+  const badge = $("#nx-live-kind-badge");
+  if (badge) {
+    badge.hidden = false;
+    badge.textContent = job.is_ai_video
+      ? i18nT("ui.live.ai_video", "AI Video")
+      : i18nT("ui.live.ffmpeg_anim", "FFmpeg (image fixe)");
+    badge.className = "nx-live-kind-badge " + (job.is_ai_video ? "is-ai" : "is-ffmpeg");
+  }
+  const elEl = $("#nx-live-elapsed");
+  if (elEl) elEl.textContent = fmtClock(job.elapsed_s || 0);
+  const etaEl = $("#nx-live-eta");
+  if (etaEl) {
+    etaEl.textContent = (job.eta_reliable && typeof job.eta_s === "number")
+      ? fmtClock(job.eta_s)
+      : i18nT("ui.live.eta_unknown", fr() ? "Estimation en cours…" : "Estimating…");
+  }
+  const scEl = $("#nx-live-scenes");
+  if (scEl) scEl.textContent = `${job.completed_scenes || 0} / ${job.total_scenes || 0}`;
+  const stages = job.stages || {};
+  for (const key of ["storyboard", "images", "videos", "assembly"]) {
+    const s = stages[key] || { done: 0, total: 0 };
+    const pct = s.total > 0 ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
+    const bar = $(`#nx-live-bar-${key}`);
+    if (bar) bar.style.width = `${pct}%`;
+    const cnt = $(`#nx-live-cnt-${key}`);
+    if (cnt) cnt.textContent = `${s.done || 0}/${s.total || 0}`;
+  }
+  const prevBox = $("#nx-live-previews");
+  if (prevBox && Array.isArray(job.previews)) {
+    prevBox.innerHTML = job.previews.slice(-8).map(p => (
+      p.url
+        ? `<div class="nx-live-thumb"><img src="${esc(p.url)}" alt="${esc(p.label || p.scene_id || "")}"><span>${esc(p.scene_id || "")}</span></div>`
+        : ""
+    )).join("");
+  }
+}
+
+async function refreshLiveProduction() {
+  if (document.hidden) return;
+  try {
+    const data = await api("/api/vyrola/live").then(r => r.json());
+    renderLiveProduction(data);
+  } catch {
+    renderLiveProduction({ active: false });
+  }
+}
+
+async function cancelActiveLiveJob() {
+  if (!_activeLiveJobId) return;
+  try {
+    await api(`/api/vyrola/live/${encodeURIComponent(_activeLiveJobId)}/cancel`, { method: "POST" });
+    await refreshLiveProduction();
+  } catch {}
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initNxHome();
+  refreshLiveProduction();
+  setInterval(refreshLiveProduction, 3_000);
+});

@@ -519,11 +519,28 @@ STRINGS: dict[str, dict[str, str]] = {
 
 
 def languages() -> list[str]:
+    """Return sorted active (100% translated & verified) language codes."""
+    try:
+        from .multilingual import active_languages
+        act = active_languages()
+        if act:
+            return sorted(act)
+    except Exception:                                         # noqa: BLE001
+        pass
     return sorted(STRINGS)
 
 
 def get_language(lang: str = "en") -> dict[str, str]:
-    """Return the string map for ``lang``; unknown languages fall back to English."""
+    """Return the string map for ``lang``; unknown/unverified languages fall back to English."""
     base = dict(STRINGS["en"])
+    try:
+        from .multilingual import active_languages, load_locale_bundle, normalize_lang_code
+        code = normalize_lang_code(lang)
+        if code and code in active_languages():
+            return load_locale_bundle(code)["strings"]
+        if "en" in active_languages():
+            return load_locale_bundle("en")["strings"]
+    except Exception:                                         # noqa: BLE001
+        pass
     base.update(STRINGS.get((lang or "en").lower()[:2], {}))
     return base

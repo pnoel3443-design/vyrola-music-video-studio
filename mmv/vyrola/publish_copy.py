@@ -39,6 +39,12 @@ LANG_NAMES = {
     "de": "German",
     "it": "Italian",
     "pt": "Portuguese",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "ar": "Arabic",
+    "zh": "Chinese",
+    "ja": "Japanese",
+    "ko": "Korean",
 }
 
 _PROMPT_DIRECTIVES_RE = re.compile(
@@ -135,7 +141,7 @@ def _dedupe_hashtags(candidates: list[str], limit: int) -> list[str]:
             continue
         if not tag.startswith("#"):
             tag = "#" + tag
-        body = re.sub(r"[^a-zA-Z0-9À-ÿ_]", "", tag[1:])
+        body = re.sub(r"[^\w]", "", tag[1:], flags=re.UNICODE)
         if len(body) < 2:
             continue
         norm = _strip_accents(body).lower()
@@ -151,9 +157,11 @@ def _dedupe_hashtags(candidates: list[str], limit: int) -> list[str]:
 
 
 def _extract_keyword_tags(text: str, limit: int = 4) -> list[str]:
-    words = re.findall(r"[a-zA-ZÀ-ÿ]{4,}", text or "")
+    words = re.findall(r"[^\W\d_]{2,}", text or "", flags=re.UNICODE)
     out: list[str] = []
     for w in words:
+        if w.isascii() and len(w) < 4:
+            continue
         if _strip_accents(w).lower() not in _STOPWORDS:
             out.append(f"#{w.lower()}")
         if len(out) >= limit * 2:
@@ -224,6 +232,30 @@ def _fallback_copy(subject_phrase: str, subject_kind: str, platform: str, lang: 
         hook = "Cada detalhe e cada reflexo revelam a essência."
         title = short_title or f"Em destaque: {cap}"
         desc = f"{hook}\n\nDescubra {subject_phrase.lower()} com estética limpa e envolvente."
+    elif lang == "nl":
+        hook = "Elk detail en elke lichtreflectie telt."
+        title = short_title or f"In beeld: {cap}"
+        desc = f"{hook}\n\nOntdek {subject_phrase.lower()} in een rustige, verzorgde visuele stijl."
+    elif lang == "pl":
+        hook = "Każdy detal i każde odbicie światła tworzą nastrój."
+        title = short_title or f"W kadrze: {cap}"
+        desc = f"{hook}\n\nOdkryj {subject_phrase.lower()} w dopracowanej, czystej oprawie wizualnej."
+    elif lang == "ar":
+        hook = "كل تفصيل وكل انعكاس ضوئي يروي حكاية."
+        title = short_title or f"نظرة عن قرب: {cap}"
+        desc = f"{hook}\n\nاكتشف {subject_phrase} بإخراج بصري أنيق ومتوازن."
+    elif lang == "zh":
+        hook = "每一处细节与光影都值得细看。"
+        title = short_title or f"视觉聚焦：{cap}"
+        desc = f"{hook}\n\n在克制而精致的光影中感受{subject_phrase}。"
+    elif lang == "ja":
+        hook = "細部と光のきらめきが物語を語ります。"
+        title = short_title or f"注目シーン：{cap}"
+        desc = f"{hook}\n\n洗練された映像美で{subject_phrase}をご覧ください。"
+    elif lang == "ko":
+        hook = "모든 디테일과 빛의 반사가 분위기를 완성합니다."
+        title = short_title or f"시선 집중: {cap}"
+        desc = f"{hook}\n\n정제된 영상미로 {subject_phrase}를 만나보세요."
     else:
         hooks_en = {
             "vehicle": "Every contour and reflection shaped for presence.",

@@ -225,7 +225,7 @@
           <span id="nx-engine-state">Vérification…</span>
         </button>
 
-        <button type="button" class="nx-icon-btn" id="nx-lang-toggle" title="Changer la langue de l'interface" aria-label="Langue">FR ▾</button>
+        <button type="button" class="nx-icon-btn" id="nx-lang-toggle" title="Changer la langue de l'interface" aria-label="Langue" aria-haspopup="menu" aria-expanded="false">FR ▾</button>
 
         <button type="button" class="nx-icon-btn" id="nx-help-btn" title="Aide et ressources" aria-label="Aide">
           <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 3.6"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
@@ -241,6 +241,44 @@
         </button>
       </div>
     </div>
+
+    <!-- Permanent red Live Production banner (visible on all pages while generating) -->
+    <button type="button" class="nx-live-banner" id="nx-live-banner" hidden aria-live="polite">
+      <span class="nx-live-dot" aria-hidden="true"></span>
+      <span class="nx-live-banner-text" id="nx-live-banner-text" data-ui="live.banner">CRÉATION EN COURS — VOIR MA VIDÉO ET SA PROGRESSION</span>
+      <span class="nx-live-banner-meta" id="nx-live-banner-meta"></span>
+    </button>
+
+    <!-- Live Production progress drawer -->
+    <section class="nx-live-drawer" id="nx-live-drawer" hidden aria-label="Production en direct">
+      <div class="nx-live-drawer-head">
+        <div class="nx-live-drawer-title">
+          <span class="nx-live-dot" aria-hidden="true"></span>
+          <strong data-ui="live.title">Production en direct</strong>
+          <span class="nx-live-job-name" id="nx-live-job-name"></span>
+          <span class="nx-live-kind-badge" id="nx-live-kind-badge" hidden></span>
+        </div>
+        <div class="nx-live-drawer-actions">
+          <button type="button" class="nx-btn-ghost nx-btn-xs" id="nx-live-cancel-btn" data-ui="live.cancel">Annuler</button>
+          <button type="button" class="nx-btn-ghost nx-btn-xs" id="nx-live-close-btn" data-ui="live.close">Fermer</button>
+        </div>
+      </div>
+      <div class="nx-live-stats">
+        <div><span class="nx-live-stat-k" data-ui="live.elapsed">Temps écoulé</span><strong id="nx-live-elapsed">0:00</strong></div>
+        <div><span class="nx-live-stat-k" data-ui="live.eta">Temps restant estimé</span><strong id="nx-live-eta" data-ui="live.eta_unknown">Estimation en cours…</strong></div>
+        <div><span class="nx-live-stat-k" data-ui="live.scenes_done">Scènes terminées</span><strong id="nx-live-scenes">0 / 0</strong></div>
+      </div>
+      <div class="nx-live-stages" id="nx-live-stages">
+        <div class="nx-live-stage"><span data-ui="live.stage.storyboard">Storyboard</span><div class="nx-live-bar"><i id="nx-live-bar-storyboard"></i></div><em id="nx-live-cnt-storyboard">0/0</em></div>
+        <div class="nx-live-stage"><span data-ui="live.stage.images">Images</span><div class="nx-live-bar"><i id="nx-live-bar-images"></i></div><em id="nx-live-cnt-images">0/0</em></div>
+        <div class="nx-live-stage"><span data-ui="live.stage.videos">Vidéos</span><div class="nx-live-bar"><i id="nx-live-bar-videos"></i></div><em id="nx-live-cnt-videos">0/0</em></div>
+        <div class="nx-live-stage"><span data-ui="live.stage.assembly">Assemblage</span><div class="nx-live-bar"><i id="nx-live-bar-assembly"></i></div><em id="nx-live-cnt-assembly">0/0</em></div>
+      </div>
+      <div class="nx-live-previews" id="nx-live-previews"></div>
+    </section>
+
+    <!-- 12-language verified selector dropdown -->
+    <div class="nx-lang-menu" id="nx-lang-menu" role="menu" hidden aria-label="Choisir la langue de l'interface"></div>
 
     <!-- 4-Step Luminous Progress Bar -->
     <nav class="nx-stepper" id="nx-stepper" aria-label="Étapes de création">

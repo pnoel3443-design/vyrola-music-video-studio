@@ -192,8 +192,8 @@ def install_vyrola_routes(app: FastAPI, store: Storage) -> None:
     # -- interface language -------------------------------------------------
     @app.get("/api/vyrola/i18n")
     def vyrola_i18n(lang: str = "en"):
-        return {"lang": lang if lang in languages() else "en",
-                "languages": languages(), "strings": get_language(lang)}
+        from mmv.vyrola.multilingual import load_locale_bundle
+        return load_locale_bundle(lang)
 
     # -- summary -------------------------------------------------------------
     @app.get("/api/vyrola/status")
