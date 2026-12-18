@@ -85,3 +85,38 @@
    - Déclencher une génération réelle et vérifier le bandeau rouge permanent `CRÉATION EN COURS — VOIR MA VIDÉO ET SA PROGRESSION` sous le header sur toutes les pages (y compris Studio Pro) + le tiroir de progression + l'annulation.
    - Vérifier les aperçus smartphone / tablette / desktop, l'identité NEON, MAGIC VIRAL RECREATE et MAGIC DYNAMIC WATERMARK.
 5. **Validation Windows 11 (NVIDIA CUDA)** via `.\tools\validate-local-windows.ps1` et `sd-cli` (MIT) si installé.
+
+---
+
+## Lot A — Câblage bout-en-bout, encodage matériel, export 1 passe & panneaux UI
+
+Ajouts réalisés sans aucun téléchargement de modèle, sur la même branche `arena/339e66be-vyrola-music-video-studio` (tag local de sauvegarde : `pre-lot-a-893f5c6`) :
+
+- **Lot A1 (`5c017d9`) — Moteur FFmpeg / export / montage :**
+  - Détection mise en cache des encodeurs matériels (`VideoToolbox` / `NVENC` / `AMF` / `QSV`) avec mention explicite `compiled_in_until_runtime_verified`, cascade de repli automatique vers `libx264` en cas d'échec runtime, et **verrouillage logiciel `libx264` en mode `CINEMA`**.
+  - `export_multiformat_single_pass()` (et `batch_export(..., single_pass=True)`) : un seul décodage source via `filter_complex split=N` pour produire `9:16`, `16:9`, `1:1`, `4:5` (identique octet pour octet à l'export séquentiel à paramètres identiques).
+  - `probe_streams_parallel()` + `montage.assemble()` : sondage parallèle, concaténation vidéo sans ré-encodage `-c:v copy` même avec pistes audio superposées, et atténuation musique/voix (`duck_music=True` via `sidechaincompress` avec repli).
+  - `FFmpegMotionEngine.render_clips_parallel()` borné à `min(6, cpus)` (`is_ai_video=False` explicite).
+  - `parallel_engine.py` : évite les écritures JSON disque quand l'état n'a pas changé, et propagation transitive des nœuds `skipped`.
+- **Lot A2 (`7de01b8`) — Câblage backend & REST :**
+  - `render_queue.py` et `parallel_engine.py` synchronisés automatiquement avec `LiveProductionStore` (bandeau rouge permanent, progression par scène, aperçus, annulation globale DAG + file + `FastMetal`).
+  - Nouvelles/mises à jour de routes : `GET /api/vyrola/export/encoders`, `POST /api/vyrola/export/batch` (`single_pass`/`hardware`/`quality_mode`), `POST /api/vyrola/parallel/{pid}/{run,refine}`, `POST /api/vyrola/image-engine/{preencode,refine}`, `POST /api/vyrola/references/upload`, `GET /api/vyrola/references/asset/{ref_id}`, `GET /api/vyrola/continuity/packs/{filename}`, `GET /api/vyrola/continuity/reviews/{pid}` (avec confinement strict dans `store.home`), `GET/POST /api/vyrola/multilingual/layers`, `POST /api/vyrola/publish-copy` (`description_language` / `hashtag_language`).
+  - `mflux_worker.py` : ajout de la commande `preencode` ; `magic_image_engine.py` : ajout de `preencode_prompts()` et `draft_and_refine_plans()` (`Flux2KVCache` toujours **désactivé par défaut**, résolution native verrouillée en `PREMIUM`/`CINEMA`).
+  - Correctifs : import manquant de `HTTPException` (vrais 404 au lieu de `NameError`), lecture du dictionnaire `binaries` dans `image_engine_status()`.
+- **Lot A3 (`c2b764e`) — Interface utilisateur (identité NEON et `#nx-studio` tail strictement préservés, 13 items sidebar inchangés) :**
+  - Étape 3 : affichage du plan `MAGIC SMART AI` (`/api/vyrola/smart-pipeline`) et de l'encodeur détecté (`/api/vyrola/export/encoders`), options **Mode brouillon rapide → raffinage sélectif** (`#nx-draft-mode`) et **Ducking audio** (`#nx-duck-music`).
+  - Étape 4 : lancement réel via `POST /api/vyrola/parallel/{pid}/run` + mise à jour immédiate du bandeau rouge live, annulation DAG + file, bouton **Raffiner** par scène, cases **1 passe multi-format** et **Encodeur matériel (auto)**.
+  - Nouveaux panneaux modaux (`.nx-modal` NEON) : **Références (11 catégories)** avec upload et suppression, **Inspection visuelle** (génération planche PNG + rapport HTML, verdicts Approuver / À régénérer + invalidation DAG), **5 couches de langue indépendantes** (dans le menu `FR ▾`, persistées, RTL arabe conservé), **Raffinage sélectif**, et options **brouillon / référence / raffiner / pré-encoder** dans le générateur d'images IA.
+
+### Benchmarks **RÉELS** Lot A (Linux `x86_64`, 2 vCPUs, CPU-only, `imageio-ffmpeg n9.0.2`, sans GPU ni `ffprobe`)
+
+| Mesure (paramètres strictement identiques) | Avant | Après (Lot A) | Gain mesuré |
+| :--- | ---: | ---: | ---: |
+| Sondage 10 clips 1 s 720p (`probe_streams_parallel`) | `0,149 s` | `0,073 s` | **`2,04×`** |
+| Montage 10×1 s 720p + 2 pistes audio + `duck_music=True` | `4,619 s` | `0,569 s` (`-c:v copy`) | **`8,12×`** |
+| Export 4 formats (`9:16, 16:9, 1:1, 4:5`, 8 s 720p→480p, `libx264 veryfast CRF 6`, `hardware=False`) | `4,517 s` | `3,629 s` (1 passe, `13 317 944` o, identique octet pour octet) | **`1,24×`** |
+| `FFmpegMotionEngine` 4×2 s 720p (`hardware=False`, 2 vCPUs) | `1,033 s` | `0,932 s` (2 workers) | **`1,11×`** |
+
+### Non exécuté dans cette sandbox (Lot A)
+- Encodage matériel réel `VideoToolbox` (Mac M2), `NVENC` (NVIDIA), `AMF` (AMD), `QSV` (Intel) : dans ce conteneur sans GPU, la cascade tente puis met en cache `['h264_amf', 'h264_nvenc', 'h264_qsv']` et bascule sur `libx264`.
+- `mflux_worker` `preencode` / `generate` / `refine` réel sur Mac M2 (`mflux_not_installed` ici) et vérification visuelle interactive dans un navigateur.
