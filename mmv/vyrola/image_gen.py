@@ -54,7 +54,13 @@ IMAGE_MODELS: dict[str, dict[str, Any]] = {
     },
 }
 
-EXCLUDED_MODEL_TOKENS = ("klein-9b", "flux.1-dev", "flux1-dev", "qwen-image", "flux-3", "flux3")
+EXCLUDED_MODEL_TOKENS = (
+    "klein-9b", "flux.1-dev", "flux1-dev",
+    "qwen-image", "qwen_image", "flux-3", "flux3",
+    "kandinsky",
+)
+
+_MFLUX_FLAGS_CACHE: dict[str, set[str]] = {}
 
 
 def _find_mflux_cli(binary: str) -> str | None:
@@ -70,6 +76,51 @@ def _find_mflux_cli(binary: str) -> str | None:
         if cand.is_file():
             return str(cand)
     return None
+
+
+def find_mflux_python() -> str | None:
+    """Locate the Python interpreter belonging to the user's installed ``mflux`` venv."""
+    override = os.environ.get("VYROLA_MFLUX_PYTHON", "").strip()
+    if override and Path(override).expanduser().is_file():
+        return str(Path(override).expanduser())
+    for base in (
+        Path.home() / "AI-ENGINES" / "mflux" / ".venv" / "bin",
+        Path.home() / "vyrola-engines" / "mflux" / ".venv" / "bin",
+    ):
+        for name in ("python", "python3"):
+            cand = base / name
+            if cand.is_file():
+                return str(cand)
+    cli = _find_mflux_cli("mflux-generate-flux2")
+    if cli:
+        sib = Path(cli).resolve().parent / "python"
+        if sib.is_file():
+            return str(sib)
+        try:
+            first = Path(cli).read_text(encoding="utf-8", errors="ignore").splitlines()[0]
+            if first.startswith("#!"):
+                interp = first[2:].strip().split()[0]
+                if interp and Path(interp).is_file() and "python" in Path(interp).name.lower():
+                    return interp
+        except (OSError, IndexError):
+            pass
+    return None
+
+
+def inspect_mflux_flags(binary_path: str) -> set[str]:
+    """Safely inspect ``--help`` flags supported by an ``mflux`` CLI executable."""
+    if binary_path in _MFLUX_FLAGS_CACHE:
+        return _MFLUX_FLAGS_CACHE[binary_path]
+    flags: set[str] = set()
+    try:
+        out = subprocess.run([binary_path, "--help"], capture_output=True, text=True, timeout=15)
+        text = (out.stdout or "") + "\n" + (out.stderr or "")
+        import re
+        flags = set(re.findall(r"--[a-z0-9][a-z0-9-]*", text))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _MFLUX_FLAGS_CACHE[binary_path] = flags
+    return flags
 
 
 def _comfy_reachable(url: str = "http://127.0.0.1:8188") -> bool:
@@ -117,12 +168,19 @@ def detect_image_engines() -> dict[str, Any]:
             "detail_en": "ComfyUI reachable locally." if comfy_ready else "ComfyUI not reachable on 127.0.0.1:8188.",
         },
     ]
+    try:
+        from .magic_image_engine import detect_sd_cpp
+        sd_info = detect_sd_cpp()
+        engines.append(sd_info)
+    except Exception:                                         # noqa: BLE001
+        sd_info = {"installed": False}
     return {
-        "available": mflux_ready or comfy_ready,
+        "available": mflux_ready or comfy_ready or bool(sd_info.get("installed")),
         "engines": engines,
+        "mflux_python": find_mflux_python() or "",
         "models": IMAGE_MODELS,
-        "excluded_note_fr": "Les variantes non commerciales (ex. FLUX.2-klein-9B, FLUX.1-dev) sont explicitement exclues.",
-        "excluded_note_en": "Non-commercial variants (e.g. FLUX.2-klein-9B, FLUX.1-dev) are explicitly excluded.",
+        "excluded_note_fr": "Les variantes non commerciales ou exclues (FLUX.2-klein-9B, FLUX.1-dev, Qwen-Image-2.1, FLUX 3, Kandinsky 6.0) sont explicitement bloquées.",
+        "excluded_note_en": "Non-commercial or excluded variants (FLUX.2-klein-9B, FLUX.1-dev, Qwen-Image-2.1, FLUX 3, Kandinsky 6.0) are explicitly blocked.",
     }
 
 
@@ -193,9 +251,14 @@ def generate_image(
     height: int = 576,
     steps: int | None = None,
     seed: int = 0,
-    quantize: int = 4,
+    quantize: int | None = 4,
     reference_image: str | Path | None = None,
+    reference_images: list[str | Path] | None = None,
+    image_strength: float | None = None,
     low_ram: bool = False,
+    small_text_encoder: bool = False,
+    small_decoder: bool = False,
+    compute_precision: str | None = None,
     allow_download: bool = False,
     timeout: float = 600.0,
 ) -> dict[str, Any]:
@@ -212,8 +275,12 @@ def generate_image(
 
     status = detect_image_engines()
     mflux_info = next((e for e in status["engines"] if e["id"] == "mflux"), {})
-    ref_path = Path(reference_image).expanduser().resolve() if reference_image else None
-    use_edit = bool(ref_path and ref_path.is_file() and spec.get("supports_edit"))
+    raw_refs = list(reference_images or [])
+    if reference_image and reference_image not in raw_refs:
+        raw_refs.insert(0, reference_image)
+    ref_paths = [Path(r).expanduser().resolve() for r in raw_refs if r and Path(r).expanduser().is_file()]
+    use_img2img = bool(ref_paths and image_strength is not None and 0.0 < float(image_strength) < 1.0)
+    use_edit = bool(ref_paths and not use_img2img and spec.get("supports_edit"))
     cli = _find_mflux_cli(spec["mflux_edit_cli"]) if use_edit and spec.get("mflux_edit_cli") else None
     if not cli:
         use_edit = False
@@ -233,16 +300,28 @@ def generate_image(
     out.parent.mkdir(parents=True, exist_ok=True)
     w, h = _round16(width), _round16(height)
     n_steps = int(steps or spec["default_steps"])
+    supported_flags = inspect_mflux_flags(cli)
     cmd = [cli, "--prompt", clean_prompt, "--width", str(w), "--height", str(h),
-           "--steps", str(n_steps), "--quantize", str(int(quantize or spec["quantize"])),
-           "--output", str(out)]
+           "--steps", str(n_steps), "--output", str(out)]
+    if quantize not in (None, "", 0, "none", "bf16"):
+        cmd += ["--quantize", str(int(quantize))]
     if spec.get("mflux_model_arg"):
         cmd += ["--model", spec["mflux_model_arg"]]
-    if use_edit and ref_path:
-        cmd += ["--image-paths", str(ref_path)]
-    if low_ram:
-        if low_id == "flux2_klein_4b":
+    if use_edit and ref_paths:
+        cmd += ["--image-paths"] + [str(p) for p in ref_paths]
+    elif use_img2img and ref_paths:
+        cmd += ["--image-path", str(ref_paths[0]), "--image-strength", f"{float(image_strength):.3f}"]
+    if compute_precision and str(compute_precision).lower() == "float16":
+        if not supported_flags or "--compute-precision" in supported_flags:
+            cmd += ["--compute-precision", "float16"]
+    if small_decoder and low_id == "flux2_klein_4b":
+        if not supported_flags or "--small-decoder" in supported_flags:
+            cmd.append("--small-decoder")
+    # Decoupled from low_ram: --small-text-encoder is opt-in only (avoids offline crash & identity drift).
+    if small_text_encoder and low_id in ("flux2_klein_4b", "z_image_turbo"):
+        if not supported_flags or "--small-text-encoder" in supported_flags:
             cmd.append("--small-text-encoder")
+    if low_ram:
         cmd.append("--low-ram")
     if seed:
         cmd += ["--seed", str(int(seed))]

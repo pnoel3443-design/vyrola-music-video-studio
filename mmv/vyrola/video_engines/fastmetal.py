@@ -436,6 +436,32 @@ def scan_local_models() -> list[dict]:
     return results
 
 
+def find_local_taew_super() -> str:
+    """Return path to locally cached ``taew2_2_super`` weights (MIT) if present."""
+    for base in (
+        Path.home() / "AI-ENGINES" / "models" / "taehv",
+        Path.home() / "AI-ENGINES" / "models" / "fastmetal",
+        Path.home() / "vyrola-engines" / "models" / "taehv",
+    ):
+        for fname in ("taew2_2_super.safetensors", "taew2_2_super.pth"):
+            cand = base / fname
+            if cand.is_file():
+                return str(cand)
+    return ""
+
+
+def _resolve_decode_backend(mode: str, ram_gb: float, opts: dict[str, Any]) -> tuple[str, str]:
+    taew_super = find_local_taew_super() if opts.get("prefer_taew_super") else ""
+    req = str(opts.get("decode_backend") or "")
+    if req in ("taew2_2_super", "taehv-super") and find_local_taew_super():
+        return "taehv", find_local_taew_super()
+    if req in ("taehv", "taehv-torch", "wan-vae"):
+        return req, taew_super
+    if mode == "cinema" and ram_gb >= 32 and opts.get("use_full_vae"):
+        return "wan-vae", ""
+    return "taehv", taew_super
+
+
 def find_local_models() -> list[str]:
     """Return names of **valid** local FastMetal checkpoints (with verified weights)."""
     return [m["name"] for m in scan_local_models() if m["valid"]]
@@ -580,9 +606,7 @@ def plan_fastmetal_run(
     else:
         compile_dit = True
 
-    decode_backend = str(opts.get("decode_backend") or ("wan-vae" if (mode == "cinema" and ram_gb >= 32 and opts.get("use_full_vae")) else "taehv"))
-    if decode_backend not in ("taehv", "taehv-torch", "wan-vae"):
-        decode_backend = "taehv"
+    decode_backend, taew_super_path = _resolve_decode_backend(mode, ram_gb, opts)
 
     adjustments_fr: list[str] = []
     adjustments_en: list[str] = []
@@ -628,6 +652,7 @@ def plan_fastmetal_run(
         "fast_factor": max(2, int(opts.get("fast_factor", 2))),
         "compile_dit": compile_dit,
         "decode_backend": decode_backend,
+        "taew_super_path": taew_super_path,
         "fast_spatial": bool(opts.get("fast_spatial") is True),
         "refine": bool(opts.get("refine") is True),
         "pressure_level": pressure,
@@ -938,6 +963,12 @@ class FastMetalEngine(VideoEngine):
                 message_fr=("Les scripts FastMetal MLX officiels ne gèrent que le texte-vers-vidéo. "
                             "Retirez l'image source, ou utilisez Phosphene / FFmpeg pour animer une image."),
             )
+        # Mutual exclusion: unload persistent mflux weights before starting FastMetal.
+        try:
+            from ..magic_image_engine import release_for_heavy_video
+            release_for_heavy_video()
+        except Exception:                                     # noqa: BLE001
+            pass
         from mmv.nexora.resources import memory_pressure, process_rss_mb, total_ram_gb
         ram = total_ram_gb()
         mp = memory_pressure()
