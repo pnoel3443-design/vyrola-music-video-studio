@@ -341,8 +341,16 @@ def build_visual_inspection_pack(
         "figcaption{font-size:12px;color:#94a3b8;margin-top:4px}.prompt{font-size:12px;color:#cbd5e1;margin:8px 0 0}</style>"
         f"</head><body><h1>{html.escape(heading)}</h1>"
         "<p class='note'>Inspection visuelle obligatoire : les scores PSNR, SSIM et histogrammes sont des "
-        "indicateurs auxiliaires uniquement. Vérifiez visuellement les visages/personnages, véhicules, produits, "
-        "logos/textes et décors avant validation finale.</p>"
+        "indicateurs auxiliaires uniquement. Vérifiez visuellement les visages/coiffures/vêtements, véhicules "
+        "(jantes, phares, calandre, carrosserie), produits, logos/textes et décors avant validation finale.</p>"
+        "<div class='note' style='border-left:3px solid #f59e0b;margin-bottom:14px'>"
+        "<b>Liste de contrôle visuelle :</b>"
+        " <label><input type='checkbox'> Même sujet / personnage / véhicule (jantes, phares, calandre)</label> ·"
+        " <label><input type='checkbox'> Aucun logo / emblème parasite (si « sans logo »)</label> ·"
+        " <label><input type='checkbox'> Aucune plaque d'immatriculation déformée</label> ·"
+        " <label><input type='checkbox'> Orthographe exacte des marques (ex. SITEVORYX)</label> ·"
+        " <label><input type='checkbox'> Décor, architecture, lumière et couleurs cohérents</label>"
+        "</div>"
         + "".join(html_cards)
         + "</body></html>"
     )
@@ -417,4 +425,15 @@ def record_visual_review(home: str | Path, project_id: str, scene_id: str, *, ve
     data[str(scene_id)] = {"scene_id": str(scene_id), "verdict": v, "notes": (notes or "").strip(), "updated_at": time.time()}
     write_json(path, data)
     return data
+
+
+def load_visual_reviews(home: str | Path, project_id: str) -> dict:
+    """Return persisted human visual inspection verdicts for ``project_id``."""
+    from pathlib import Path as _Path
+    from mmv.storage import identifier, read_json
+
+    pid = identifier(str(project_id).strip())
+    path = _Path(home) / "vyrola" / "continuity" / f"{pid}-reviews.json"
+    data = read_json(path)
+    return data if isinstance(data, dict) else {}
 

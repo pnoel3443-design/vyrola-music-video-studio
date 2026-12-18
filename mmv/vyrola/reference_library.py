@@ -199,6 +199,18 @@ class ReferenceLibrary:
         self._save(items)
         return True
 
+    def set_locked(self, ref_id: str, locked: bool) -> dict[str, Any] | None:
+        """Lock or unlock a reference across its project without overwriting metadata."""
+        items = self._load()
+        rid = str(ref_id).strip()
+        entry = items.get(rid)
+        if not entry:
+            return None
+        entry["locked"] = bool(locked)
+        items[rid] = entry
+        self._save(items)
+        return entry
+
     def build_continuity_packet(
         self,
         project_id: str,
