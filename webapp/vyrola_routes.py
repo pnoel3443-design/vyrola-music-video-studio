@@ -2000,3 +2000,260 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             film_id, scene_id, str(value.get("state", "validated")),
             output=str(value.get("output", "")),
         )
+
+    # -- Phase 2: MAGIC IMAGE ENGINE -------------------------------------------
+    @app.get("/api/vyrola/image-engine/status")
+    def image_engine_status() -> dict:
+        from mmv.vyrola.image_gen import detect_image_engines, inspect_mflux_flags
+        from mmv.vyrola.magic_image_engine import detect_sd_cpp
+        info = detect_image_engines()
+        mflux_bin = next((e.get("binary") or e.get("path") or "" for e in info.get("engines") or [] if e.get("id") == "mflux" or e.get("name") == "mflux"), "")
+        return {
+            "engines": info,
+            "mflux_flags": inspect_mflux_flags(mflux_bin) if mflux_bin else {},
+            "sd_cpp": detect_sd_cpp(),
+        }
+
+    @app.post("/api/vyrola/image-engine/plan")
+    def image_engine_plan(value: dict) -> dict:
+        from mmv.vyrola.magic_image_engine import plan_image_run
+        return plan_image_run(
+            mode=str(value.get("mode", "auto")),
+            aspect=str(value.get("aspect", "16:9")),
+            width=int(value.get("width") or 0),
+            height=int(value.get("height") or 0),
+            model_id=str(value.get("model_id", "flux2_klein_4b")),
+            has_reference=bool(value.get("has_reference", False)),
+            continuity_strength=str(value.get("continuity_strength", "edit")),
+            ram_gb=float(value.get("ram_gb") or 16.0),
+            vram_gb=float(value.get("vram_gb") or 0.0),
+            pressure_level=str(value.get("pressure_level", "normal")),
+            chip_gen=str(value.get("chip_gen", "")),
+            options=dict(value.get("options") or {}),
+        )
+
+    @app.post("/api/vyrola/image-engine/release")
+    def image_engine_release() -> dict:
+        from mmv.vyrola.magic_image_engine import release_for_heavy_video
+        return {"ok": True, "released": bool(release_for_heavy_video())}
+
+    # -- Phase 3: MAGIC PARALLEL RENDER ENGINE & strict stream-copy check ------
+    @app.post("/api/vyrola/parallel/{project_id}/plan")
+    def parallel_plan(project_id: str, value: dict) -> dict:
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine, summarize_dag
+        eng = ParallelRenderEngine(store.home)
+        dag = eng.create_or_resume(
+            project_id,
+            list(value.get("scenes") or []),
+            needs_images=bool(value.get("needs_images", True)),
+            needs_video=bool(value.get("needs_video", True)),
+            needs_voice=bool(value.get("needs_voice", False)),
+            needs_qa=bool(value.get("needs_qa", True)),
+            include_final_assembly=bool(value.get("include_final_assembly", True)),
+            mode=str(value.get("mode", "auto")),
+            aspect=str(value.get("aspect", "16:9")),
+        )
+        return {"summary": summarize_dag(dag), "dag": dag}
+
+    @app.get("/api/vyrola/parallel/{project_id}")
+    def parallel_get(project_id: str) -> dict:
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine, summarize_dag
+        dag = ParallelRenderEngine(store.home).load(project_id)
+        if not dag:
+            raise HTTPException(status_code=404, detail="Parallel DAG not found")
+        return {"summary": summarize_dag(dag), "dag": dag}
+
+    @app.post("/api/vyrola/parallel/{project_id}/invalidate/{scene_id}")
+    def parallel_invalidate(project_id: str, scene_id: str, value: dict | None = None) -> dict:
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine, summarize_dag
+        v = value or {}
+        try:
+            dag = ParallelRenderEngine(store.home).invalidate_scene(
+                project_id, scene_id,
+                include_image=bool(v.get("include_image", True)),
+                include_video=bool(v.get("include_video", True)),
+                include_voice=bool(v.get("include_voice", False)),
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"summary": summarize_dag(dag)}
+
+    @app.post("/api/vyrola/parallel/{project_id}/cancel")
+    def parallel_cancel(project_id: str) -> dict:
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine
+        from mmv.vyrola.live_production import LiveProductionStore
+        res = ParallelRenderEngine(store.home).cancel(project_id)
+        LiveProductionStore(store.home).update(project_id, status="cancelled", message="Cancelled by user")
+        return res
+
+    @app.post("/api/vyrola/montage/check-copy")
+    def montage_check_copy(value: dict) -> dict:
+        from mmv.vyrola.montage import _ffmpeg, check_stream_copy_compatible
+        ff = _ffmpeg()
+        if not ff:
+            raise HTTPException(status_code=400, detail="FFmpeg not installed")
+        return check_stream_copy_compatible(
+            ff, list(value.get("clips") or []),
+            target_width=int(value.get("width") or 0),
+            target_height=int(value.get("height") or 0),
+            target_fps=int(value.get("fps") or 0),
+        )
+
+    # -- Phase 4: MAGIC CONTINUITY ULTRA & reference library -------------------
+    @app.get("/api/vyrola/references")
+    def references_list(project_id: str | None = None, category: str | None = None) -> dict:
+        from mmv.vyrola.reference_library import REFERENCE_CATEGORIES, ReferenceLibrary
+        return {
+            "categories": list(REFERENCE_CATEGORIES),
+            "references": ReferenceLibrary(store.home).list(project_id=project_id, category=category),
+        }
+
+    @app.post("/api/vyrola/references")
+    def references_upsert(value: dict) -> dict:
+        from mmv.vyrola.reference_library import ReferenceLibrary
+        try:
+            entry = ReferenceLibrary(store.home).upsert(
+                name=str(value.get("name", "")),
+                category=str(value.get("category", "object")),
+                project_id=str(value.get("project_id", "global")),
+                description=str(value.get("description", "")),
+                image_path=str(value.get("image_path", "")),
+                locked=bool(value.get("locked", True)),
+                tags=list(value.get("tags") or []),
+                palette_hex=list(value.get("palette_hex") or []),
+                ref_id=str(value.get("id", "")),
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "reference": entry}
+
+    @app.delete("/api/vyrola/references/{ref_id}")
+    def references_delete(ref_id: str) -> dict:
+        from mmv.vyrola.reference_library import ReferenceLibrary
+        return {"ok": ReferenceLibrary(store.home).delete(ref_id)}
+
+    @app.post("/api/vyrola/continuity/ultra")
+    def continuity_ultra(value: dict) -> dict:
+        from mmv.vyrola.continuity import check_continuity_ultra
+        from mmv.vyrola.reference_library import ReferenceLibrary
+        pid = str(value.get("project_id") or "")
+        refs = ReferenceLibrary(store.home).list(project_id=pid) if pid else list(value.get("references") or [])
+        return check_continuity_ultra(
+            dict(value.get("scenario") or value),
+            reference_entries=refs,
+            scene_images=dict(value.get("scene_images") or {}),
+        )
+
+    @app.post("/api/vyrola/continuity/inspect-pack")
+    def continuity_inspect_pack(value: dict) -> dict:
+        from mmv.vyrola.continuity import build_visual_inspection_pack
+        pid = str(value.get("project_id") or "project")
+        out_dir = Path(store.home) / "vyrola" / "continuity" / "packs"
+        return build_visual_inspection_pack(
+            pid, list(value.get("items") or []), out_dir, title=str(value.get("title") or ""),
+        )
+
+    @app.post("/api/vyrola/continuity/review")
+    def continuity_review(value: dict) -> dict:
+        from mmv.vyrola.continuity import record_visual_review
+        try:
+            reviews = record_visual_review(
+                store.home, str(value.get("project_id") or "project"),
+                str(value.get("scene_id") or ""),
+                verdict=str(value.get("verdict") or "pending"),
+                notes=str(value.get("notes") or ""),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "reviews": reviews}
+
+    # -- Phase 5: MAGIC SMART AI ENGINE ----------------------------------------
+    @app.post("/api/vyrola/smart-pipeline")
+    def smart_pipeline(value: dict) -> dict:
+        from mmv.vyrola.video_engines import smart_select_pipeline
+        return smart_select_pipeline(
+            profile=value.get("profile"),
+            mode=str(value.get("mode", "auto")),
+            duration_seconds=float(value.get("duration_seconds") or 15.0),
+            require_continuity=bool(value.get("require_continuity", False)),
+            require_i2v=bool(value.get("require_i2v", False)),
+            has_reference_images=bool(value.get("has_reference_images", False)),
+            aspect=str(value.get("aspect", "16:9")),
+            chip_name=str(value.get("chip_name", "")),
+            gpu_count=int(value.get("gpu_count") or 1),
+            pressure_level=str(value.get("pressure_level", "normal")),
+            use_experimental_kv_cache=bool(value.get("use_experimental_kv_cache", False)),
+        )
+
+    # -- Phase 6: MAGIC LIVE PRODUCTION ----------------------------------------
+    @app.get("/api/vyrola/live")
+    def live_active() -> dict:
+        from mmv.vyrola.live_production import LiveProductionStore
+        return LiveProductionStore(store.home).active_summary()
+
+    @app.get("/api/vyrola/live/{job_id}")
+    def live_get(job_id: str) -> dict:
+        from mmv.vyrola.live_production import LiveProductionStore
+        job = LiveProductionStore(store.home).get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Live job not found")
+        return {"job": job}
+
+    @app.post("/api/vyrola/live/{job_id}/start")
+    def live_start(job_id: str, value: dict) -> dict:
+        from mmv.vyrola.live_production import LiveProductionStore
+        job = LiveProductionStore(store.home).start(
+            job_id,
+            project_id=str(value.get("project_id") or job_id),
+            title=str(value.get("title") or job_id),
+            mode=str(value.get("mode") or "auto"),
+            total_scenes=int(value.get("total_scenes") or 0),
+            is_ai_video=bool(value.get("is_ai_video", False)),
+            engine=str(value.get("engine") or ""),
+        )
+        return {"ok": True, "job": job}
+
+    @app.post("/api/vyrola/live/{job_id}/update")
+    def live_update(job_id: str, value: dict) -> dict:
+        from mmv.vyrola.live_production import LiveProductionStore
+        job = LiveProductionStore(store.home).update(
+            job_id,
+            status=value.get("status"),
+            phase=value.get("phase"),
+            message=value.get("message"),
+            completed_scenes=value.get("completed_scenes"),
+            stage=value.get("stage"),
+            stage_done=value.get("stage_done"),
+            stage_total=value.get("stage_total"),
+            stage_sample_s=value.get("stage_sample_s"),
+            preview=value.get("preview"),
+            final_output=value.get("final_output"),
+            error=value.get("error"),
+        )
+        return {"ok": True, "job": job}
+
+    @app.post("/api/vyrola/live/{job_id}/cancel")
+    def live_cancel(job_id: str) -> dict:
+        from mmv.vyrola.live_production import LiveProductionStore
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine
+        try:
+            ParallelRenderEngine(store.home).cancel(job_id)
+        except Exception:                                     # noqa: BLE001
+            pass
+        job = LiveProductionStore(store.home).update(job_id, status="cancelled", message="Cancelled by user")
+        return {"ok": True, "job": job}
+
+    # -- Phase 7: MAGIC MULTILINGUAL -------------------------------------------
+    @app.get("/api/vyrola/multilingual")
+    def multilingual_status() -> dict:
+        from mmv.vyrola.multilingual import audit_locales, language_layers, voice_compatibility_matrix
+        return {
+            "audit": audit_locales(),
+            "layers": language_layers(),
+            "voices": voice_compatibility_matrix(),
+        }
+
+    @app.get("/api/vyrola/multilingual/{lang}")
+    def multilingual_bundle(lang: str) -> dict:
+        from mmv.vyrola.multilingual import load_locale_bundle
+        return load_locale_bundle(lang)
