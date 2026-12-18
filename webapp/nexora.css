@@ -2489,6 +2489,46 @@ html, body {
 html[dir="rtl"] .nx-app { direction: rtl; }
 html[dir="rtl"] .nx-crumb-sep { transform: scaleX(-1); display: inline-block; }
 
+/* Lot A — Ultra Turbo UI controls (references, inspection, 5 language layers, draft options) */
+.nx-ultra-opts {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin: 10px 0;
+  border-radius: 10px; border: 1px solid rgba(168, 85, 247, 0.28);
+  background: rgba(18, 12, 32, 0.55); font-size: 12.5px;
+}
+.nx-lang-sep { height: 1px; background: rgba(148, 163, 184, 0.2); margin: 4px 0; }
+.nx-ref-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.nx-ref-tab {
+  background: rgba(30, 41, 59, 0.7); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 999px; padding: 4px 10px; font-size: 11.5px; cursor: pointer;
+}
+.nx-ref-tab.is-active { background: rgba(168, 85, 247, 0.28); border-color: #a855f7; color: #f8fafc; font-weight: 700; }
+.nx-ref-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; margin-top: 10px; }
+.nx-ref-card {
+  background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+}
+.nx-ref-card img { width: 100%; height: 100px; object-fit: cover; border-radius: 6px; background: #090d16; }
+.nx-ref-swatches { display: flex; gap: 4px; flex-wrap: wrap; }
+.nx-ref-swatches i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.25); display: inline-block; }
+.nx-ref-form {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px;
+  padding: 10px; border-radius: 10px; border: 1px solid rgba(0, 217, 255, 0.24);
+  background: rgba(10, 18, 34, 0.7); margin-bottom: 10px;
+}
+.nx-inspect-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 300px; overflow-y: auto; }
+.nx-inspect-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.75); font-size: 12.5px;
+}
+.nx-inspect-row.is-approved { border-color: rgba(0, 229, 160, 0.55); }
+.nx-inspect-row.is-regen { border-color: rgba(255, 0, 60, 0.6); }
+.nx-layer-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 12px 0; }
+.nx-layer-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nx-layer-row label { font-size: 13px; color: #e2e8f0; min-width: 170px; }
+.nx-layer-row select { flex: 1; }
+.nx-live-thumb video { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.35); display: block; background: #000; }
+
 @media (prefers-reduced-motion: reduce) {
   .nx-app, .nx-app *, .nx-prog-bar.is-indet::after {
     transition-duration: 0.01ms !important;

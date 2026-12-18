@@ -1654,7 +1654,8 @@ async function refreshValidationPane() {
   if (!resBox) return;
   resBox.innerHTML = `<h3>${fr() ? "Ressources & estimation" : "Resources & estimation"}</h3><p class="nx-muted">${fr() ? "Vérification locale…" : "Checking local hardware…"}</p>`;
   try {
-    const [hw, prof, plan, fmPlan] = await Promise.all([
+    const totalDur = scenes.reduce((acc, s) => acc + Number(s.duration || 4), 0) || 15;
+    const [hw, prof, plan, fmPlan, smartPlan, encInfo] = await Promise.all([
       api("/api/vyrola/hardware").then(r => r.json()).catch(() => ({})),
       api("/api/vyrola/performance/profile").then(r => r.json()).catch(() => ({ buckets: {} })),
       api("/api/vyrola/hybrid/plan", {
@@ -1665,8 +1666,18 @@ async function refreshValidationPane() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode, aspect: format, resolution, seconds: scenes[0]?.duration || 2.5 }),
       }).then(r => r.json()).catch(() => null),
+      api("/api/vyrola/smart-pipeline", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode, duration_seconds: totalDur, aspect: format,
+          has_reference_images: Boolean(state.images && state.images.length),
+          require_continuity: Boolean(state.images && state.images.length),
+        }),
+      }).then(r => r.json()).catch(() => null),
+      api("/api/vyrola/export/encoders").then(r => r.json()).catch(() => null),
     ]);
     state.hybridPlan = plan;
+    state.smartPipeline = smartPlan;
     const eng = $("#nx-engine")?.value || "auto";
     const buckets = Object.values(prof.buckets || {});
     const match = buckets.find(b => b.engine === eng || (eng === "auto" && b.summary?.wall_clock_seconds?.median));
@@ -1686,11 +1697,19 @@ async function refreshValidationPane() {
     const adjHtml = (adjList && adjList.length)
       ? `<p style="color:#BAE6FD;font-size:12px"><b>${fr() ? "Adaptation automatique" : "Auto-adaptation"} :</b> ${esc(adjList.join(" "))}</p>`
       : "";
+    const smartHtml = smartPlan
+      ? `<p style="font-size:12px"><b>MAGIC SMART AI :</b> ${esc(smartPlan.hardware_tier || "auto")} · ${esc(smartPlan.video_engine || "ffmpeg_motion")} (${smartPlan.is_ai_video ? (fr() ? "vidéo IA" : "AI video") : (fr() ? "animation FFmpeg" : "FFmpeg anim")}) · DAG GPU:${esc(smartPlan.budgets?.gpu_slots ?? 1)} / CPU:${esc(smartPlan.budgets?.cpu_slots ?? 2)}${smartPlan.native_resolution_locked ? ` · ${fr() ? "résolution native verrouillée" : "native res locked"}` : ""}</p>`
+      : "";
+    const encHtml = encInfo
+      ? `<p style="font-size:12px"><b>${fr() ? "Encodeur vidéo détecté" : "Detected video encoder"} :</b> ${esc(encInfo.preferred_h264 || "libx264")}${encInfo.preferred_h264 && encInfo.preferred_h264 !== "libx264" ? ` (${fr() ? "repli libx264 auto" : "auto libx264 fallback"})` : ""}</p>`
+      : "";
     resBox.innerHTML = `
       <h3>${fr() ? "Ressources & estimation" : "Resources & estimation"}</h3>
       <p><b>${fr() ? "Matériel détecté" : "Detected hardware"} :</b> ${memLabel} · ${fr() ? "Disque libre" : "Free disk"} : ${esc(hw.disk_free_gb ?? "—")} Go</p>
       ${mpNote}
       <p><b>${fr() ? "Répartition" : "Breakdown"} :</b> ${plan ? `${plan.ai_video_scenes} ${fr() ? "scène(s) vidéo IA" : "AI video scene(s)"} · ${plan.non_ai_scenes} ${fr() ? "animation caméra / montage (pas IA)" : "camera animation (not AI)"}` : "—"}</p>
+      ${smartHtml}
+      ${encHtml}
       ${adjHtml}
       <p><b>${fr() ? "Temps estimé" : "Estimated time"} :</b> ${esc(etaText)}</p>
       <p><b>${fr() ? "État" : "Status"} :</b> ${esc(fr() ? readiness.labelFr : readiness.labelEn)}${readiness.reasonFr ? ` — ${esc(readiness.reasonFr)}` : ""}</p>
@@ -1762,6 +1781,13 @@ function renderRenders() {
     rerun.type = "button"; rerun.textContent = fr() ? "Relancer cette scène" : "Render scene";
     rerun.onclick = () => renderSingleScene(sc);
     btns.append(rerun);
+    if (out) {
+      const refBtn = document.createElement("button");
+      refBtn.type = "button";
+      refBtn.textContent = out.isDraft ? (fr() ? "Raffiner (natif)" : "Refine (native)") : (fr() ? "Raffiner" : "Refine");
+      refBtn.onclick = () => refineProjectScenes([sc.scene_id || `sc-${String(sc.index + 1).padStart(3, "0")}`]);
+      btns.append(refBtn);
+    }
     card.append(btns);
     box.append(card);
   }
@@ -1956,6 +1982,15 @@ async function renderAllScenes() {
     } catch {}
   }, 1500);
 
+  const draftMode = Boolean($("#nx-draft-mode")?.checked);
+  const duckMusic = Boolean($("#nx-duck-music")?.checked);
+  const useHw = Boolean($("#nx-export-hw")?.checked ?? true);
+  const { width, height, format, resolution } = currentDimensions();
+  const quality = $("#nx-quality")?.value || "balanced";
+  const fps = Number($("#nx-fps")?.value || 24);
+  const seed = Number($("#nx-seed")?.value || 42);
+  const engineOptions = collectEngineOptions();
+
   await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}/sync`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ scenes }),
@@ -1971,36 +2006,158 @@ async function renderAllScenes() {
       body: JSON.stringify({ prompts: scenes.map(s => s.prompt || s.action || "").filter(Boolean), mode }),
     }).catch(() => {});
   }
+  // Optional non-blocking mflux prompt pre-encode (no-op / skipped cleanly when mflux absent).
+  const promptsList = scenes.map(s => s.prompt || s.action || "").filter(Boolean);
+  if (promptsList.length >= 2) {
+    api("/api/vyrola/image-engine/preencode", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompts: promptsList, mode: draftMode ? "express" : mode }),
+    }).catch(() => {});
+  }
 
-  const q = await refreshQueueStatus();
-  const doneSet = new Set((q?.jobs || []).filter(j => j.state === "done" && j.output).map(j => j.scene_index));
-  doneNow = doneSet.size;
-  let okCount = doneSet.size;
-
-  try {
-    for (const sc of scenes) {
-      if (state.cancelled || state.paused) break;
-      if (doneSet.has(sc.index)) continue;
-      stageLabel = fr() ? `Traitement scène ${sc.index + 1} sur ${scenes.length}…` : `Processing scene ${sc.index + 1} of ${scenes.length}…`;
-      const planEntry = (state.hybridPlan?.scenes || []).find(p => p.scene_index === sc.index);
-      refreshLivePills("scenes", { isAi: Boolean(planEntry?.is_ai || (engine !== "ffmpeg_motion" && engine !== "auto")) });
-      tick();
-      try {
-        const result = await renderSingleScene(sc);
-        okCount++; doneNow = okCount;
-        status(fr() ? (result.camera_animation_warning_fr || result.message_fr || `Scène ${sc.index + 1} prête.`) : (result.message_en || `Scene ${sc.index + 1} ready.`), 4);
-      } catch (err) {
-        status(String(err?.message || err), 4);
-        refreshLivePills("", { errorStage: "scenes" });
+  // Build optional audio tracks & subtitles so the parallel DAG assembles cleanly in 1 flow.
+  const tracks = [];
+  if (state.song && $("#nx-music")?.value !== "none") {
+    tracks.push({ path: `uploads/${state.song}`, kind: "music", volume: 0.7 });
+  }
+  const narLang = $("#nx-narration")?.value || "none";
+  const effNarLang = narLang !== "none" ? (state.langLayers?.narration || narLang) : "none";
+  if (effNarLang !== "none") {
+    const voiceInfo = await api("/api/vyrola/voice").then(r => r.json()).catch(() => ({ available: false }));
+    if (voiceInfo.available) {
+      const script = scenes.map(s => s.narration || s.action || "").filter(Boolean).join(". ");
+      if (script) {
+        const spoken = await api("/api/vyrola/voice/speak", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: script.slice(0, 4500), lang: effNarLang }),
+        }).then(r => r.json()).catch(() => null);
+        if (spoken?.file) {
+          state.narrationFile = spoken.file;
+          tracks.push({ path: `vyrola/narration/${spoken.file}`, kind: "voice", volume: 1.0 });
+        }
       }
-      await refreshQueueStatus();
     }
-    if (okCount === scenes.length && !state.cancelled && !state.paused) {
-      stageLabel = fr() ? "Montage automatique en cours…" : "Running automatic montage…";
-      refreshLivePills("montage");
-      tick();
-      await assembleMontage();
+  }
+  const subtitles = [];
+  if ($("#nx-subtitles")?.value === "on") {
+    for (const sc of scenes) {
+      const line = (sc.narration || sc.lyrics_excerpt || sc.action || "").trim();
+      if (line) subtitles.push({ start: sc.start_second || 0, end: sc.end_second || 4, text: line });
     }
+  }
+
+  const dagScenes = scenes.map(sc => {
+    const imgRec = imageRecordFor(sc) || (state.images.length ? state.images[sc.index % state.images.length] : null);
+    return {
+      index: sc.index,
+      scene_id: sc.scene_id || `sc-${String(sc.index + 1).padStart(3, "0")}`,
+      title: sc.title || sc.action || `Scène ${sc.number || sc.index + 1}`,
+      prompt: sc.prompt || sc.action || "",
+      action: sc.action || "",
+      narration: sc.narration || "",
+      motion: sc.motion || sc.camera || "gentle drift",
+      seconds: Math.max(0.5, Math.min(30, Number(sc.duration || 4))),
+      image_file: imgRec ? imgRec.file : "",
+      engine,
+    };
+  });
+
+  const seenDone = new Set();
+  try {
+    stageLabel = fr()
+      ? (draftMode ? "Lancement DAG parallèle (mode brouillon)…" : "Lancement DAG parallèle…")
+      : (draftMode ? "Starting parallel DAG (draft mode)…" : "Starting parallel DAG…");
+    refreshLivePills("scenes");
+    tick();
+    const startRes = await api(`/api/vyrola/parallel/${encodeURIComponent(state.projectId)}/run`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: state.projectTitle || state.projectId,
+        mode, draft_mode: draftMode, aspect: format,
+        width: draftMode ? Math.min(width, 640) : width,
+        height: draftMode ? Math.min(height, 360) : height,
+        resolution: resolution || "auto", fps, engine, quality, seed,
+        engine_options: engineOptions,
+        needs_images: false, needs_video: true, include_final_assembly: true,
+        audio_tracks: tracks, subtitles, duck_music: duckMusic, hardware: useHw,
+        fit: $("#nx-export-fit")?.value || "pad",
+        credits_text: state.projectTitle || "",
+        scenes: dagScenes,
+      }),
+    }).then(r => r.json());
+    if (!startRes.started && !startRes.already_running) {
+      throw new Error(startRes.detail || (fr() ? "Impossible de démarrer le moteur parallèle." : "Failed to start parallel engine."));
+    }
+    await refreshLiveProduction();
+
+    while (!state.cancelled && !state.paused) {
+      await new Promise(res => setTimeout(res, 900));
+      const [pg, liveRes] = await Promise.all([
+        api(`/api/vyrola/parallel/${encodeURIComponent(state.projectId)}`).then(r => r.json()).catch(() => null),
+        api(`/api/vyrola/live/${encodeURIComponent(state.projectId)}`).then(r => r.json()).catch(() => null),
+      ]);
+      if (liveRes?.job) renderLiveProduction({ active: liveRes.job.active, job: liveRes.job });
+      const sum = pg?.summary;
+      const nodes = pg?.dag?.nodes || {};
+      if (sum) {
+        const vidStage = sum.by_stage?.video || { done: 0, total: scenes.length };
+        doneNow = Number(vidStage.done || 0);
+        const pct = Math.min(100, Math.round(Number(sum.progress || 0) * 100));
+        const fill = $("#nx-prog-fill");
+        if (fill) fill.style.width = `${pct}%`;
+        if (pct > 0) progBar?.classList.remove("is-indet");
+        if (liveRes?.job?.eta_reliable && typeof liveRes.job.eta_s === "number") {
+          etaLabel = fmtClock(liveRes.job.eta_s);
+        } else {
+          etaLabel = fr() ? "estimation en cours…" : "estimating…";
+        }
+        stageLabel = (sum.by_stage?.assemble?.running || sum.by_stage?.chapter?.running)
+          ? (fr() ? "Assemblage automatique (stream-copy si compatible)…" : "Assembling automatically (stream-copy if compatible)…")
+          : (fr() ? `Rendu DAG parallèle : ${doneNow}/${scenes.length} scène(s)…` : `Parallel DAG render: ${doneNow}/${scenes.length} scene(s)…`);
+        tick();
+
+        let addedAny = false;
+        for (const sc of dagScenes) {
+          const vn = nodes[`video:${sc.scene_id}`];
+          if (vn && vn.state === "done" && !seenDone.has(sc.scene_id)) {
+            seenDone.add(sc.scene_id);
+            const url = vn.meta?.preview_url || (vn.meta?.relative_output ? `/api/vyrola/renders/${encodeURIComponent(basename(vn.meta.relative_output))}` : "");
+            if (url) {
+              const isAi = Boolean(vn.meta?.is_ai_video);
+              state.sceneOutputs[String(sc.index)] = { url, isAi, isDraft: draftMode, resolution: `${width}x${height}` };
+              state.activePreviewKey = String(sc.index);
+              loadPreviewVideo(url, isAi ? "VIDÉO IA" : (draftMode ? "BROUILLON · PAS IA" : "CAMÉRA · PAS IA"), sc.title, { isAi });
+              refreshSceneSwitcher(String(sc.index));
+              addedAny = true;
+            }
+          }
+        }
+        if (addedAny) { renderRenders(); refreshQueueStatus(); }
+      }
+      if (!pg?.running && sum && ["done", "failed", "partial_failed", "cancelled"].includes(sum.status)) {
+        if (sum.status === "done") {
+          const finalName = `${state.projectId}-montage.mp4`;
+          const finalUrl = `/api/vyrola/exports/${encodeURIComponent(finalName)}`;
+          state.lastExport = finalName;
+          loadPreviewVideo(finalUrl, `FINAL ${format}`, state.projectTitle || finalName, { isFinal: true });
+          refreshSceneSwitcher("final");
+          const dl = $("#nx-download-mp4");
+          if (dl) { dl.hidden = false; dl.href = `${finalUrl}?download=true`; dl.setAttribute("download", finalName); }
+          const copied = Boolean(nodes["assemble:final"]?.meta?.stream_copied);
+          notify(fr()
+            ? `Vidéo prête${draftMode ? " (brouillon — raffinez les scènes validées)" : ""}${copied ? " · assemblage sans ré-encodage" : ""}.`
+            : `Video ready${draftMode ? " (draft — refine approved scenes)" : ""}${copied ? " · lossless stream-copy" : ""}.`);
+          saveProject(false);
+        } else if (sum.status === "partial_failed" || sum.status === "failed") {
+          notify(fr() ? "Certaines scènes ont échoué. Les scènes terminées sont conservées." : "Some scenes failed. Completed scenes are preserved.");
+          refreshLivePills("", { errorStage: "scenes" });
+        }
+        break;
+      }
+    }
+  } catch (err) {
+    notify(String(err?.message || err));
+    refreshLivePills("", { errorStage: "scenes" });
   } finally {
     clearInterval(state.elapsedTimer);
     clearInterval(state.progressTimer);
@@ -2016,6 +2173,8 @@ async function renderAllScenes() {
       : (fr() ? `Terminé (${doneNow}/${scenes.length})` : `Completed (${doneNow}/${scenes.length})`);
     tick();
     refreshLivePills("");
+    refreshLiveProduction();
+    refreshQueueStatus();
     updateSystemPill();
   }
 }
@@ -2057,6 +2216,7 @@ async function assembleMontage() {
     }
 
     const { width, height, format, resolution } = currentDimensions();
+    const mode = $("#nx-mode")?.value || "auto";
     status(fr() ? "Assemblage de la vidéo finale…" : "Assembling final video…", 4);
     const result = await api("/api/vyrola/montage", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -2065,6 +2225,9 @@ async function assembleMontage() {
         fade_in: 0.3, fade_out: 0.8, width, height,
         fit: $("#nx-export-fit")?.value || "pad",
         credits_text: state.projectTitle || "",
+        duck_music: Boolean($("#nx-duck-music")?.checked),
+        hardware: Boolean($("#nx-export-hw")?.checked ?? true),
+        quality_mode: mode,
       }),
     }).then(r => r.json());
 
@@ -2090,7 +2253,8 @@ async function assembleMontage() {
       dlMus.hidden = !state.song;
       if (state.song) dlMus.href = `/api/uploads/song/${encodeURIComponent(state.song)}`;
     }
-    status(fr() ? `Montage vérifié : ${result.output} (${fmtBytes(result.bytes)}, ${resolution})` : `Verified montage: ${result.output} (${fmtBytes(result.bytes)})`, 4);
+    const copyTag = result.stream_copied ? (fr() ? " · sans ré-encodage" : " · stream-copy") : (result.encoder ? ` · ${result.encoder}` : "");
+    status(fr() ? `Montage vérifié : ${result.output} (${fmtBytes(result.bytes)}, ${resolution}${copyTag})` : `Verified montage: ${result.output} (${fmtBytes(result.bytes)}${copyTag})`, 4);
     notify(fr() ? "Vidéo finale prête et vérifiée." : "Final video ready and verified.");
     refreshLivePills("");
     saveProject(false);
@@ -2183,12 +2347,19 @@ async function generateEditorialCopy({ force = false } = {}) {
   const brief = ($("#nx-prompt-text")?.value || "").trim();
   const title = state.projectTitle || state.scenario?.title || "";
   const platform = $("#nx-publish-platform")?.value || "youtube";
-  const language = $("#nx-content-lang")?.value || state.contentLang || lang();
+  const language = state.langLayers?.content || $("#nx-content-lang")?.value || state.contentLang || lang();
+  const descriptionLanguage = state.langLayers?.descriptions || language;
+  const hashtagLanguage = state.langLayers?.hashtags || language;
   if (!brief && !title) return;
   try {
     const res = await api("/api/vyrola/publish-copy", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ brief, title, platform, language, use_ollama: true }),
+      body: JSON.stringify({
+        brief, title, platform, language,
+        description_language: descriptionLanguage,
+        hashtag_language: hashtagLanguage,
+        use_ollama: true,
+      }),
     }).then(r => r.json());
     if (titleEl && (force || !titleEl.value.trim())) titleEl.value = res.title || "";
     if (descEl && (force || !descEl.value.trim())) descEl.value = res.description || "";
@@ -2245,51 +2416,83 @@ async function runBatchExport() {
   const fit = $("#nx-export-fit")?.value || "pad";
   const fps = Number($("#nx-fps")?.value || 24);
   const watermark = readWatermarkConfig();
+  const singlePass = Boolean($("#nx-export-single-pass")?.checked ?? true);
+  const useHw = Boolean($("#nx-export-hw")?.checked ?? true);
+  const qualityMode = $("#nx-mode")?.value || "balanced";
   const btn = $("#nx-export-run");
   if (btn) btn.disabled = true;
   if (resBox) resBox.innerHTML = "";
-  if (stBox) stBox.textContent = fr() ? `Export de ${ratios.length} format(s)…` : `Exporting ${ratios.length} format(s)…`;
+  if (stBox) stBox.textContent = fr()
+    ? `Export de ${ratios.length} format(s)${singlePass && ratios.length >= 2 ? " (1 passe)" : ""}…`
+    : `Exporting ${ratios.length} format(s)${singlePass && ratios.length >= 2 ? " (single pass)" : ""}…`;
 
   let ok = 0;
-  for (const ratio of ratios) {
+  const verifyAndRenderExport = async (ratio, out) => {
+    if (!out || !out.ran || !(out.bytes > 0) || !out.download_url) {
+      throw new Error(fr() ? "Fichier d'export vide ou non vérifié." : "Export file empty or unverified.");
+    }
+    const probe = await fetch(out.download_url, { headers: { Range: "bytes=0-0" } });
+    if (!probe.ok && probe.status !== 206) throw new Error(`HTTP ${probe.status}`);
+    ok++;
+    let savedLocal = "";
+    if (state.exportDirHandle) {
+      try {
+        const blob = await fetch(out.download_url).then(r => r.blob());
+        const fh = await state.exportDirHandle.getFileHandle(out.output, { create: true });
+        const writable = await fh.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        savedLocal = ` · ${fr() ? "copié dans" : "saved to"} ${state.exportDirHandle.name}/`;
+      } catch {}
+    }
+    const kindNote = fr() ? (out.label_fr || out.target_resolution) : (out.label_en || out.target_resolution);
+    const encNote = out.encoder ? ` · ${out.encoder}` : "";
+    resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar">
+      <span><b>${esc(ratio)}</b> · ${esc(kindNote)} · ${esc(fmtBytes(out.bytes))}${esc(encNote)}${esc(savedLocal)}</span>
+      <a class="nx-download-btn" href="${esc(out.download_url)}" download="${esc(out.output)}">${fr() ? "Télécharger" : "Download"}</a>
+    </div>`);
+  };
+
+  if (singlePass && ratios.length >= 2) {
     try {
-      const out = await api("/api/vyrola/export", {
+      const bundle = await api("/api/vyrola/export/batch", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           source: `vyrola/exports/${state.lastExport}`,
-          aspect: ratio, quality, fit, fps, attested: true, dry_run: false,
-          allow_partial: allowPartial,
-          expected_scenes: expectedScenes || null,
-          rendered_scenes: renderedScenes || null,
+          attested: true, dry_run: false, single_pass: true,
+          hardware: useHw, quality_mode: qualityMode,
+          fast_preset: qualityMode !== "cinema",
           watermark,
+          specs: ratios.map(r => ({ aspect: r, quality, fit, fps })),
         }),
       }).then(r => r.json());
-      // Verify file exists and is actually readable on disk before announcing ready (§18)
-      if (!out.ran || !(out.bytes > 0) || !out.download_url) {
-        throw new Error(fr() ? "Fichier d'export vide ou non vérifié." : "Export file empty or unverified.");
+      for (const out of (bundle.outputs || [])) {
+        try { await verifyAndRenderExport(out.aspect || "?", out); }
+        catch (err) {
+          resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar"><span><b>${esc(out.aspect || "?")}</b> — ${esc(err?.message || err)}</span></div>`);
+        }
       }
-      const probe = await fetch(out.download_url, { headers: { Range: "bytes=0-0" } });
-      if (!probe.ok && probe.status !== 206) throw new Error(`HTTP ${probe.status}`);
-      ok++;
-
-      let savedLocal = "";
-      if (state.exportDirHandle) {
-        try {
-          const blob = await fetch(out.download_url).then(r => r.blob());
-          const fh = await state.exportDirHandle.getFileHandle(out.output, { create: true });
-          const writable = await fh.createWritable();
-          await writable.write(blob);
-          await writable.close();
-          savedLocal = ` · ${fr() ? "copié dans" : "saved to"} ${state.exportDirHandle.name}/`;
-        } catch {}
-      }
-      const kindNote = fr() ? (out.label_fr || out.target_resolution) : (out.label_en || out.target_resolution);
-      resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar">
-        <span><b>${esc(ratio)}</b> · ${esc(kindNote)} · ${esc(fmtBytes(out.bytes))}${esc(savedLocal)}</span>
-        <a class="nx-download-btn" href="${esc(out.download_url)}" download="${esc(out.output)}">${fr() ? "Télécharger" : "Download"}</a>
-      </div>`);
     } catch (err) {
-      resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar"><span><b>${esc(ratio)}</b> — ${esc(err?.message || err)}</span></div>`);
+      resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar"><span>${esc(err?.message || err)}</span></div>`);
+    }
+  } else {
+    for (const ratio of ratios) {
+      try {
+        const out = await api("/api/vyrola/export", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: `vyrola/exports/${state.lastExport}`,
+            aspect: ratio, quality, fit, fps, attested: true, dry_run: false,
+            allow_partial: allowPartial,
+            expected_scenes: expectedScenes || null,
+            rendered_scenes: renderedScenes || null,
+            watermark,
+          }),
+        }).then(r => r.json());
+        await verifyAndRenderExport(ratio, out);
+      } catch (err) {
+        resBox?.insertAdjacentHTML("beforeend", `<div class="nx-queue-bar"><span><b>${esc(ratio)}</b> — ${esc(err?.message || err)}</span></div>`);
+      }
     }
   }
   if (stBox) stBox.textContent = fr() ? `${ok}/${ratios.length} export(s) vérifié(s).` : `${ok}/${ratios.length} verified export(s).`;
@@ -2628,35 +2831,325 @@ function openModal(kind, opts = {}) {
       modal.querySelectorAll("[data-open-proj]").forEach(b => b.onclick = async () => { await resumeProject(b.dataset.openProj); dismiss(); });
     },
     imagegen: async () => {
-      const st = await api("/api/vyrola/image-gen/status").then(r => r.json());
-      modal.insertAdjacentHTML("beforeend", `<h3>Générateur d'images IA local</h3>
-        <p class="nx-muted">${st.available ? "Moteur local détecté (modèles Apache-2.0 uniquement)." : "Aucun moteur d'image IA local (mflux / ComfyUI) détecté — VYROLA ne fabrique jamais de fausse image à la place."}</p>
-        <textarea id="nx-ig-prompt" rows="3" style="width:100%;margin:10px 0;padding:10px" placeholder="Décrivez l'image clé…">${esc(opts.prompt || "")}</textarea>
-        <div class="nx-queue-actions">
-          <select id="nx-ig-model" class="nx-text-input">
+      const [st, engSt, refsData] = await Promise.all([
+        api("/api/vyrola/image-gen/status").then(r => r.json()),
+        api("/api/vyrola/image-engine/status").then(r => r.json()).catch(() => ({})),
+        api("/api/vyrola/references").then(r => r.json()).catch(() => ({ references: [] })),
+      ]);
+      const imgOpts = (state.images || []).map(im => `<option value="${esc(im.file)}">${esc(im.file)}</option>`).join("");
+      const refOpts = (refsData.references || []).filter(r => r.image_path).map(r =>
+        `<option value="${esc(r.image_path)}">[${esc(r.category)}] ${esc(r.name)}</option>`).join("");
+      const workerUp = Boolean(engSt?.worker?.running);
+      modal.insertAdjacentHTML("beforeend", `<h3>${fr() ? "Générateur d'images IA local (MAGIC IMAGE ENGINE)" : "Local AI image generator (MAGIC IMAGE ENGINE)"}</h3>
+        <p class="nx-muted">${st.available
+          ? (fr() ? `Moteur local détecté (Apache-2.0 uniquement · worker persistant : ${workerUp ? "actif" : "prêt"} · Flux2KVCache OFF par défaut).`
+                  : `Local engine detected (Apache-2.0 only · persistent worker: ${workerUp ? "active" : "ready"} · Flux2KVCache OFF by default).`)
+          : (fr() ? "Aucun moteur d'image IA local (mflux / ComfyUI / sd-cli) détecté — VYROLA ne fabrique jamais de fausse image à la place."
+                  : "No local AI image engine (mflux / ComfyUI / sd-cli) detected — VYROLA never fakes images.")}</p>
+        <textarea data-role="prompt" rows="3" style="width:100%;margin:10px 0;padding:10px" placeholder="Décrivez l'image clé…">${esc(opts.prompt || "")}</textarea>
+        <div class="nx-queue-actions" style="flex-wrap:wrap;gap:8px">
+          <select data-role="model" class="nx-text-input">
             <option value="flux2_klein_4b">FLUX.2 [klein] 4B (Apache-2.0)</option>
             <option value="z_image_turbo">Z-Image-Turbo (Apache-2.0)</option>
           </select>
-          <button type="button" class="nx-btn-primary" id="nx-ig-run" style="padding:8px 14px;font-size:12.5px" ${st.available ? "" : "disabled"}>Générer (hors ligne)</button>
+          <select data-role="mode" class="nx-text-input">
+            <option value="auto">AUTO</option>
+            <option value="express">EXPRESS</option>
+            <option value="turbo">TURBO</option>
+            <option value="premium">PREMIUM (natif verrouillé)</option>
+            <option value="cinema">CINEMA (natif verrouillé)</option>
+          </select>
+          <select data-role="ref" class="nx-text-input">
+            <option value="">${fr() ? "Sans référence (T2I)" : "No reference (T2I)"}</option>
+            ${imgOpts}${refOpts}
+          </select>
+          <label style="display:flex;align-items:center;gap:5px;font-size:12px"><input type="checkbox" data-role="draft"> ${fr() ? "Brouillon rapide" : "Fast draft"}</label>
         </div>
-        <p id="nx-ig-status" class="nx-muted" style="margin-top:8px"></p>`);
-      modal.querySelector("#nx-ig-run")?.addEventListener("click", async () => {
-        const out = modal.querySelector("#nx-ig-status");
-        const p = (modal.querySelector("#nx-ig-prompt")?.value || "").trim();
+        <div class="nx-queue-actions" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+          <button type="button" class="nx-btn-primary" data-role="run" style="padding:8px 14px;font-size:12.5px" ${st.available ? "" : "disabled"}>${fr() ? "Générer (hors ligne)" : "Generate (offline)"}</button>
+          <button type="button" class="nx-btn-secondary" data-role="refine" style="padding:8px 12px;font-size:12px" ${st.available ? "" : "disabled"}>${fr() ? "Raffiner en natif" : "Refine native"}</button>
+          <button type="button" class="nx-btn-ghost" data-role="preencode" style="padding:8px 12px;font-size:12px" ${st.available ? "" : "disabled"}>${fr() ? "Pré-encoder le storyboard" : "Pre-encode storyboard"}</button>
+        </div>
+        <p data-role="status" class="nx-muted" style="margin-top:8px"></p>`);
+      const q = sel => modal.querySelector(`[data-role="${sel}"]`);
+      const runImg = async ({ isRefine = false } = {}) => {
+        const out = q("status");
+        const p = (q("prompt")?.value || "").trim();
         if (!p) return;
-        if (out) out.textContent = "Génération en cours…";
-        const { width, height } = currentDimensions();
-        const r = await api("/api/vyrola/image-gen/generate", {
+        const { width, height, format } = currentDimensions();
+        const mode = q("mode")?.value || "auto";
+        const draft = !isRefine && Boolean(q("draft")?.checked);
+        const refVal = q("ref")?.value || "";
+        if (out) out.textContent = isRefine
+          ? (fr() ? "Raffinage haute fidélité en cours…" : "Refining at native resolution…")
+          : (fr() ? "Génération en cours…" : "Generating…");
+        const url = isRefine ? "/api/vyrola/image-engine/refine" : "/api/vyrola/image-gen/generate";
+        const r = await api(url, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: p, model_id: modal.querySelector("#nx-ig-model")?.value, width: Math.min(width, 1024), height: Math.min(height, 1024), allow_download: false }),
+          body: JSON.stringify({
+            prompt: p, model_id: q("model")?.value || "flux2_klein_4b",
+            mode: isRefine ? (mode === "cinema" ? "cinema" : "premium") : mode,
+            aspect: format, draft,
+            width: Math.min(width, 1024), height: Math.min(height, 1024),
+            reference_image: refVal, allow_download: false,
+          }),
         }).then(x => x.json());
         if (r.ok) {
-          if (out) out.textContent = `Image créée : ${r.file} (${r.render_seconds} s)`;
+          const dt = r.total_s ?? r.render_seconds ?? "?";
+          if (out) out.textContent = `${fr() ? "Image créée" : "Image created"} : ${r.file} (${dt} s${draft ? " · brouillon" : ""}${isRefine ? " · natif" : ""})`;
           await refreshImageLibrary();
-          loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(r.file)}`, "IMAGE IA", r.file);
+          loadPreviewImage(`/api/vyrola/images/file/${encodeURIComponent(r.file)}`, isRefine ? "IMAGE NATIF" : (draft ? "BROUILLON IA" : "IMAGE IA"), r.file);
         } else if (out) {
-          out.textContent = r.message_fr || r.message_en || "Échec";
+          out.textContent = r.message_fr || r.message_en || r.error || "Échec";
         }
+      };
+      q("run")?.addEventListener("click", () => runImg({ isRefine: false }));
+      q("refine")?.addEventListener("click", () => runImg({ isRefine: true }));
+      q("preencode")?.addEventListener("click", async () => {
+        const out = q("status");
+        const prompts = (state.scenario?.scenes || []).map(s => s.prompt || s.action || "").filter(Boolean);
+        if (!prompts.length) {
+          const cur = (q("prompt")?.value || "").trim();
+          if (cur) prompts.push(cur);
+        }
+        if (!prompts.length) return;
+        if (out) out.textContent = fr() ? `Pré-encodage de ${prompts.length} prompt(s)…` : `Pre-encoding ${prompts.length} prompt(s)…`;
+        const r = await api("/api/vyrola/image-engine/preencode", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompts, mode: q("mode")?.value || "auto" }),
+        }).then(x => x.json());
+        if (out) out.textContent = r.skipped
+          ? (fr() ? `Ignoré : ${r.reason}` : `Skipped: ${r.reason}`)
+          : (fr() ? `Pré-encodés : ${r.encoded} · cache : ${r.cache_hits} (${r.elapsed_s} s)` : `Encoded: ${r.encoded} · cached: ${r.cache_hits} (${r.elapsed_s} s)`);
+      });
+    },
+    references: async () => {
+      const catLabelsFr = {
+        character: "Personnage", face: "Visage", clothes: "Vêtements", animal: "Animal",
+        vehicle: "Véhicule", product: "Produit", object: "Objet", decor: "Décor",
+        lighting: "Lumière", palette: "Couleurs", motion: "Mouvement",
+      };
+      let activeCat = "all";
+      const pid = state.projectId || "global";
+      modal.insertAdjacentHTML("beforeend", `<h3>${fr() ? "Bibliothèque de références (11 catégories)" : "Reference library (11 categories)"}</h3>
+        <p class="nx-muted">${fr() ? "Verrouillez vos visuels clés (visages, tenues, produits, véhicules, décors, lumières) pour maintenir la continuité entre les scènes." : "Lock key visuals (faces, outfits, products, vehicles, sets, lighting) to keep continuity across scenes."}</p>
+        <form data-role="form" class="nx-ref-form">
+          <input type="text" data-role="name" class="nx-text-input" placeholder="${fr() ? "Nom (ex. Veste rouge)" : "Name"}" required>
+          <select data-role="cat" class="nx-text-input"></select>
+          <input type="text" data-role="desc" class="nx-text-input" placeholder="${fr() ? "Description courte" : "Short description"}">
+          <input type="file" data-role="file" accept="image/png,image/jpeg,image/webp">
+          <button type="submit" class="nx-btn-primary" style="padding:7px 12px;font-size:12px">${fr() ? "Ajouter" : "Add"}</button>
+        </form>
+        <div data-role="tabs" class="nx-ref-tabs"></div>
+        <div data-role="grid" class="nx-ref-grid"><p class="nx-muted">${fr() ? "Chargement…" : "Loading…"}</p></div>`);
+      const q = sel => modal.querySelector(`[data-role="${sel}"]`);
+      const loadRefs = async () => {
+        const data = await api("/api/vyrola/references").then(r => r.json());
+        const cats = data.categories || Object.keys(catLabelsFr);
+        const sel = q("cat");
+        if (sel && !sel.options.length) {
+          sel.innerHTML = cats.map(c => `<option value="${esc(c)}">${esc(fr() ? (catLabelsFr[c] || c) : c)}</option>`).join("");
+        }
+        const tabs = q("tabs");
+        if (tabs) {
+          tabs.innerHTML = [`<button type="button" class="nx-ref-tab${activeCat === "all" ? " is-active" : ""}" data-cat="all">${fr() ? "Toutes" : "All"} (${(data.references || []).length})</button>`]
+            .concat(cats.map(c => {
+              const cnt = (data.references || []).filter(r => r.category === c).length;
+              return `<button type="button" class="nx-ref-tab${activeCat === c ? " is-active" : ""}" data-cat="${esc(c)}">${esc(fr() ? (catLabelsFr[c] || c) : c)} (${cnt})</button>`;
+            })).join("");
+          tabs.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { activeCat = b.dataset.cat; loadRefs(); });
+        }
+        const items = (data.references || []).filter(r => activeCat === "all" || r.category === activeCat);
+        const grid = q("grid");
+        if (!grid) return;
+        if (!items.length) {
+          grid.innerHTML = `<p class="nx-muted">${fr() ? "Aucune référence dans cette catégorie." : "No references in this category."}</p>`;
+          return;
+        }
+        grid.innerHTML = items.map(r => {
+          const sw = (r.palette_hex || []).slice(0, 5).map(h => `<i style="background:${esc(h)}" title="${esc(h)}"></i>`).join("");
+          return `<div class="nx-ref-card">
+            ${r.image_url ? `<img src="${esc(r.image_url)}" alt="${esc(r.name)}">` : ""}
+            <b>${esc(r.name)}</b>
+            <small class="nx-muted">${esc(fr() ? (catLabelsFr[r.category] || r.category) : r.category)}</small>
+            ${r.description ? `<span>${esc(r.description)}</span>` : ""}
+            ${sw ? `<div class="nx-ref-swatches">${sw}</div>` : ""}
+            <button type="button" class="nx-btn-ghost nx-btn-xs" data-del-ref="${esc(r.id)}">${fr() ? "Supprimer" : "Delete"}</button>
+          </div>`;
+        }).join("");
+        grid.querySelectorAll("[data-del-ref]").forEach(b => b.onclick = async () => {
+          await api(`/api/vyrola/references/${encodeURIComponent(b.dataset.delRef)}`, { method: "DELETE" });
+          loadRefs();
+        });
+      };
+      q("form")?.addEventListener("submit", async e => {
+        e.preventDefault();
+        const fd = new FormData();
+        fd.append("name", (q("name")?.value || "").trim());
+        fd.append("category", q("cat")?.value || "object");
+        fd.append("project_id", pid);
+        fd.append("description", (q("desc")?.value || "").trim());
+        fd.append("locked", "true");
+        const f = q("file")?.files?.[0];
+        if (f) fd.append("file", f);
+        const res = await api("/api/vyrola/references/upload", { method: "POST", body: fd }).then(r => r.json());
+        if (res.ok) {
+          q("form").reset();
+          loadRefs();
+          notify(fr() ? "Référence ajoutée." : "Reference added.");
+        } else {
+          notify(res.detail || (fr() ? "Erreur lors de l'ajout." : "Upload failed."));
+        }
+      });
+      await loadRefs();
+    },
+    continuity: async () => {
+      const pid = state.projectId || "project";
+      const scenes = state.scenario?.scenes || [];
+      modal.insertAdjacentHTML("beforeend", `<h3>${fr() ? "Inspection visuelle de continuité" : "Visual continuity inspection"}</h3>
+        <p class="nx-muted">${fr() ? "Les scores PSNR/SSIM sont uniquement auxiliaires : inspectez visuellement vos personnages, véhicules, produits, textes (ex. SITEVORYX) et décors avant d'approuver." : "PSNR/SSIM scores are auxiliary only: visually inspect characters, vehicles, products, text, and sets before approving."}</p>
+        <div class="nx-queue-actions" style="margin:8px 0">
+          <button type="button" class="nx-btn-primary" data-role="build" style="padding:7px 14px;font-size:12px">${fr() ? "Générer la planche d'inspection (PNG + HTML)" : "Build inspection pack (PNG + HTML)"}</button>
+          <a data-role="open-html" class="nx-download-btn" target="_blank" rel="noopener" hidden>${fr() ? "Ouvrir le rapport HTML" : "Open HTML report"}</a>
+        </div>
+        <div data-role="sheet"></div>
+        <div data-role="list" class="nx-inspect-list"></div>`);
+      const q = sel => modal.querySelector(`[data-role="${sel}"]`);
+      const [refsData, revData] = await Promise.all([
+        api("/api/vyrola/references").then(r => r.json()).catch(() => ({ references: [] })),
+        api(`/api/vyrola/continuity/reviews/${encodeURIComponent(pid)}`).then(r => r.json()).catch(() => ({ reviews: {} })),
+      ]);
+      let reviews = revData.reviews || {};
+      const renderRows = () => {
+        const list = q("list");
+        if (!list) return;
+        if (!scenes.length) {
+          list.innerHTML = `<p class="nx-muted">${fr() ? "Créez d'abord un storyboard pour inspecter vos scènes." : "Create a storyboard first to inspect scenes."}</p>`;
+          return;
+        }
+        list.innerHTML = scenes.map(sc => {
+          const sid = sc.scene_id || `sc-${String(sc.index + 1).padStart(3, "0")}`;
+          const v = reviews[sid]?.verdict || "pending";
+          const cls = v === "approved" ? "is-approved" : (v === "needs_regen" ? "is-regen" : "");
+          return `<div class="nx-inspect-row ${cls}">
+            <span><b>${esc(sid)}</b> · ${esc((sc.title || sc.action || "").slice(0, 80))} <small class="nx-muted">[${esc(v)}]</small></span>
+            <span style="display:flex;gap:6px">
+              <button type="button" class="nx-btn-ghost nx-btn-xs" data-verdict="approved" data-sid="${esc(sid)}">✓ ${fr() ? "Approuver" : "Approve"}</button>
+              <button type="button" class="nx-btn-ghost nx-btn-xs" data-verdict="needs_regen" data-sid="${esc(sid)}">↻ ${fr() ? "À régénérer" : "Needs regen"}</button>
+            </span>
+          </div>`;
+        }).join("");
+        list.querySelectorAll("[data-verdict]").forEach(b => b.onclick = async () => {
+          const sid = b.dataset.sid;
+          const verdict = b.dataset.verdict;
+          const r = await api("/api/vyrola/continuity/review", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ project_id: pid, scene_id: sid, verdict }),
+          }).then(x => x.json());
+          if (r.reviews) reviews = r.reviews;
+          if (verdict === "needs_regen" && state.projectId) {
+            await api(`/api/vyrola/parallel/${encodeURIComponent(state.projectId)}/invalidate/${encodeURIComponent(sid)}`, {
+              method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ include_image: true, include_video: true }),
+            }).catch(() => {});
+          }
+          renderRows();
+        });
+      };
+      q("build")?.addEventListener("click", async () => {
+        const firstRef = (refsData.references || []).find(r => r.image_path);
+        const items = scenes.map(sc => {
+          const sid = sc.scene_id || `sc-${String(sc.index + 1).padStart(3, "0")}`;
+          const imgRec = imageRecordFor(sc);
+          return {
+            scene_id: sid, category: "scene", label: sc.title || sid,
+            reference_image: firstRef ? firstRef.image_path : "",
+            generated_image: imgRec ? imgRec.file : "",
+            prompt: sc.prompt || sc.action || "",
+            verdict: reviews[sid]?.verdict || "pending",
+          };
+        });
+        const pack = await api("/api/vyrola/continuity/inspect-pack", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project_id: pid, title: state.projectTitle || pid, items }),
+        }).then(r => r.json());
+        const link = q("open-html");
+        if (link && pack.html_url) { link.href = pack.html_url; link.hidden = false; }
+        const sheet = q("sheet");
+        if (sheet && pack.sheet_url) {
+          sheet.innerHTML = `<img src="${esc(pack.sheet_url)}?t=${Date.now()}" alt="Planche d'inspection" style="width:100%;max-height:260px;object-fit:contain;border-radius:8px;border:1px solid rgba(148,163,184,0.3);margin-top:6px">`;
+        }
+      });
+      renderRows();
+    },
+    langlayers: async () => {
+      const [layersRes, mlRes] = await Promise.all([
+        api("/api/vyrola/multilingual/layers").then(r => r.json()).catch(() => ({ layers: {} })),
+        api("/api/vyrola/multilingual").then(r => r.json()).catch(() => ({})),
+      ]);
+      const catalog = currentCatalog().length ? currentCatalog()
+        : (mlRes?.audit?.active_languages || ["fr", "en"]).map(c => ({ code: c, native_name: c.toUpperCase() }));
+      const cur = layersRes.layers || {};
+      const rows = [
+        ["ui", fr() ? "Interface (UI)" : "Interface (UI)"],
+        ["content", fr() ? "Contenu / scénario" : "Content / script"],
+        ["narration", fr() ? "Narration / voix off" : "Narration / voiceover"],
+        ["descriptions", fr() ? "Descriptions publication" : "Publish descriptions"],
+        ["hashtags", fr() ? "Hashtags" : "Hashtags"],
+      ];
+      const optsHtml = sel => catalog.map(it =>
+        `<option value="${esc(it.code)}"${it.code === sel ? " selected" : ""}>${esc(it.code.toUpperCase())} — ${esc(it.native_name || it.english_name || it.code)}</option>`).join("");
+      modal.insertAdjacentHTML("beforeend", `<h3>${fr() ? "5 couches de langue indépendantes" : "5 independent language layers"}</h3>
+        <p class="nx-muted">${fr() ? "Choisissez séparément la langue de l'interface, du contenu, de la voix, des descriptions et des hashtags (12 langues vérifiées, RTL automatique pour l'arabe)." : "Configure UI, content, voice, descriptions, and hashtags independently across all 12 verified languages (automatic RTL for Arabic)."}</p>
+        <div class="nx-layer-grid">
+          ${rows.map(([k, lbl]) => `<div class="nx-layer-row"><label>${esc(lbl)}</label><select class="nx-text-input" data-layer="${esc(k)}">${optsHtml(cur[k] || "fr")}</select></div>`).join("")}
+        </div>
+        <div class="nx-queue-actions">
+          <button type="button" class="nx-btn-primary" data-role="save" style="padding:8px 16px;font-size:12.5px">${fr() ? "Enregistrer les 5 couches" : "Save 5 layers"}</button>
+        </div>`);
+      modal.querySelector('[data-role="save"]')?.addEventListener("click", async () => {
+        const payload = {};
+        modal.querySelectorAll("[data-layer]").forEach(s => { payload[s.dataset.layer] = s.value; });
+        const saved = await api("/api/vyrola/multilingual/layers", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ layers: payload }),
+        }).then(r => r.json());
+        state.langLayers = saved.layers || payload;
+        if (state.langLayers.ui && state.langLayers.ui !== (currentLang() || "").slice(0, 2)) {
+          await loadLanguage(state.langLayers.ui);
+        }
+        notify(fr() ? "Couches de langue enregistrées." : "Language layers saved.");
+        dismiss();
+      });
+    },
+    refine: async () => {
+      const scenes = state.scenario?.scenes || [];
+      if (!scenes.length || !state.projectId) {
+        modal.insertAdjacentHTML("beforeend", `<h3>${fr() ? "Raffinage sélectif" : "Selective refine"}</h3><p class="nx-muted">${fr() ? "Aucune scène à raffiner." : "No scenes to refine."}</p>`);
+        return;
+      }
+      modal.insertAdjacentHTML("beforeend", `<h3>${fr() ? "Raffinage sélectif (Brouillon → Natif)" : "Selective refine (Draft → Native)"}</h3>
+        <p class="nx-muted">${fr() ? "Sélectionnez uniquement les scènes validées à relancer en résolution native verrouillée (PREMIUM ou CINEMA)." : "Select only approved scenes to re-render at locked native resolution (PREMIUM or CINEMA)."}</p>
+        <div style="margin:10px 0">
+          <select data-role="mode" class="nx-text-input">
+            <option value="premium">PREMIUM (${fr() ? "résolution native, 512 tokens" : "native res, 512 tokens"})</option>
+            <option value="cinema">CINEMA (${fr() ? "qualité maximale, libx264 logiciel" : "max quality, software libx264"})</option>
+          </select>
+        </div>
+        <div class="nx-inspect-list">
+          ${scenes.map(sc => {
+            const sid = sc.scene_id || `sc-${String(sc.index + 1).padStart(3, "0")}`;
+            return `<label class="nx-inspect-row"><span><input type="checkbox" data-ref-sid="${esc(sid)}" checked> <b>${esc(sid)}</b> · ${esc((sc.title || sc.action || "").slice(0, 70))}</span></label>`;
+          }).join("")}
+        </div>
+        <div class="nx-queue-actions" style="margin-top:10px">
+          <button type="button" class="nx-btn-primary" data-role="go" style="padding:8px 16px;font-size:12.5px">${fr() ? "Raffiner les scènes sélectionnées" : "Refine selected scenes"}</button>
+        </div>`);
+      modal.querySelector('[data-role="go"]')?.addEventListener("click", async () => {
+        const sids = [...modal.querySelectorAll("[data-ref-sid]:checked")].map(c => c.dataset.refSid);
+        if (!sids.length) return;
+        const tMode = modal.querySelector('[data-role="mode"]')?.value || "premium";
+        dismiss();
+        await refineProjectScenes(sids, tMode);
       });
     },
     perf: async () => {
@@ -2872,6 +3365,19 @@ function bind() {
     if (dr) dr.hidden = true;
   });
   $("#nx-live-cancel-btn")?.addEventListener("click", cancelActiveLiveJob);
+  $("#nx-live-inspect-btn")?.addEventListener("click", () => {
+    const dr = $("#nx-live-drawer");
+    if (dr) dr.hidden = true;
+    openModal("continuity");
+  });
+  $("#nx-live-resume-btn")?.addEventListener("click", () => {
+    const dr = $("#nx-live-drawer");
+    if (dr) dr.hidden = true;
+    if (state.projectId) { showStep(4); renderAllScenes(); }
+  });
+  $("#nx-refs-btn")?.addEventListener("click", () => openModal("references"));
+  $("#nx-inspect-btn")?.addEventListener("click", () => openModal("continuity"));
+  $("#nx-refine-btn")?.addEventListener("click", () => openModal("refine"));
   document.addEventListener("click", e => {
     const menu = $("#nx-lang-menu");
     if (menu && !menu.hidden && !menu.contains(e.target) && e.target !== $("#nx-lang-toggle")) {
@@ -3145,6 +3651,9 @@ function bind() {
     clearInterval(state.progressTimer);
     if (state.projectId) {
       try {
+        await api(`/api/vyrola/parallel/${encodeURIComponent(state.projectId)}/cancel`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+        }).catch(() => {});
         const res = await api(`/api/vyrola/queue/${encodeURIComponent(state.projectId)}/cancel`, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({}),
@@ -3152,8 +3661,9 @@ function bind() {
         const stopped = Number(res?.stopped_engine_processes || 0);
         notify(stopped > 0
           ? (fr() ? `Rendu arrêté immédiatement (${stopped} processus moteur stoppé).` : `Render stopped immediately (${stopped} engine process halted).`)
-          : (fr() ? "Annulation demandée : la file a été stoppée." : "Cancellation requested: queue stopped."));
+          : (fr() ? "Annulation demandée : la file et le moteur parallèle ont été stoppés." : "Cancellation requested: queue and parallel engine stopped."));
         refreshQueueStatus();
+        refreshLiveProduction();
         return;
       } catch {}
     }
@@ -3243,6 +3753,19 @@ function toggleLangMenu() {
       await loadLanguage(el.dataset.lang);
     });
   });
+  const sep = document.createElement("div");
+  sep.className = "nx-lang-sep";
+  menu.appendChild(sep);
+  const layersBtn = document.createElement("button");
+  layersBtn.type = "button";
+  layersBtn.className = "nx-lang-opt";
+  layersBtn.textContent = fr() ? "⚙ 5 couches de langue…" : "⚙ 5 language layers…";
+  layersBtn.addEventListener("click", () => {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    openModal("langlayers");
+  });
+  menu.appendChild(layersBtn);
   menu.hidden = false;
   btn.setAttribute("aria-expanded", "true");
 }
@@ -3312,13 +3835,44 @@ function renderLiveProduction(data) {
     const cnt = $(`#nx-live-cnt-${key}`);
     if (cnt) cnt.textContent = `${s.done || 0}/${s.total || 0}`;
   }
+  const resumeBtn = $("#nx-live-resume-btn");
+  if (resumeBtn) {
+    resumeBtn.hidden = !["paused", "partial_failed", "cancelled"].includes(job.status);
+  }
   const prevBox = $("#nx-live-previews");
   if (prevBox && Array.isArray(job.previews)) {
-    prevBox.innerHTML = job.previews.slice(-8).map(p => (
-      p.url
-        ? `<div class="nx-live-thumb"><img src="${esc(p.url)}" alt="${esc(p.label || p.scene_id || "")}"><span>${esc(p.scene_id || "")}</span></div>`
-        : ""
-    )).join("");
+    prevBox.innerHTML = job.previews.slice(-8).map(p => {
+      if (!p.url) return "";
+      const media = p.kind === "video"
+        ? `<video src="${esc(p.url)}" muted playsinline preload="metadata"></video>`
+        : `<img src="${esc(p.url)}" alt="${esc(p.label || p.scene_id || "")}">`;
+      return `<div class="nx-live-thumb">${media}<span>${esc(p.scene_id || p.label || "")}</span></div>`;
+    }).join("");
+  }
+}
+
+async function refineProjectScenes(sceneIds, targetMode = "premium") {
+  if (!state.projectId || !sceneIds || !sceneIds.length) return;
+  try {
+    const r = await api(`/api/vyrola/parallel/${encodeURIComponent(state.projectId)}/refine`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scene_ids: sceneIds, mode: targetMode, include_image: true, include_video: true }),
+    }).then(x => x.json());
+    if (!r.ok) {
+      notify(r.detail || (fr() ? "Raffinage impossible (aucun DAG trouvé pour ce projet)." : "Refine unavailable (no DAG found)."));
+      return;
+    }
+    const draftCb = $("#nx-draft-mode");
+    if (draftCb) draftCb.checked = false;
+    const modeSel = $("#nx-mode");
+    if (modeSel) modeSel.value = targetMode;
+    notify(fr()
+      ? `${sceneIds.length} scène(s) marquée(s) pour raffinage en ${targetMode.toUpperCase()}.`
+      : `${sceneIds.length} scene(s) queued for ${targetMode.toUpperCase()} refine.`);
+    showStep(4);
+    await renderAllScenes();
+  } catch (err) {
+    notify(String(err?.message || err));
   }
 }
 
@@ -3334,6 +3888,7 @@ async function refreshLiveProduction() {
 
 async function cancelActiveLiveJob() {
   if (!_activeLiveJobId) return;
+  state.cancelled = true;
   try {
     await api(`/api/vyrola/live/${encodeURIComponent(_activeLiveJobId)}/cancel`, { method: "POST" });
     await refreshLiveProduction();
@@ -3342,6 +3897,9 @@ async function cancelActiveLiveJob() {
 
 document.addEventListener("DOMContentLoaded", () => {
   initNxHome();
+  api("/api/vyrola/multilingual/layers").then(r => r.json()).then(d => {
+    if (d && d.layers) state.langLayers = d.layers;
+  }).catch(() => {});
   refreshLiveProduction();
   setInterval(refreshLiveProduction, 3_000);
 });

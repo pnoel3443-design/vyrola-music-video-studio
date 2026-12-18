@@ -259,6 +259,8 @@
           <span class="nx-live-kind-badge" id="nx-live-kind-badge" hidden></span>
         </div>
         <div class="nx-live-drawer-actions">
+          <button type="button" class="nx-btn-ghost nx-btn-xs" id="nx-live-inspect-btn">Inspection</button>
+          <button type="button" class="nx-btn-ghost nx-btn-xs" id="nx-live-resume-btn" hidden>Reprendre</button>
           <button type="button" class="nx-btn-ghost nx-btn-xs" id="nx-live-cancel-btn" data-ui="live.cancel">Annuler</button>
           <button type="button" class="nx-btn-ghost nx-btn-xs" id="nx-live-close-btn" data-ui="live.close">Fermer</button>
         </div>
@@ -774,6 +776,16 @@
             <h3>Aperçu du découpage</h3>
             <div class="nx-val-list" id="nx-val-scenes"></div>
           </div>
+          <div class="nx-ultra-opts">
+            <label class="nx-attest-row" style="margin:0">
+              <input type="checkbox" id="nx-draft-mode">
+              <span>Mode brouillon rapide → raffinage sélectif (aperçu léger d'abord, puis raffinez les scènes validées en PREMIUM/CINEMA)</span>
+            </label>
+            <label class="nx-attest-row" style="margin:0">
+              <input type="checkbox" id="nx-duck-music">
+              <span>Baisser automatiquement la musique pendant la voix off (ducking)</span>
+            </label>
+          </div>
           <label class="nx-attest-row">
             <input type="checkbox" id="nx-val-attest">
             <span>Je confirme disposer des droits nécessaires sur les médias importés (images, vidéos, musique, textes).</span>
@@ -799,6 +811,9 @@
               <p>Chaque scène terminée s'affiche immédiatement dans l'aperçu.</p>
             </div>
             <div class="nx-pane-tools">
+              <button type="button" class="nx-btn-ghost" id="nx-refs-btn" title="Bibliothèque de références (11 catégories)">Références</button>
+              <button type="button" class="nx-btn-ghost" id="nx-inspect-btn" title="Pack d'inspection visuelle de continuité">Inspection</button>
+              <button type="button" class="nx-btn-ghost" id="nx-refine-btn" title="Raffiner les scènes sélectionnées en PREMIUM/CINEMA">Raffiner</button>
               <button type="button" class="nx-btn-ghost" id="nx-pause-btn">Pause</button>
               <button type="button" class="nx-btn-ghost" id="nx-cancel-btn">Annuler</button>
               <button type="button" class="nx-btn-ghost" id="nx-retry-btn">Relancer ratées</button>
@@ -868,6 +883,8 @@
                   <option value="4k">4K (2160p)</option>
                 </select>
               </label>
+              <label class="nx-attest-row" style="margin:0"><input type="checkbox" id="nx-export-single-pass" checked><span>1 passe multi-format</span></label>
+              <label class="nx-attest-row" style="margin:0"><input type="checkbox" id="nx-export-hw" checked><span>Encodeur matériel (auto)</span></label>
               <button type="button" class="nx-btn-ghost" id="nx-export-dir-btn" title="Choisir un dossier de destination local (si supporté par le navigateur)">Dossier de destination…</button>
               <span class="nx-muted" id="nx-export-dir-label"></span>
             </div>
