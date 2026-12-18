@@ -2926,6 +2926,26 @@ function openModal(kind, opts = {}) {
           <p class="nx-muted" id="nx-wiz-nv-msg" style="font-size:12px">Chargement du diagnostic plateformes…</p>
           <div id="nx-wiz-compat-table" style="overflow-x:auto;font-size:11.5px;margin-top:6px"></div>
         </div>
+        <div class="nx-wizard-step" id="nx-wiz-cloud-wrap">
+          <h4 data-ui="cloud.title">6. Rendu cloud optionnel (désactivé par défaut)</h4>
+          <p class="nx-muted" style="font-size:12px" data-ui="cloud.subtitle">Mode par défaut : 100 % local. Optionnel : aperçu TURBO local + rendu final PREMIUM sur votre propre GPU RunPod (aucun compte, aucun paiement intégré, application jamais exposée sur Internet).</p>
+          <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin:6px 0">
+            <input type="checkbox" id="nx-cloud-enabled"> <span id="nx-cloud-mode-lbl">100 % local</span>
+          </label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px">
+            <label>URL Pod RunPod<input type="url" id="nx-cloud-url" placeholder="https://xxxx-8000.proxy.runpod.net"></label>
+            <label>GPU cible<select id="nx-cloud-tier">
+              <option value="rtx_4090_24gb">RTX 4090 (24 Go)</option>
+              <option value="a40_48gb">A40 (48 Go)</option>
+              <option value="l40s_48gb">L40S (48 Go)</option>
+              <option value="a100_80gb">A100 (80 Go)</option>
+            </select></label>
+            <label style="grid-column:span 2">Clé API RunPod (stockée localement, jamais affichée ni journalisée)
+              <input type="password" id="nx-cloud-key" autocomplete="off" placeholder="Laisser vide pour ne pas modifier">
+            </label>
+          </div>
+          <p style="margin-top:8px"><button type="button" class="nx-media-btn" id="nx-cloud-save">Enregistrer les réglages cloud</button> <span id="nx-cloud-msg" class="nx-muted" style="font-size:11.5px;margin-left:8px"></span></p>
+        </div>
       `);
       modal.querySelectorAll("[data-confirm-model]").forEach(btn => {
         btn.onclick = async () => {
@@ -2961,6 +2981,36 @@ function openModal(kind, opts = {}) {
             `</table>`;
         }
       }).catch(() => {});
+      api("/api/vyrola/cloud/status").then(r => r.json()).then(cs => {
+        const cb = modal.querySelector("#nx-cloud-enabled");
+        const lbl = modal.querySelector("#nx-cloud-mode-lbl");
+        const url = modal.querySelector("#nx-cloud-url");
+        const tier = modal.querySelector("#nx-cloud-tier");
+        const msg = modal.querySelector("#nx-cloud-msg");
+        if (cb) cb.checked = Boolean(cs?.enabled);
+        if (lbl) lbl.textContent = cs?.label_fr || "100 % local";
+        if (url && cs?.pod_url) url.value = cs.pod_url;
+        if (tier && cs?.gpu_tier) tier.value = cs.gpu_tier;
+        if (msg && cs?.key_configured) msg.textContent = `Clé enregistrée (${cs.key_masked}).`;
+      }).catch(() => {});
+      modal.querySelector("#nx-cloud-save")?.addEventListener("click", async () => {
+        const body = {
+          enabled: Boolean(modal.querySelector("#nx-cloud-enabled")?.checked),
+          pod_url: (modal.querySelector("#nx-cloud-url")?.value || "").trim(),
+          gpu_tier: modal.querySelector("#nx-cloud-tier")?.value || "rtx_4090_24gb",
+        };
+        const rawKey = (modal.querySelector("#nx-cloud-key")?.value || "").trim();
+        if (rawKey) body.api_key = rawKey;
+        const r = await api("/api/vyrola/cloud/settings", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        }).then(x => x.json());
+        const keyIn = modal.querySelector("#nx-cloud-key");
+        if (keyIn) keyIn.value = "";
+        const lbl = modal.querySelector("#nx-cloud-mode-lbl");
+        if (lbl) lbl.textContent = r?.label_fr || "100 % local";
+        const msg = modal.querySelector("#nx-cloud-msg");
+        if (msg) msg.textContent = r?.key_configured ? `Enregistré (${r.key_masked}).` : "Enregistré (100 % local / aucune clé).";
+      });
     },
     models: async () => {
       const data = await api("/api/vyrola/models").then(r => r.json());

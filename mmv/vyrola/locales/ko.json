@@ -372,5 +372,7 @@
   "lora.title": "Vyrola 스타일 (LoRA · 선택)",
   "lora.subtitle": "기본 꺼짐. 자동 다운로드나 학습을 하지 않습니다.",
   "lora.strength": "스타일 강도",
-  "platform.compat_title": "5. 플랫폼 호환성 (Mac / Windows)"
+  "platform.compat_title": "5. 플랫폼 호환성 (Mac / Windows)",
+  "cloud.title": "6. 선택적 클라우드 렌더링(기본 꺼짐)",
+  "cloud.subtitle": "기본 모드: 100% 로컬. 선택: 로컬 TURBO 미리보기 및 본인 RunPod GPU에서 PREMIUM 최종 렌더."
 }

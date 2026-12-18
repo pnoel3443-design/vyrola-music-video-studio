@@ -372,5 +372,7 @@
   "lora.title": "Estilo Vyrola (LoRA · opcional)",
   "lora.subtitle": "Desativado por padrão. Sem downloads ou treinamento automáticos.",
   "lora.strength": "Força do estilo",
-  "platform.compat_title": "5. Compatibilidade de plataformas (Mac / Windows)"
+  "platform.compat_title": "5. Compatibilidade de plataformas (Mac / Windows)",
+  "cloud.title": "6. Renderização na nuvem opcional (desativada)",
+  "cloud.subtitle": "Modo padrão: 100% local. Opcional: prévia TURBO local e final PREMIUM na sua GPU RunPod."
 }

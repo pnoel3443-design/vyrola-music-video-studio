@@ -372,5 +372,7 @@
   "lora.title": "Vyrola-stijl (LoRA · optioneel)",
   "lora.subtitle": "Standaard uit. Geen automatische downloads of training.",
   "lora.strength": "Stijlsterkte",
-  "platform.compat_title": "5. Platformcompatibiliteit (Mac / Windows)"
+  "platform.compat_title": "5. Platformcompatibiliteit (Mac / Windows)",
+  "cloud.title": "6. Optionele cloudrender (standaard uit)",
+  "cloud.subtitle": "Standaardmodus: 100% lokaal. Optioneel: lokale TURBO-voorvertoning en PREMIUM-eindversie op je RunPod-GPU."
 }

@@ -3325,3 +3325,54 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             "nvidia_readiness": evaluate_nvidia_readiness(),
             "path_safety": check_path_safety(store.home),
         }
+
+    # --- Chantier 4: Optional hybrid cloud render (OFF by default, no accounts/payments) ---
+    @app.get("/api/vyrola/cloud/status")
+    def vyrola_cloud_status() -> dict:
+        from mmv.vyrola import cloud_render as cr
+        return cr.get_status(store.home)
+
+    @app.post("/api/vyrola/cloud/settings")
+    def vyrola_cloud_settings(payload: dict) -> dict:
+        from mmv.vyrola import cloud_render as cr
+        try:
+            return cr.update_settings(store.home, payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/vyrola/cloud/estimate")
+    def vyrola_cloud_estimate(payload: dict) -> dict:
+        from mmv.vyrola import cloud_render as cr
+        return cr.estimate_remote_render(
+            scene_count=int(payload.get("scene_count") or 1),
+            seconds_per_scene=float(payload.get("seconds_per_scene") or 5.0),
+            gpu_tier=str(payload.get("gpu_tier") or "rtx_4090_24gb"),
+            include_reference_images=bool(payload.get("include_reference_images", False)),
+        )
+
+    @app.post("/api/vyrola/cloud/jobs")
+    def vyrola_cloud_create_job(payload: dict) -> dict:
+        from mmv.vyrola import cloud_render as cr
+        try:
+            return cr.create_or_resume_job(
+                store.home,
+                project_id=str(payload.get("project_id") or "default"),
+                scene_ids=list(payload.get("scene_ids") or []),
+                completed_scene_ids=list(payload.get("completed_scene_ids") or []),
+                seconds_per_scene=float(payload.get("seconds_per_scene") or 5.0),
+                gpu_tier=payload.get("gpu_tier"),
+                explicit_consent=bool(payload.get("explicit_consent", False)),
+                include_reference_images=bool(payload.get("include_reference_images", False)),
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/vyrola/cloud/jobs/{job_id}/cancel")
+    def vyrola_cloud_cancel_job(job_id: str) -> dict:
+        from mmv.vyrola import cloud_render as cr
+        try:
+            return cr.cancel_job(store.home, job_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -372,5 +372,7 @@
   "lora.title": "نمط Vyrola (LoRA · اختياري)",
   "lora.subtitle": "متوقف افتراضيًا. لا تنزيلات ولا تدريب تلقائي.",
   "lora.strength": "قوة النمط",
-  "platform.compat_title": "5. توافق المنصات (Mac / Windows)"
+  "platform.compat_title": "5. توافق المنصات (Mac / Windows)",
+  "cloud.title": "6. التصيير السحابي الاختياري (متوقف افتراضيًا)",
+  "cloud.subtitle": "الوضع الافتراضي: محلي 100%. اختياري: معاينة TURBO محلية وإخراج PREMIUM على وحدة RunPod الخاصة بك."
 }

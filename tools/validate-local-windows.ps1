@@ -83,7 +83,7 @@ print('NVIDIA:', json.dumps(evaluate_nvidia_readiness(), ensure_ascii=False))
 print('Encodeurs (runtime):', json.dumps(vy_exp.detect_hardware_encoders(refresh=True, verify_runtime=True), ensure_ascii=False))
 print('Chemin:', json.dumps(check_path_safety('.', assume_windows=True), ensure_ascii=False))
 "
-& $Python -m pytest tests/test_vyrola_speed.py tests/test_vyrola_lora.py tests/test_vyrola_platform_compat.py -n 0 -q
+& $Python -m pytest tests/test_vyrola_speed.py tests/test_vyrola_lora.py tests/test_vyrola_platform_compat.py tests/test_vyrola_cloud.py -n 0 -q
 Write-Host "Benchmark A/B vitesse: $Python tools\bench-speed.py --engine auto --runs 3 --out bench-results\bench-speed-windows.json" -ForegroundColor Cyan
 Write-Host "Benchmark 8 scénarios: $Python tools/bench-vyrola-scenarios.py" -ForegroundColor Cyan
 

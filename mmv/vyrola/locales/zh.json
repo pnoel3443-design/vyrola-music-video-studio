@@ -372,5 +372,7 @@
   "lora.title": "Vyrola 风格（LoRA · 可选）",
   "lora.subtitle": "默认关闭。不会自动下载或训练。",
   "lora.strength": "风格强度",
-  "platform.compat_title": "5. 平台兼容性（Mac / Windows）"
+  "platform.compat_title": "5. 平台兼容性（Mac / Windows）",
+  "cloud.title": "6. 可选云端渲染（默认关闭）",
+  "cloud.subtitle": "默认模式：100% 本地。可选：本地 TURBO 预览，并在您自己的 RunPod GPU 上进行 PREMIUM 终渲。"
 }

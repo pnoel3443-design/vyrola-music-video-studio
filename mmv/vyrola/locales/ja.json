@@ -372,5 +372,7 @@
   "lora.title": "Vyrola スタイル（LoRA・任意）",
   "lora.subtitle": "既定でオフ。自動ダウンロードや学習は行いません。",
   "lora.strength": "スタイルの強さ",
-  "platform.compat_title": "5. プラットフォーム互換性（Mac / Windows）"
+  "platform.compat_title": "5. プラットフォーム互換性（Mac / Windows）",
+  "cloud.title": "6. 任意クラウドレンダリング（既定オフ）",
+  "cloud.subtitle": "既定モード：100% ローカル。任意：ローカル TURBO プレビュー＋ご自身の RunPod GPU で PREMIUM 最終書き出し。"
 }
