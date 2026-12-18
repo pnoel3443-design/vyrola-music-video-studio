@@ -346,11 +346,13 @@ def smart_select_pipeline(
     profile: dict | None = None,
     statuses_list: list[dict] | None = None,
     mode: str = "auto",
+    priority: str = "balanced",
     duration_seconds: float = 15.0,
     require_continuity: bool = False,
     require_i2v: bool = False,
     has_reference_images: bool = False,
     aspect: str = "16:9",
+    target_resolution: str = "1080p",
     chip_name: str = "",
     gpu_count: int = 1,
     pressure_level: str = "normal",
@@ -372,7 +374,10 @@ def smart_select_pipeline(
     if norm_mode not in CREATION_MODES:
         norm_mode = "auto"
 
-    need_i2v = bool(require_i2v or (require_continuity and has_reference_images))
+    norm_priority = (priority or "balanced").strip().lower()
+    if norm_priority not in ("speed", "balanced", "quality", "continuity"):
+        norm_priority = "balanced"
+    need_i2v = bool(require_i2v or norm_priority == "continuity" or (require_continuity and has_reference_images))
     video_choice = select_video_engine(
         profile=prof, statuses_list=statuses_list, mode=norm_mode, require_i2v=need_i2v,
     )
@@ -426,14 +431,80 @@ def smart_select_pipeline(
         note_fr = "Animation caméra FFmpeg sur images/cartes (pas de vidéo IA)."
         note_en = "FFmpeg camera motion on stills/cards (NOT AI video)."
 
+    # Live memory pressure / swap / disk snapshot & runtime encoder summary
+    mem_snap: dict = {"level": pressure_level}
+    try:
+        from mmv.nexora import resources as nx_res
+        mp = nx_res.memory_pressure() or {}
+        mem_snap.update(mp)
+    except Exception:                                         # noqa: BLE001
+        pass
+    swap_mb = float(mem_snap.get("swap_used_mb") or 0.0)
+    disk_gb = float(prof.get("disk_free_gb") or 0.0)
+
+    enc_summary: dict = {"preferred_h264": "libx264", "detection_note": "compiled_in_until_runtime_verified"}
+    try:
+        from .. import export as vy_export
+        enc_info = vy_export.detect_hardware_encoders()
+        enc_summary = {
+            "preferred_h264": "libx264" if norm_mode == "cinema" else enc_info.get("preferred_h264", "libx264"),
+            "detection_note": enc_info.get("detection_note", "compiled_in_until_runtime_verified"),
+            "runtime_verified": enc_info.get("runtime_verified", {}),
+        }
+    except Exception:                                         # noqa: BLE001
+        pass
+
+    # Explicit native vs final resolution (never hide upscaling from the user!)
+    native_w = int(img_plan.get("width") or 832)
+    native_h = int(img_plan.get("height") or 480)
+    if chosen_video == "fastmetal":
+        try:
+            from .fastmetal import SUPPORTED_MODELS, resolve_dimensions
+            from .base import GenerationRequest
+            mk = "fastmetal_1_3b" if (norm_priority == "speed" or norm_mode in ("express", "turbo")) and (0 < ram < 20.0) else "fastmetal_5b"
+            native_w, native_h = resolve_dimensions(
+                GenerationRequest(prompt="", aspect=aspect, mode=norm_mode, resolution="auto"),
+                SUPPORTED_MODELS[mk], ram_gb=ram or 16.0, pressure_level=pressure_level,
+            )
+        except Exception:                                     # noqa: BLE001
+            pass
+
+    target_map = {"480p": (854, 480), "720p": (1280, 720), "full_hd": (1920, 1080), "1080p": (1920, 1080), "4k": (3840, 2160)}
+    tw, th = target_map.get((target_resolution or "1080p").strip().lower(), (1920, 1080))
+    if aspect == "9:16":
+        tw, th = th, tw
+    elif aspect == "1:1":
+        tw = th = min(tw, th)
+    elif aspect == "4:5":
+        th = min(tw, th)
+        tw = int(round(th * 4 / 5 / 2) * 2)
+    is_upscaled = (tw * th) > (native_w * native_h)
+    native_res_str = f"{native_w}×{native_h}"
+    final_res_str = f"{tw}×{th}"
+    res_note_fr = (
+        f"Rendu natif {native_res_str} puis redimensionné en {final_res_str} à l'export."
+        if is_upscaled else f"Rendu natif {native_res_str} (aucun agrandissement)."
+    )
+    res_note_en = (
+        f"Native render {native_res_str}, then upscaled to {final_res_str} on export."
+        if is_upscaled else f"Native render {native_res_str} (no upscaling)."
+    )
+    use_rife = chosen_video == "fastmetal" and norm_mode in ("express", "turbo", "auto") and norm_priority in ("speed", "balanced")
+    batch_size = 1 if (0 < ram < 20.0) else (2 if ram < 36.0 else 4)
+    cache_policy = "disk_prompt_cache_release_between_heavy" if (0 < ram < 20.0) else "resident_warm_cache"
+
     # Recommend chaptered DAG for ALL durations (5 s -> 1 h+)
     use_parallel_dag = True
     return {
         "mode": norm_mode,
+        "priority": norm_priority,
         "hardware_tier": tier,
         "family": fam,
         "ram_gb": ram,
         "vram_gb": vram,
+        "disk_free_gb": disk_gb,
+        "memory_pressure": mem_snap,
+        "swap_used_mb": swap_mb,
         "duration_seconds": float(duration_seconds or 0.0),
         "strategy": strategy,
         "video_engine": chosen_video,
@@ -441,11 +512,24 @@ def smart_select_pipeline(
         "is_ai_video": is_ai_video,
         "video_kind_label_fr": "Vidéo IA" if is_ai_video else "Animation d'image fixe (FFmpeg)",
         "video_kind_label_en": "AI Video" if is_ai_video else "Still-image animation (FFmpeg)",
+        "image_engine": img_plan.get("backend", "mflux"),
         "image_plan": img_plan,
+        "native_resolution": native_res_str,
+        "final_resolution": final_res_str,
+        "native_size": [native_w, native_h],
+        "final_size": [tw, th],
+        "is_upscaled": is_upscaled,
+        "resolution_note_fr": res_note_fr,
+        "resolution_note_en": res_note_en,
+        "interpolation": "rife_2x" if use_rife else "none",
+        "encoder": enc_summary,
+        "batch_size": batch_size,
+        "cache_policy": cache_policy,
         "worker_budgets": budgets,
+        "budgets": budgets,
         "use_parallel_dag": use_parallel_dag,
         "native_resolution_locked": norm_mode in ("premium", "cinema"),
-        "requires_visual_inspection": bool(require_continuity or has_reference_images),
+        "requires_visual_inspection": bool(require_continuity or has_reference_images or norm_priority == "continuity"),
         "note_fr": note_fr,
         "note_en": note_en,
     }

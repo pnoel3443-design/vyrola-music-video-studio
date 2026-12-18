@@ -129,6 +129,8 @@ def _hf_repo_cached(repo_id: str) -> bool:
         os.environ.get("HF_HUB_CACHE", "").strip(),
         str(Path(os.environ.get("HF_HOME", str(Path.home() / ".cache" / "huggingface"))).expanduser() / "hub"),
         os.environ.get("MFLUX_MODELS_DIR", "").strip(),
+        str(Path.home() / "AI-ENGINES" / "models" / "mflux"),
+        str(Path.home() / "vyrola-engines" / "models" / "mflux"),
     ]
     for root in roots:
         if not root:
@@ -139,6 +141,102 @@ def _hf_repo_cached(repo_id: str) -> bool:
         if (p / repo_id.split("/")[-1]).is_dir() and any((p / repo_id.split("/")[-1]).iterdir()):
             return True
     return False
+
+
+_LOCAL_MFLUX_SLUGS: dict[str, tuple[str, ...]] = {
+    "flux2_klein_4b": (
+        "FLUX.2-klein-4B-mflux-4bit",
+        "FLUX.2-klein-4B-mflux-8bit",
+        "FLUX.2-klein-4B-mflux",
+        "FLUX.2-klein-4B",
+    ),
+    "z_image_turbo": (
+        "Z-Image-Turbo-mflux-4bit",
+        "Z-Image-Turbo-mflux-8bit",
+        "Z-Image-Turbo",
+    ),
+}
+
+
+def find_local_flux2_model(
+    model_id: str = "flux2_klein_4b",
+    *,
+    extra_dirs: list[str | Path] | None = None,
+) -> dict[str, Any]:
+    """Locate a pre-downloaded / pre-quantized local MFLUX checkpoint without downloading.
+
+    Explicitly prioritizes ``~/AI-ENGINES/models/mflux/FLUX.2-klein-4B-mflux-4bit``
+    (plus ``VYROLA_MFLUX_MODEL_PATH``, ``MFLUX_MODELS_DIR``, ``~/vyrola-engines/models/mflux``).
+    Detects pre-quantized directories so callers pass ``quantize=None`` and avoid
+    re-quantizing already 4-bit / 8-bit weights at load time.
+    """
+    explicit = os.environ.get("VYROLA_MFLUX_MODEL_PATH", "").strip()
+    candidates: list[Path] = []
+    if explicit and model_id == "flux2_klein_4b":
+        candidates.append(Path(explicit).expanduser())
+    roots = [
+        Path(d).expanduser() for d in (extra_dirs or []) if str(d).strip()
+    ] + [
+        Path(os.environ["MFLUX_MODELS_DIR"]).expanduser() for _ in [0] if os.environ.get("MFLUX_MODELS_DIR", "").strip()
+    ] + [
+        Path.home() / "AI-ENGINES" / "models" / "mflux",
+        Path.home() / "vyrola-engines" / "models" / "mflux",
+        Path.home() / "AI-ENGINES" / "models",
+    ]
+    slugs = _LOCAL_MFLUX_SLUGS.get(model_id, ())
+    for r in roots:
+        if r.is_dir() and r.name in slugs:
+            candidates.append(r)
+        for s in slugs:
+            candidates.append(r / s)
+
+    seen: set[str] = set()
+    for cand in candidates:
+        key = str(cand)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not cand.is_dir():
+            continue
+        entries = list(cand.iterdir())
+        if not entries:
+            continue
+        low = cand.name.lower()
+        prequant_bits: int | None = None
+        if "4bit" in low or "q4" in low or "-4b-" in low and "mflux" in low and "4" in low:
+            prequant_bits = 4
+        elif "8bit" in low or "q8" in low:
+            prequant_bits = 8
+        elif "6bit" in low or "q6" in low:
+            prequant_bits = 6
+        # Also inspect saved mflux config.json if present for quantization_level.
+        cfg_file = cand / "config.json"
+        if prequant_bits is None and cfg_file.is_file():
+            try:
+                cfg = json.loads(cfg_file.read_text(encoding="utf-8", errors="ignore"))
+                ql = cfg.get("quantization_level") or cfg.get("quantize")
+                if ql in (3, 4, 5, 6, 8):
+                    prequant_bits = int(ql)
+            except (OSError, ValueError):
+                pass
+        return {
+            "found": True,
+            "model_id": model_id,
+            "path": str(cand),
+            "name": cand.name,
+            "is_prequantized": prequant_bits is not None,
+            "prequant_bits": prequant_bits,
+            "skip_requantize": prequant_bits is not None,
+        }
+    return {
+        "found": False,
+        "model_id": model_id,
+        "path": "",
+        "name": "",
+        "is_prequantized": False,
+        "prequant_bits": None,
+        "skip_requantize": False,
+    }
 
 
 def detect_sd_cpp() -> dict[str, Any]:
@@ -327,9 +425,25 @@ def plan_image_run(
     if opts.get("backend") in ("mflux", "sd_cpp", "comfyui"):
         backend = str(opts["backend"])
 
+    local_ckpt = find_local_flux2_model(model_id) if backend == "mflux" else {"found": False, "path": "", "is_prequantized": False, "prequant_bits": None, "skip_requantize": False}
+    local_model_path = str(opts.get("model_path") or local_ckpt.get("path") or "").strip()
+    is_prequantized = bool(local_ckpt.get("is_prequantized")) and (local_model_path == local_ckpt.get("path"))
+    effective_quantize = None if is_prequantized else quantize
+    if local_ckpt.get("found") and is_prequantized:
+        notes_fr.append(f"Modèle préquantifié local détecté et réutilisé sans requantification : {local_ckpt['path']} ({local_ckpt['prequant_bits']}-bit).")
+        notes_en.append(f"Local pre-quantized checkpoint reused without re-quantization: {local_ckpt['path']} ({local_ckpt['prequant_bits']}-bit).")
+
     return {
         "backend": backend,
         "model_id": model_id,
+        "model_path": local_model_path,
+        "local_model_path": local_model_path,
+        "local_model_found": bool(local_model_path and Path(local_model_path).is_dir()),
+        "is_prequantized": is_prequantized,
+        "prequant_bits": local_ckpt.get("prequant_bits") if is_prequantized else None,
+        "skip_requantize": is_prequantized,
+        "effective_quantize": effective_quantize,
+        "mflux_024_row_strip_vae": backend == "mflux",
         "mode": m,
         "aspect": aspect,
         "target_width": base_w,
@@ -725,8 +839,9 @@ def preencode_prompts(
     return _CLIENT.send({
         "cmd": "preencode",
         "model_id": model_id,
+        "model_path": plan.get("model_path") or None,
         "prompts": unique,
-        "quantize": plan["quantize"],
+        "quantize": plan.get("effective_quantize") if plan.get("is_prequantized") else plan["quantize"],
         "compute_precision": plan["compute_precision"],
         "max_sequence_length": plan["max_sequence_length"],
         "early_exit_text_encoder": plan["early_exit_text_encoder"],
@@ -815,16 +930,23 @@ def generate_optimized(
 
     result: dict[str, Any]
     if plan["backend"] == "mflux" and plan["persistent_worker"] and image_gen.find_mflux_python():
+        # Mutual exclusion: release persistent FastMetal worker before running FLUX.2 on compact RAM.
+        try:
+            from .video_engines.fastmetal_worker import release_for_other_heavy_engine
+            release_for_other_heavy_engine()
+        except Exception:                                     # noqa: BLE001
+            pass
         req = {
             "cmd": "generate",
             "model_id": model_id,
+            "model_path": plan.get("model_path") or None,
             "prompt": prompt,
             "output_path": str(raw_out),
             "width": plan["width"],
             "height": plan["height"],
             "steps": plan["steps"],
             "seed": int(seed),
-            "quantize": plan["quantize"],
+            "quantize": plan.get("effective_quantize") if plan.get("is_prequantized") else plan["quantize"],
             "compute_precision": plan["compute_precision"],
             "reference_images": prepared_refs,
             "image_strength": plan["image_strength"],
@@ -1012,4 +1134,113 @@ def generate_storyboard_images(
         "elapsed_s": round(time.perf_counter() - started, 2),
         "order": [t["scene_index"] for t in ordered],
         "results": {str(k): v for k, v in sorted(results.items())},
+    }
+
+
+def generate_consistent_shots(
+    master_prompt: str,
+    angle_prompts: list[dict[str, Any]],
+    output_dir: str | Path,
+    *,
+    existing_master_image: str | Path | None = None,
+    extra_reference_images: list[str | Path] | None = None,
+    model_id: str = "flux2_klein_4b",
+    mode: str = "auto",
+    aspect: str = "16:9",
+    seed: int = 42,
+    home: str | Path | None = None,
+    allow_download: bool = False,
+    options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate a master keyframe (or reuse one) then batch-generate coherent angles via FLUX.2 Edit.
+
+    Groups all Edit calls on the same master reference SHA-256 to maximize
+    persistent-worker & reference-latent reuse, without downloading weights.
+    """
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    local_ckpt = find_local_flux2_model(model_id)
+    py_exe = image_gen.find_mflux_python() if hasattr(image_gen, "find_mflux_python") else None
+    if not py_exe:
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "mflux_not_installed",
+            "local_model": local_ckpt,
+            "shots": [],
+            "message_fr": "MFLUX non détecté — impossible de générer les plans de référence FLUX.2 (aucune fausse image créée).",
+            "message_en": "MFLUX not detected — cannot generate FLUX.2 reference shots (no fake images created).",
+        }
+
+    t0 = time.perf_counter()
+    master_path = Path(existing_master_image).expanduser() if existing_master_image else (out_dir / "master-000.png")
+    master_result: dict[str, Any] = {"reused": True, "path": str(master_path)}
+    if not (existing_master_image and master_path.is_file()):
+        master_result = generate_optimized(
+            prompt=master_prompt,
+            output_path=master_path,
+            model_id=model_id,
+            mode=mode,
+            aspect=aspect,
+            seed=seed,
+            home=home,
+            allow_download=allow_download,
+            options=options,
+        )
+        if not master_result.get("ok") or not master_path.is_file():
+            return {
+                "ok": False,
+                "reason": "master_generation_failed",
+                "master": master_result,
+                "local_model": local_ckpt,
+                "shots": [],
+            }
+        master_result["reused"] = False
+
+    ref_sha = hashlib.sha256(master_path.read_bytes()).hexdigest()
+    refs = [str(master_path)] + [str(Path(p).expanduser()) for p in (extra_reference_images or []) if p and Path(p).expanduser().is_file()]
+
+    # Pre-encode all angle prompts in one batch to warm prompt cache before Edit calls.
+    prompts_to_encode = [str(a.get("prompt") or "").strip() for a in angle_prompts if str(a.get("prompt") or "").strip()]
+    preencode_res = preencode_prompts(prompts_to_encode, model_id=model_id, mode=mode, home=home, allow_download=allow_download, options=options) if prompts_to_encode else {"skipped": True}
+
+    shots: list[dict[str, Any]] = []
+    for i, angle in enumerate(angle_prompts):
+        sid = str(angle.get("scene_id") or f"angle-{i + 1:03d}")
+        ap = str(angle.get("prompt") or master_prompt).strip()
+        dst = out_dir / f"{sid}.png"
+        res = generate_optimized(
+            prompt=ap,
+            output_path=dst,
+            model_id=model_id,
+            mode=mode,
+            aspect=aspect,
+            seed=int(angle.get("seed", seed + i + 1)),
+            reference_images=refs,
+            continuity_strength="flux2_edit",
+            home=home,
+            allow_download=allow_download,
+            options=options,
+        )
+        shots.append({
+            "scene_id": sid,
+            "label": str(angle.get("label") or sid),
+            "prompt": ap,
+            "output_path": str(dst) if dst.is_file() else "",
+            "reference_sha256": ref_sha,
+            "ok": bool(res.get("ok") and dst.is_file()),
+            "edit_mode": "flux2_edit",
+            "total_s": res.get("total_s"),
+            "error": res.get("error", ""),
+        })
+
+    return {
+        "ok": all(s["ok"] for s in shots),
+        "master_path": str(master_path),
+        "master": master_result,
+        "reference_sha256": ref_sha,
+        "local_model": local_ckpt,
+        "preencode": preencode_res,
+        "shots": shots,
+        "elapsed_s": round(time.perf_counter() - t0, 3),
     }

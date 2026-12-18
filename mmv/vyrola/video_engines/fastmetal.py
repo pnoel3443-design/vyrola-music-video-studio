@@ -902,7 +902,7 @@ class FastMetalEngine(VideoEngine):
                 cmd += ["--metrics-json", metrics_json]
             if request.seed:
                 cmd += ["--seed", str(int(request.seed))]
-            if fast_rife and _flag_ok("--fast"):
+            if fast_rife and not opts.get("already_interpolated") and _flag_ok("--fast"):
                 cmd += ["--fast", "--fast-factor", str(max(2, int(opts.get("fast_factor", fast_factor))))]
             # Fast Spatial & REFINE stay OFF unless explicitly requested in expert options.
             if opts.get("refine") is True and _flag_ok("--refine"):
@@ -941,7 +941,7 @@ class FastMetalEngine(VideoEngine):
                 cmd += ["--metrics-json", metrics_json]
             if request.seed:
                 cmd += ["--seed", str(int(request.seed))]
-            if fast_rife and _flag_ok("--fast"):
+            if fast_rife and not opts.get("already_interpolated") and _flag_ok("--fast"):
                 cmd += ["--fast", "--fast-factor", str(max(2, int(opts.get("fast_factor", fast_factor))))]
             if opts.get("refine") is True and _flag_ok("--refine"):
                 cmd.append("--refine")
@@ -1199,8 +1199,64 @@ class FastMetalEngine(VideoEngine):
         return False
 
 
+def parse_stage_timings(log_text: str) -> dict[str, float]:
+    """Extract genuine per-stage durations (seconds) from FastVideo stdout/stderr logs."""
+    out: dict[str, float] = {}
+    if not log_text:
+        return out
+    patterns = (
+        ("text_encoder_load", r"(?:text[ _]encoder|umt5)[^\n]*?load(?:ed|ing)?[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("prompt_encode", r"prompt\s+encod(?:e|ed|ing)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("dit_load", r"(?:dit|transformer)[^\n]*?load(?:ed|ing)?[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("mlx_compile", r"(?:mlx[ _])?compil(?:e|ed|ation)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("denoise", r"denois(?:e|ed|ing)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("vae_decode", r"(?:vae|taehv)[^\n]*?decod(?:e|ed|ing)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("rife", r"rife(?:[\s_-]*\d+x)?[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("disk_write", r"(?:saved|wrote|write|export)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+    )
+    low = log_text.lower()
+    for key, pat in patterns:
+        m = re.search(pat, low)
+        if m:
+            try:
+                out[key] = round(float(m.group(1)), 4)
+            except ValueError:
+                pass
+    return out
+
+
+def compare_installed_models(*, ram_gb: float = 0.0) -> list[dict[str, Any]]:
+    """Compare FastMetal-QAD 1.3B / 5B / 14B specs against installed local checkpoints & RAM."""
+    scanned = {(_model_key_from_path(m["path"])): m for m in scan_local_models()}
+    rows: list[dict[str, Any]] = []
+    for key, spec in SUPPORTED_MODELS.items():
+        loc = scanned.get(key)
+        fits = (ram_gb <= 0) or (ram_gb + 0.5 >= float(spec["min_ram_gb"]))
+        rows.append({
+            "model_key": key,
+            "repo": spec["repo"],
+            "family": spec["family"],
+            "script": spec["script"],
+            "license": spec["license"],
+            "approx_dit_gb": spec["approx_dit_gb"],
+            "approx_total_gb": spec["approx_total_gb"],
+            "min_ram_gb": spec["min_ram_gb"],
+            "default_size": list(spec["default_size"]),
+            "m2_balanced_size": list(spec["m2_balanced_size"]),
+            "fps": spec["fps"],
+            "steps": spec["steps"],
+            "supports_i2v_official": False,
+            "installed": bool(loc and loc.get("valid")),
+            "local_path": loc["path"] if loc else "",
+            "fits_ram": fits,
+            "note_fr": spec["note_fr"],
+            "note_en": spec["note_en"],
+        })
+    return rows
+
+
 def stop_all_active() -> int:
-    """Stop every currently running FastMetal subprocess (used on user cancel)."""
+    """Stop every currently running FastMetal subprocess and persistent worker (used on user cancel)."""
     with _LOCK:
         running_ids = [jid for jid, e in _JOBS.items() if e.get("state") == "running"]
     eng = FastMetalEngine()
@@ -1208,6 +1264,12 @@ def stop_all_active() -> int:
     for jid in running_ids:
         if eng.stop(jid):
             stopped += 1
+    try:
+        from .fastmetal_worker import stop_fastmetal_worker
+        if stop_fastmetal_worker():
+            stopped += 1
+    except Exception:                                         # noqa: BLE001
+        pass
     return stopped
 
 
