@@ -452,6 +452,51 @@ def normalize_hashtag(raw: str) -> str:
     return "#" + s
 
 
+def _dedupe_hashtags(raw_tags: list[str], limit: int = 15) -> list[str]:
+    """Normalize and deduplicate Unicode hashtags (preserving accents/Arabic/CJK/Hangul, stripping #VYROLA)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_tags or []:
+        norm = normalize_hashtag(str(raw))
+        if not norm:
+            continue
+        key = _strip_accents(norm[1:]).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(norm)
+        if len(out) >= max(0, int(limit)):
+            break
+    return out
+
+
+_DIRECTIVE_RE = re.compile(
+    r"(?:,\s*|\.\s*|\s+)?"
+    r"\b(?:sans\s+(?:personnes?|personnages?|humains?|gens|visages?|conducteur|texte|textes|sous-titres|titres|logos?|marques?|embl[èe]mes?|badges?|filigrane|narration|voix(?:\s*off)?|dialogue|paroles|musique|plaque(?:\s+d['’]immatriculation)?)"
+    r"|no\s+(?:people|humans?|person|crowd|driver|text|captions?|subtitles?|logos?|branding|emblems?|badges?|watermark|narration|voice(?:\s*over)?|dialogue|music|license\s+plates?)"
+    r"|without\s+(?:people|text|logos?|narration|music)"
+    r"|mouvements?\s+(?:de\s+cam[ée]ra\s+)?(?:tr[èe]s\s+)?(?:lents?|rapides?|fluides?)"
+    r"|cam[ée]ra\s+(?:lente?|fixe|rapide|statique)"
+    r"|slow\s+(?:camera|motion|dolly[\s-]in|pan|orbit|movement)"
+    r"|fast\s+(?:camera|dolly[\s-]in|cuts?)"
+    r"|plan\s+(?:fixe|lent|large|serr[ée])"
+    r"|une\s+vid[ée]o\s+(?:publicitaire|pub|courte|promotionnelle)\s+(?:de\s+\d+\s*(?:s|sec|secondes?)\s+)?(?:d['’]|de\s+|sur\s+|montrant\s+)?)\b",
+    re.I,
+)
+
+
+def _strip_prompt_directives(text: str) -> str:
+    """Strip internal AI generation directives so published descriptions read like viewer-facing copy."""
+    s = _DIRECTIVE_RE.sub(" ", text or "")
+    s = re.sub(r"\s*,\s*(?:,\s*)+", ", ", s)
+    s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+    s = re.sub(r"^[\s,.;:\-–—]+|[\s,.;:\-–—]+$", "", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    if s and s[0].islower():
+        s = s[0].upper() + s[1:]
+    return s
+
+
 def _has_script(text: str, script: str) -> bool:
     for ch in text:
         cp = ord(ch)
@@ -662,6 +707,9 @@ def build_publish_copy(
 
     clean_title = (title or "Nouvelle vidéo" if lang == "fr" else title or "New video").strip()
     clean_brief = (brief or "").strip()
+    viewer_brief = _strip_prompt_directives(clean_brief)
+    if viewer_brief and viewer_brief[-1] not in ".!?":
+        viewer_brief += "."
     source_blob = f"{clean_title}. {clean_brief}"
     topics = _detect_topics(source_blob, project_type)
     keywords = _extract_brief_keywords(source_blob, desc_lang, limit=8)
@@ -669,10 +717,11 @@ def build_publish_copy(
     cta_map = _CTAS.get(desc_lang, _CTAS["en"])
     cta = cta_map.get(plat) or cta_map.get("default") or _CTAS["en"]["default"]
 
-    # Deterministic, clean fallback copy adapted to platform limits.
+    # Deterministic, clean viewer-facing copy (never echoes internal "sans texte / sans narration" directives).
     hook = clean_title if len(clean_title) <= 80 else clean_title[:77].rstrip() + "…"
     out_title = clean_title[: spec["title_max"]].strip()
-    body_parts = [p for p in [clean_brief or clean_title, cta] if p]
+    lead = viewer_brief or clean_title
+    body_parts = [p for p in [lead, cta] if p]
     if plat == "x":
         out_desc = f"{clean_title} — {cta}"[: max(80, spec["desc_max"] - 48)].strip()
     elif plat in ("tiktok", "instagram_reels", "youtube_shorts", "facebook_reels"):
@@ -680,10 +729,10 @@ def build_publish_copy(
     else:
         summary_lines = []
         for idx, sc in enumerate((scenes or [])[:5]):
-            act = str(sc.get("action") or "").strip()
+            act = _strip_prompt_directives(str(sc.get("action") or "").strip())
             if act:
                 summary_lines.append(f"• {act[:120]}")
-        parts = [clean_brief or clean_title]
+        parts = [lead]
         if summary_lines and plat in ("youtube", "linkedin", "facebook_post"):
             parts.append("\n".join(summary_lines))
         parts.append(cta)

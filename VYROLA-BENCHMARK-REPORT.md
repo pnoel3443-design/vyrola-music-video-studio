@@ -1,81 +1,70 @@
-# VYROLA ULTIMATE — Rapport de benchmarks (17 décembre 2026)
+# VYROLA — Rapport de benchmarks (Lot B, Phase 14)
 
-> **Règle d'honnêteté absolue** : aucun chiffre n'est inventé ni extrapolé. Les trois sources ci-dessous sont **strictement séparées** :
-> - **Section A** : mesures **réelles** exécutées dans la sandbox Arena (Linux `x86_64`, CPU, `3,8 Go` RAM, `imageio-ffmpeg n9.0.2`).
-> - **Section B** : mesures **réelles** relevées par l'utilisateur sur son MacBook Air M2 16 Go lors de l'audit.
-> - **Section C** : mesures **externes** publiées par les auteurs amont (attribuées à leur source et à leur matériel).
+- **Date (UTC) :** 2026-12-18T18:48:58Z
+- **Environnement d'exécution :** `Linux-6.1.158+-x86_64-with-glibc2.36`, 2 vCPUs, **CPU uniquement** (aucun GPU, aucun Apple Silicon, aucun MLX/Metal/CUDA).
+- **FFmpeg :** `imageio-ffmpeg` `ffmpeg-linux-x86_64-v9.0.2`.
+- **Règle d'honnêteté :** Les mesures ci-dessous proviennent uniquement d'exécutions réelles sur ce CPU Linux. **Aucun gain CPU n'est présenté comme un gain GPU.** Les temps GPU/MLX sur Mac M2 ou Windows NVIDIA restent à exécuter localement avec les scripts fournis.
 
-## A. Mesures RÉELLES — Sandbox Arena (Linux `x86_64`, CPU, 17 décembre 2026)
+---
 
-- **Machine** : `Linux x86_64`, `3,8 Go` RAM (`3,52 Go` libre, pression `normal`, `0 Mo` swap), `17,7 Go` disque libre, pas de GPU, pas de `ffmpeg` système sur `$PATH`.
-- **FFmpeg utilisé** : `imageio-ffmpeg` — `ffmpeg version n9.0.2-17-g2a571b6068-20260930` (Python `3.11.2`).
-- **Source de test** : image synthétique `1280×720` (fond sombre + rectangle rouge décentré) ; clip `2,0 s` `24 fps` `libx264 ultrafast` + audio AAC silencieux pour les tests export / filigrane / viral.
+## 1. Résultats réels — `tools/bench-lot-b-suite.py` (CPU Linux, 2 vCPUs)
 
-### A.1 Pipeline `run_benchmark` (`ffmpeg_motion`, `5,0 s`, `1280×720`, montage + export)
+Durée totale de la suite : **`3,1928 s`**.
 
-| Étape | Temps mesuré | Détail |
-|---|---:|---|
-| Détection moteur (`detect_seconds`) | **`0,021 s`** | — |
-| Rendu caméra (`render_seconds`) | **`0,490 s`** | `244,9 fps`, facteur temps réel `0,098` |
-| Montage (`montage_seconds`) | **`0,874 s`** | — |
-| Export (`export_seconds`) | **`0,598 s`** | `1280×720`, `24 fps`, `31 000 octets` (`0,03 Mo`) |
-| **Temps total (`wall_clock_seconds`)** | **`1,983 s`** | `peak_rss_mb = 36,0 Mo` (`is_ai_video=False`) |
+| Benchmark | Mesure brute | Détail / Verdict |
+|---|---|---|
+| Vérification runtime des encodeurs HW | **`0,0891 s`** | Compilés : `h264_nvenc`, `h264_qsv`, `h264_amf` → **vérifiés runtime : `[]`** → repli `libx264` (`software_only: true`) |
+| Contenu éditorial 9 plateformes × 12 langues (108 paires) — froid | **`0,4571 s`** | `4,233 ms / paire` (mode déterministe, 0 Ollama) |
+| Contenu éditorial 108 paires — cache persistant | **`0,1103 s`** | `108/108` hits (**accélération `4,15×`**) |
+| Export 4 formats 1 passe **avec filigrane dynamique alternant** (clip 2 s `640×360` → 4× `720p`) | **`2,1512 s`** | `16:9` `84 632 o`, `9:16` `58 341 o`, `1:1` `63 697 o`, `4:5` `63 797 o` (`ok: true`) |
+| Contrôle de raccords (10 images `512×288`, 9 coupes) | **`0,2123 s`** | Métriques auxiliaires uniquement |
+| Surcharge `StageProfiler` (1 span + sauvegarde JSON) | **`0,0008 s`** | Négligeable |
+| IPC stdio `FastMetalWorkerClient` (`--dry-run`) | **`0,0333 s`** | `start` + `ping` + `stop` (`ok: true`, sans MLX) |
 
-### A.2 Export multi-ratios `720p` avec `fit="smart_crop"` (`2,0 s`, `fast_preset=True`)
+---
 
-| Ratio | Temps mesuré | Résolution sondée (`probe_media`) | Taille sortie |
-|---|---:|---|---:|
-| `16:9` | **`0,325 s`** | `1280×720` | `7 185 octets` |
-| `9:16` | **`0,352 s`** | `720×1280` | `9 910 octets` |
-| `1:1` | **`0,188 s`** | `720×720` | `6 635 octets` |
-| `4:5` | **`0,248 s`** | `720×900` | `8 541 octets` |
+## 2. Montée en charge DAG (`MAGIC PARALLEL RENDER ENGINE`) — **orchestration uniquement (`simulated_gpu_execution: true`)**
 
-### A.3 Filigrane 5 modes (`apply_watermark`, `2,0 s` `1280×720`, `fast_preset=True`)
+> Ces chiffres mesurent **uniquement** le temps de construction/planification du graphe DAG en mémoire CPU, **pas** le rendu vidéo GPU.
 
-| Mode | Type de marque | Temps mesuré | Appliqué | Taille sortie |
-|---|---|---:|---|---:|
-| `fixed` | Logo PNG RGBA `128×64` | **`0,069 s`** | `True` | `3 742 octets` |
-| `dynamic` | Texte `ACME STUDIO` | **`0,069 s`** | `True` | `5 898 octets` |
-| `random` | Texte `ACME STUDIO` | **`0,062 s`** | `True` | `5 898 octets` |
-| `floating` | Texte `ACME STUDIO` | **`0,054 s`** | `True` | `5 856 octets` |
-| `smart` | Texte `ACME STUDIO` | **`0,095 s`** | `True` | `5 876 octets` |
+| Durée cible | Scènes | Nœuds DAG | Chapitres | Temps de construction DAG |
+|---:|---:|---:|---:|---:|
+| 5 s | 1 | 5 | 1 | `0,196 ms` |
+| 15 s | 3 | 11 | 1 | `0,118 ms` |
+| 30 s | 6 | 20 | 1 | `0,157 ms` |
+| 60 s | 12 | 38 | 1 | `0,258 ms` |
+| 300 s (5 min) | 60 | 186 | 5 | `1,413 ms` |
+| 1 800 s (30 min) | 360 | 1 111 | 30 | `7,981 ms` |
+| 3 600 s (1 h) | 720 | 2 221 | 60 | `17,117 ms` |
+| 7 200 s (2 h) | 720 | 2 241 | 80 | `18,521 ms` |
 
-### A.4 Analyse structurelle *Viral Recreate* (`2,0 s` `1280×720`)
+---
 
-| Opération | Temps mesuré | Résultat |
-|---|---:|---|
-| `analyze_reference_video()` | **`0,116 s`** | `shot_count=1`, `keyframes=1`, `aspect=16:9` |
+## 3. Rappel des benchmarks FFmpeg CPU du Lot A1 (non ré-exécutés, même bac à sable)
 
-## B. Mesures RÉELLES — Audit utilisateur MacBook Air M2 16 Go (avant correctifs V2)
+- Sondage parallèle 10×1 s : `0,149 s → 0,073 s` (`2,04×`).
+- Montage 10×1 s + 2 pistes audio + ducking (`-c:v copy`) : `4,619 s → 0,569 s` (`8,12×`).
+- Export 4 formats 1 passe (`13 317 944 o` identiques octet pour octet, `libx264 veryfast CRF 6`) : `4,517 s → 3,629 s` (`1,24×`).
 
-- **Machine** : MacBook Air M2, `16 Go` de mémoire unifiée, `27 %` libre, `5 654 Mo` de swap.
-- **Run VYROLA avant correctifs** (`5 s`, `2 × 2,5 s`, `16:9`, `Auto`, `HD 720p`, `FastMetal-5B` `1280×704×61`, `--compile`, sans RIFE) :
-  - Scène 1 : **`476,6 s`** (`~7 min 57 s`)
-  - Total 2 scènes : **`> 16 min` (incomplet)**
-- **Runs directs FastMetal-QAD mesurés par l'utilisateur (`~2 s`)** :
+---
 
-| Configuration | Temps mesuré | Remarque visuelle |
-|---|---:|---|
-| `FastMetal-1.3B` + `Wan VAE` | **`277,5 s`** | Très lent à cause du VAE complet |
-| `FastMetal-1.3B` + `TAEHV` | **`56,8 s`** | — |
-| `FastMetal-1.3B` + `TAEHV` + `RIFE` (`--fast`) | **`35,7 s`** | Meilleur compromis vitesse/mémoire sur 16 Go |
-| `FastMetal-1.3B` + `--fast-spatial` | **`12,2 s`** | Qualité jugée **faible** (flou) — **non utilisé par défaut** |
-| `FastMetal-1.3B` + `--refine` | **`45,6 s`** | — |
-| `FastMetal-5B` `640×352` | **`127,6 s`** | — |
-| `FastMetal-5B` `1280×704` | **`243,5 s`** | — |
+## 4. Benchmarks **NON EXÉCUTÉS** dans ce bac à sable (à lancer localement)
 
-## C. Références EXTERNES publiées (non mesurées par VYROLA)
+- Image simple FLUX.2-klein-4B 4-bit (MFLUX 0.24, M2 16 Go)
+- Édition de référence FLUX.2-klein-4B (M2 16 Go)
+- FastMetal 1.3B vs 5B (5 s / 15 s / 30 s, froid / tiède / successif, RAM & swap sur M2 16 Go)
+- Encodage matériel `h264_videotoolbox` (Mac) et `h264_nvenc` / `h264_amf` / `h264_qsv` (Windows)
+- Démo complète SITEVORYX 30 s hybride avec vos captures réelles (cible `< 5 min` non prouvée)
 
-| Source | Matériel | Modèle / Réglage | Temps publié | Mémoire pic |
-|---|---|---|---:|---:|
-| FastVideo `apple_silicon_fast_mode.md` | Apple M4 | `1.3B 480×832×81` standard → `--fast` | `~90 s → ~35 s` (+ `~1,4 s` RIFE) | — (MS-SSIM `0,97`) |
-| FastVideo blog FastMetal | M4 Max `36 Go` | `5B 1280×704×81` standard → `--fast` | `151,42 s → 47,24 s` | `9,34 GiB → 7,97 GiB` |
-| FastVideo blog FastMetal | M5 Air `24 Go` | `5B 1280×704×81` standard → `--fast` | `200,1 s → 90,7 s` | `9,54 GiB → 8,11 GiB` |
-| `modelfit.io` | M3 Max `64 Go` | `mlx-video` Wan 5B I2V plein | `96 min` | `57 Go` |
+### Commandes reproductibles
 
-## D. Benchmarks NON exécutés dans Arena (à mesurer localement)
+**macOS (MacBook Air M2 16 Go+) :**
+```bash
+PYTHONPATH=. .venv/bin/python tools/bench-lot-b-suite.py --out home/vyrola/profiles/bench-mac.json
+PYTHONPATH=. .venv/bin/python tools/bench-fastmetal-m2.py --runs 3 --mode turbo --aspect 16:9 --seconds 5 --seed 42 --out home/vyrola/profiles/bench-m2-fm.json
+```
 
-- Re-test du brief complet `2 × 2,5 s` voiture/showroom sur MacBook Air M2 16 Go avec **Magic Smart AI Engine V2** (`VYROLA_TEST_PREENCODE=1 VYROLA_BENCH_SECOND_RUN=1 bash tools/validate-local-mac.sh`).
-- Gain réel du pré-encodage batch UMT5 (`fastmetal_preencode.py`) entre passe froide et passe chaude.
-- Exécution `mflux` (`FLUX.2-klein-4B` `-q 4`/`-q 8` et `Z-Image-Turbo`) sur Apple Silicon.
-- Exécution CUDA/Windows (`.\tools\validate-local-windows.ps1`).
+**Windows 10/11 (PowerShell) :**
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\bench-windows.ps1
+```

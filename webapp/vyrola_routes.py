@@ -2832,7 +2832,7 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
     @app.post("/api/vyrola/continuity/plan")
     def continuity_plan_route(value: dict) -> dict:
         from mmv.vyrola.continuity_pipeline import plan_continuity_pipeline
-        from mmv.vyrola.video_engines import all_statuses, machine_profile
+        from mmv.vyrola.video_engines import detect_all, machine_profile
         prof = machine_profile()
         pid = str(value.get("project_id") or "project")
         scenes = value.get("scenes") if isinstance(value.get("scenes"), list) else []
@@ -2848,18 +2848,18 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             aspect=str(value.get("aspect") or "16:9"),
             ram_gb=float(prof.get("ram_gb") or 0.0),
             family=str(prof.get("family") or ""),
-            statuses=all_statuses(),
+            statuses=detect_all(),
         )
 
     @app.get("/api/vyrola/continuity/i2v-compare")
     def continuity_i2v_compare() -> dict:
         from mmv.vyrola.continuity_pipeline import compare_i2v_engines
-        from mmv.vyrola.video_engines import all_statuses, machine_profile
+        from mmv.vyrola.video_engines import detect_all, machine_profile
         prof = machine_profile()
         return {"engines": compare_i2v_engines(
             ram_gb=float(prof.get("ram_gb") or 0.0),
             family=str(prof.get("family") or ""),
-            statuses=all_statuses(),
+            statuses=detect_all(),
         )}
 
     @app.post("/api/vyrola/references/{ref_id}/lock")

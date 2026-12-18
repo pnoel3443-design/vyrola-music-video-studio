@@ -1,6 +1,6 @@
 # VYROLA ULTIMATE ULTRA TURBO — LOT B AUDIT TECHNIQUE (PHASE 1)
 
-- **Date :** 2026-12-17 (UTC)
+- **Date :** 2026-12-18 (UTC)
 - **Commit de référence (Lot A) :** `8420e666549292896e357e6bad4da65a624eae0a` (tag local de sauvegarde : `pre-lot-b-8420e66`)
 - **Branche de travail :** `arena/339e66be-vyrola-music-video-studio` (`origin/main` intact à `936e5a0da04205f8736eb259719f8a056da212d5`)
 - **Environnement d'audit :** sandbox Linux `x86_64`, 2 vCPUs, Python `3.11.2`, FFmpeg `imageio-ffmpeg n9.0.2`, **CPU uniquement** (aucun Apple Silicon, MLX, Metal, GPU CUDA/AMD/Intel, ni navigateur). Les mesures MacBook Air M2 16 Go proviennent exclusivement des retours réels de l'utilisateur et de la documentation officielle citée.
@@ -32,7 +32,7 @@
 | 10 | Hashtags incohérents ou mal traduits (`#ArgentRouge`, `#LuxusPersonnalisé`) | `publish_copy.py:349` conservait aveuglément les hashtags générés par Ollama ; `_TOPIC_TAGS` était incomplet hors FR/EN et aucun filtre anti-calque/anti-mélange de langues n'existait. | **Phase 8** : tables 12 langues complètes + validateur strict `_is_valid_hashtag_for_lang()` (rejet des hybrides DE/FR, paires de couleurs contradictoires, scripts étrangers, `#vyrola`). |
 | 11 | Facebook absent | `PLATFORMS` dans `publish_copy.py` et `#nx-publish-platform` ne contenaient que 5 destinations (`youtube, tiktok, instagram, linkedin, x`). | **Phase 8** : passage aux **9 destinations** (`tiktok`, `youtube`, `youtube_shorts`, `instagram_reels`, `instagram_post`, `facebook_reels`, `facebook_post`, `linkedin`, `x`) avec alias rétrocompatibles. |
 | 12 | Publication directe non visible | Aucun module de publication sociale ni bouton/modale « Publier » dans l'étape 4. | **Phase 9** : `social_publish.py` (coffre-fort de jetons OS, parcours 14 étapes, API officielles 2026 + mode assisté honnête) + bouton `#nx-publish-open-btn` et `openModal("publish")`. |
-| 13 | Génération du storyboard sans indicateur de progression clair | `createStoryboard()` appelait `POST /api/vyrola/scenario/simple` de façon bloquante avec un simple texte statique. | **Phase 7 & 12** : exécution instrumentée en **6 étapes réelles** (`POST /api/vyrola/scenario/simple/start` + `GET /api/vyrola/scenario/job/{id}`) + afficheur `#nx-sb-progress`. |
+| 13 | Génération du storyboard sans indicateur de progression clair | `createStoryboard()` appelait `POST /api/vyrola/scenario/simple` de façon bloquante avec un simple texte statique. | **Phase 7 & 12** : exécution instrumentée en **6 étapes réelles** (`POST /api/vyrola/scenario/simple/start` + `GET /api/vyrola/scenario/simple/job/{id}`) + afficheur `#nx-sb-progress` (avec repli sur `/api/vyrola/scenario/simple`). |
 | 14 | Filigrane : seul l'intitulé visible | `<details id="nx-wm-details">` fermé par défaut sans indicateur de statut ni chevron visible, sans upload direct de logo (et **sans support `.svg`** dans `watermark.py:59`). | **Phase 11 & 12** : badge d'état actif/inactif + chevron visible + ouverture automatique + upload direct PNG/SVG/JPG + support SVG dans `watermark.py` + évitement sous-titres/centre en mode `smart`/`floating`. |
 
 ---

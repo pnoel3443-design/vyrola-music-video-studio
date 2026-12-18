@@ -55,16 +55,21 @@ _SEEN_MODELS: set[str] = set()
 _RUN_COUNTER = 0
 
 
+_MODEL_COUNTS: dict[str, int] = {}
+
+
 def classify_run_kind(model_key: str = "") -> str:
     """Return ``cold`` on first call for ``model_key`` in this process, ``warm`` on second, ``successive`` after."""
     global _RUN_COUNTER
     with _LOCK:
         _RUN_COUNTER += 1
         key = (model_key or "__default__").strip().lower()
-        if key not in _SEEN_MODELS:
-            _SEEN_MODELS.add(key)
+        cnt = _MODEL_COUNTS.get(key, 0) + 1
+        _MODEL_COUNTS[key] = cnt
+        _SEEN_MODELS.add(key)
+        if cnt == 1:
             return "cold"
-        return "warm" if _RUN_COUNTER == 2 else "successive"
+        return "warm" if cnt == 2 else "successive"
 
 
 def _sample_memory() -> dict[str, Any]:
