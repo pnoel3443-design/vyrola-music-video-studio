@@ -189,11 +189,190 @@ def _norm_filter(idx: int, width: int, height: int, fps: int, fit: str = "pad") 
     return f"[{idx}:v]{core},setsar=1,fps={fps},format=yuv420p[n{idx}]"
 
 
+MAX_FILTER_INPUTS = 48
+MAX_CONCAT_BATCH = 64
+
+
+def probe_stream_signature(ffmpeg: str, path: str | Path, timeout: int = 30) -> dict:
+    """Inspect video, audio, and timestamp metadata via ``ffmpeg -i`` (no ffprobe needed).
+
+    Returns a normalized dict with ``ok=True`` only when essential video and
+    timestamp fields were parsed unambiguously.
+    """
+    p = Path(path)
+    if not p.is_file() or p.stat().st_size == 0:
+        return {"ok": False, "path": str(p), "reason": "missing_or_empty"}
+    try:
+        proc = subprocess.run([ffmpeg, "-hide_banner", "-i", str(p)], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "path": str(p), "reason": f"probe_error:{exc}"}
+    err = proc.stderr or ""
+    dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
+    if not dur_m:
+        return {"ok": False, "path": str(p), "reason": "missing_duration"}
+    duration = int(dur_m.group(1)) * 3600 + int(dur_m.group(2)) * 60 + float(dur_m.group(3))
+    if duration <= 0.0:
+        return {"ok": False, "path": str(p), "reason": "non_positive_duration"}
+
+    start_m = re.search(r"start:\s*(-?\d+(?:\.\d+)?)", err)
+    start_time = float(start_m.group(1)) if start_m else 0.0
+
+    vid_m = re.search(r"Stream #\d+:\d+(?:\[0x[0-9a-fA-F]+\])?(?:\([^)]*\))?:\s*Video:\s*([^\r\n]+)", err)
+    if not vid_m:
+        return {"ok": False, "path": str(p), "reason": "missing_video_stream"}
+    vline = vid_m.group(1)
+    v_codec = vline.split(",")[0].strip().split()[0].lower()
+    # Second comma-separated field holds pixel format (possibly followed by color metadata in parens)
+    v_parts = [seg.strip() for seg in re.sub(r"\([^)]*\)", "", vline).split(",")]
+    pix_fmt = v_parts[1].split()[0].lower() if len(v_parts) > 1 and v_parts[1] else ""
+    res_m = re.search(r"(\d{2,5})x(\d{2,5})", vline)
+    fps_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:fps|tbr)", vline)
+    tbn_m = re.search(r"(\d+(?:\.\d+)?[kKmM]?)\s*tbn", vline)
+    sar_m = re.search(r"SAR\s+(\d+:\d+)", vline)
+    if not res_m or not fps_m or not pix_fmt:
+        return {"ok": False, "path": str(p), "reason": "incomplete_video_metadata"}
+    width, height = int(res_m.group(1)), int(res_m.group(2))
+    fps = float(fps_m.group(1))
+    sar = sar_m.group(1) if sar_m else "1:1"
+    tbn = tbn_m.group(1).lower() if tbn_m else ""
+
+    aud_m = re.search(r"Stream #\d+:\d+(?:\[0x[0-9a-fA-F]+\])?(?:\([^)]*\))?:\s*Audio:\s*([^\r\n]+)", err)
+    has_audio = bool(aud_m)
+    a_codec = ""
+    sample_rate = 0
+    channels = ""
+    if aud_m:
+        aline = aud_m.group(1)
+        a_codec = aline.split(",")[0].strip().split()[0].lower()
+        sr_m = re.search(r"(\d+)\s*Hz", aline)
+        sample_rate = int(sr_m.group(1)) if sr_m else 0
+        aparts = [seg.strip() for seg in re.sub(r"\([^)]*\)", "", aline).split(",")]
+        channels = aparts[2].lower() if len(aparts) > 2 else ""
+
+    return {
+        "ok": True,
+        "path": str(p),
+        "duration": round(duration, 4),
+        "start_time": round(start_time, 4),
+        "v_codec": v_codec,
+        "pix_fmt": pix_fmt,
+        "width": width,
+        "height": height,
+        "fps": round(fps, 3),
+        "sar": sar,
+        "tbn": tbn,
+        "has_audio": has_audio,
+        "a_codec": a_codec,
+        "sample_rate": sample_rate,
+        "channels": channels,
+    }
+
+
+def check_stream_copy_compatible(
+    ffmpeg: str,
+    clips: list[str | Path],
+    *,
+    target_width: int = 0,
+    target_height: int = 0,
+    target_fps: int = 0,
+    max_start_offset: float = 0.15,
+) -> dict:
+    """Strictly verify video, audio, and timestamp compatibility before ``-c copy``.
+
+    Returns ``{"compatible": bool, "reasons": [...], "signatures": [...]}``.
+    Safe-by-default: any unparseable stream, timestamp skew, or audio mismatch
+    forces ``compatible=False`` so the caller falls back to clean re-encoding.
+    """
+    sigs = [probe_stream_signature(ffmpeg, c) for c in clips]
+    reasons: list[str] = []
+    if len(sigs) < 2:
+        reasons.append("fewer_than_two_clips")
+    for idx, sig in enumerate(sigs):
+        if not sig.get("ok"):
+            reasons.append(f"clip[{idx}]:{sig.get('reason', 'invalid')}")
+            continue
+        st = float(sig.get("start_time", 0.0))
+        if st < -0.05 or st > max_start_offset:
+            reasons.append(f"clip[{idx}]:timestamp_start_offset={st}")
+    if reasons:
+        return {"compatible": False, "reasons": reasons, "signatures": sigs}
+
+    ref = sigs[0]
+    if target_width > 0 and target_height > 0 and (ref["width"], ref["height"]) != (target_width, target_height):
+        reasons.append(f"target_resolution_mismatch:{ref['width']}x{ref['height']}!={target_width}x{target_height}")
+    if target_fps > 0 and abs(ref["fps"] - float(target_fps)) > 0.05:
+        reasons.append(f"target_fps_mismatch:{ref['fps']}!={target_fps}")
+
+    for idx, sig in enumerate(sigs[1:], start=1):
+        for field in ("v_codec", "pix_fmt", "width", "height", "sar", "tbn", "has_audio"):
+            if sig[field] != ref[field]:
+                reasons.append(f"clip[{idx}]:video_{field}_mismatch:{sig[field]}!={ref[field]}")
+        if abs(sig["fps"] - ref["fps"]) > 0.05:
+            reasons.append(f"clip[{idx}]:fps_mismatch:{sig['fps']}!={ref['fps']}")
+        if ref["has_audio"] and sig["has_audio"]:
+            for field in ("a_codec", "sample_rate", "channels"):
+                if sig[field] != ref[field]:
+                    reasons.append(f"clip[{idx}]:audio_{field}_mismatch:{sig[field]}!={ref[field]}")
+
+    return {"compatible": len(reasons) == 0, "reasons": reasons, "signatures": sigs}
+
+
+def concat_stream_copy(
+    ffmpeg: str,
+    clips: list[str | Path],
+    output: str | Path,
+    *,
+    batch_size: int = MAX_CONCAT_BATCH,
+    timeout: int = 1800,
+) -> Path:
+    """Lossless concat via FFmpeg concat demuxer, batching hierarchically if needed."""
+    out = Path(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    items = [str(Path(c).resolve()) for c in clips]
+    bs = max(2, int(batch_size or MAX_CONCAT_BATCH))
+    temps: list[Path] = []
+    try:
+        level = 0
+        while len(items) > bs:
+            next_items: list[str] = []
+            for start in range(0, len(items), bs):
+                chunk = items[start : start + bs]
+                if len(chunk) == 1:
+                    next_items.append(chunk[0])
+                    continue
+                inter = out.parent / f".{out.stem}-cc-l{level}-{start}.mp4"
+                temps.append(inter)
+                _run_concat_list(ffmpeg, chunk, inter, temps, timeout=timeout)
+                next_items.append(str(inter))
+            items = next_items
+            level += 1
+        _run_concat_list(ffmpeg, items, out, temps, timeout=timeout)
+        return out
+    finally:
+        for tmp in temps:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _run_concat_list(ffmpeg: str, clips: list[str], out: Path, temps: list[Path], *, timeout: int = 1800) -> None:
+    lst = out.parent / f".{out.stem}-list.txt"
+    temps.append(lst)
+    lst.write_text("".join(f"file '{escape_concat_path(c)}'\n" for c in clips), encoding="utf-8")
+    cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+           "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(out)]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if done.returncode != 0:
+        raise ValueError(f"Stream-copy concat failed: {(done.stderr or '').strip()[:400]}")
+
+
 def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] | None = None,
              subtitles: str | Path | None = None, credits_text: str = "",
              transition_seconds: float = 0.0, master_volume: float = 1.0,
              fade_in: float = 0.0, fade_out: float = 1.0,
              width: int = 0, height: int = 0, fps: int = 24, fit: str = "pad",
+             allow_stream_copy: bool = True, batch_size: int = MAX_FILTER_INPUTS,
              timeout: int = 1800) -> dict:
     """Assemble clips (+ audio mix, transitions, subtitles, credits card) into one MP4."""
     output = Path(output)
@@ -237,6 +416,98 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
             sidecar_target = output.with_suffix(".srt")
             shutil.copyfile(sub_path, sidecar_target)
             sub_sidecar = str(sidecar_target)
+
+        # Fast lossless stream-copy path when clips are strictly compatible
+        stream_copied = False
+        stream_copy_reasons: list[str] = []
+        has_extra_audio = bool([t for t in (audio_tracks or []) if t.get("path")])
+        if allow_stream_copy and len(real_clips) >= 2 and not use_xfade and not burn_subs and not has_extra_audio:
+            compat = check_stream_copy_compatible(
+                ffmpeg, real_clips, target_width=width, target_height=height, target_fps=fps,
+            )
+            if compat["compatible"]:
+                try:
+                    concat_stream_copy(ffmpeg, real_clips, output, batch_size=max(2, batch_size), timeout=timeout)
+                    stream_copied = True
+                    result = {
+                        "output": str(output),
+                        "clips": len(real_clips),
+                        "audio_tracks": 0,
+                        "bytes": output.stat().st_size,
+                        "total_seconds": round(total_seconds, 2),
+                        "resolution": f"{width}x{height}",
+                        "fps": fps,
+                        "subtitles_burned": False,
+                        "stream_copied": True,
+                        "stream_copy_reasons": [],
+                    }
+                    if sub_sidecar:
+                        result["subtitles_sidecar"] = Path(sub_sidecar).name
+                    if credits_text:
+                        result["credits"] = credits_text
+                        result["credits_rendered"] = credits_rendered
+                    return result
+                except ValueError as exc:
+                    stream_copy_reasons = [f"concat_runtime_fallback:{exc}"]
+            else:
+                stream_copy_reasons = list(compat["reasons"][:12])
+        elif not allow_stream_copy:
+            stream_copy_reasons = ["disabled_by_caller"]
+
+        # Hierarchical chunked re-encoding for long productions (> batch_size clips)
+        # Prevents exhausting OS file-descriptor limits (e.g. macOS default ulimit -n 256).
+        bs = max(2, int(batch_size or MAX_FILTER_INPUTS))
+        if len(real_clips) > bs and not use_xfade and not burn_subs:
+            chunk_files: list[str] = []
+            for start in range(0, len(real_clips), bs):
+                chunk = real_clips[start : start + bs]
+                chunk_out = output.parent / f".{output.stem}-chunk-{start}.mp4"
+                temp_files.append(chunk_out)
+                assemble(
+                    chunk, chunk_out, width=width, height=height, fps=fps, fit=fit,
+                    allow_stream_copy=False, batch_size=bs, timeout=timeout,
+                )
+                chunk_files.append(str(chunk_out))
+            merged_video = output.parent / f".{output.stem}-merged.mp4" if has_extra_audio else output
+            if has_extra_audio:
+                temp_files.append(merged_video)
+            concat_stream_copy(ffmpeg, chunk_files, merged_video, batch_size=MAX_CONCAT_BATCH, timeout=timeout)
+            if has_extra_audio:
+                fade_out_start = max(0.0, total_seconds - fade_out) if fade_out > 0 else None
+                mix_path = output.parent / f".{output.stem}-mix.m4a"
+                mixed = _mix_audio(audio_tracks or [], mix_path, master_volume=master_volume,
+                                   fade_in=fade_in, fade_out=fade_out, fade_out_start=fade_out_start,
+                                   total_seconds=total_seconds)
+                if mixed:
+                    temp_files.append(mixed)
+                    mux_cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", "-i", str(merged_video),
+                               "-i", str(mixed), "-map", "0:v", "-map", "1:a",
+                               "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-shortest",
+                               "-movflags", "+faststart", str(output)]
+                    done_mux = subprocess.run(mux_cmd, capture_output=True, text=True, timeout=timeout)
+                    if done_mux.returncode != 0:
+                        raise ValueError(f"Hierarchical mux failed: {(done_mux.stderr or '').strip()[:300]}")
+                else:
+                    shutil.copyfile(merged_video, output)
+            result = {
+                "output": str(output),
+                "clips": len(real_clips),
+                "audio_tracks": len([t for t in (audio_tracks or []) if t.get("path")]),
+                "bytes": output.stat().st_size,
+                "total_seconds": round(total_seconds, 2),
+                "resolution": f"{width}x{height}",
+                "fps": fps,
+                "subtitles_burned": False,
+                "stream_copied": False,
+                "hierarchical_chunks": len(chunk_files),
+                "stream_copy_reasons": stream_copy_reasons,
+            }
+            if sub_sidecar:
+                result["subtitles_sidecar"] = Path(sub_sidecar).name
+            if credits_text:
+                result["credits"] = credits_text
+                result["credits_rendered"] = credits_rendered
+            return result
 
         # Build filter_complex normalizing every input clip so heterogeneous sizes/fps never fail.
         inputs: list[str] = []
@@ -312,6 +583,8 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
             "resolution": f"{width}x{height}",
             "fps": fps,
             "subtitles_burned": burn_subs,
+            "stream_copied": stream_copied,
+            "stream_copy_reasons": stream_copy_reasons,
         }
         if sub_sidecar:
             result["subtitles_sidecar"] = Path(sub_sidecar).name
