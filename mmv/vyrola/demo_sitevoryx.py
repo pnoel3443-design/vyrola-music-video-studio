@@ -149,13 +149,33 @@ def build_sitevoryx_demo(
     *,
     aspect: str = "9:16",
     render_clips: bool = False,
+    screenshots: list[str | Path] | None = None,
+    duration_target: int = 30,
 ) -> dict[str, Any]:
-    """Create (or refresh) the SITEVORYX demo project & assets inside ``home``."""
+    """Create (or refresh) the SITEVORYX demo project & assets inside ``home``.
+
+    Accepts real user-supplied ``screenshots`` (preferred — marked ``user_provided``).
+    When omitted, generates a clean clearly labeled wireframe placeholder
+    (``placeholder_wireframe``) and NEVER presents it as a real production capture.
+    """
     home_p = Path(home)
     fmt = FORMATS.get(aspect, FORMATS["9:16"])
     demo_dir = home_p / "vyrola" / "demos" / "sitevoryx"
     demo_dir.mkdir(parents=True, exist_ok=True)
-    shot_path = _render_sample_sitevoryx_screenshot(demo_dir / "sitevoryx-screen.png")
+    user_shots = [Path(s).expanduser() for s in (screenshots or []) if s and Path(s).expanduser().is_file()]
+    if user_shots:
+        asset_source = "user_provided"
+        shot_paths = user_shots
+        shot_path = user_shots[0]
+        asset_warning_fr = f"{len(user_shots)} capture(s) réelle(s) fournie(s) par l'utilisateur."
+    else:
+        asset_source = "placeholder_wireframe"
+        shot_path = _render_sample_sitevoryx_screenshot(demo_dir / "sitevoryx-screen.png")
+        shot_paths = [shot_path]
+        asset_warning_fr = (
+            "MAQUETTE PROVISOIRE : aucune capture réelle fournie. Importez vos vraies captures "
+            "SITEVORYX avant publication pour éviter de présenter un visuel générique."
+        )
 
     scenes: list[dict[str, Any]] = []
     queue_items: list[dict[str, Any]] = []
@@ -179,9 +199,10 @@ def build_sitevoryx_demo(
         )
         mockup_path: Path | None = None
         if spec.get("use_mockup"):
+            picked_shot = shot_paths[spec["index"] % len(shot_paths)]
             mockup_path = demo_dir / f"mockup-{aspect.replace(':', 'x')}-s{spec['number']}.png"
             brand_text.render_screen_mockup(
-                shot_path, mockup_path,
+                picked_shot, mockup_path,
                 width=fmt["width"] // 2, height=fmt["height"] // 2,
                 device=spec["use_mockup"],
             )
@@ -279,6 +300,10 @@ def build_sitevoryx_demo(
         "hashtags": HASHTAGS,
         "subtitles_srt": str(srt_path),
         "screenshot_png": str(shot_path),
+        "screenshots_used": [str(p) for p in shot_paths],
+        "asset_source": asset_source,
+        "is_placeholder": asset_source != "user_provided",
+        "asset_warning_fr": asset_warning_fr,
         "brand_check": check_res,
         "rendered_previews": rendered,
         "scenes": scenes,

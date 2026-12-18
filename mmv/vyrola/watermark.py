@@ -44,6 +44,49 @@ def _load_font(size_px: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+ALLOWED_LOGO_EXTENSIONS = (".png", ".svg", ".webp", ".jpg", ".jpeg")
+
+
+def _rasterize_svg_logo(svg_path: Path, out_png: Path, *, max_dim: int = 1024) -> Path:
+    """Convert an SVG logo to transparent PNG via cairosvg / rsvg-convert / inkscape / macOS qlmanage."""
+    import shutil as _shutil
+    import subprocess as _subprocess
+
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import cairosvg  # type: ignore[import-not-found]
+        cairosvg.svg2png(url=str(svg_path), write_to=str(out_png), output_width=max_dim)
+        if out_png.is_file() and out_png.stat().st_size > 0:
+            return out_png
+    except Exception:                                         # noqa: BLE001
+        pass
+    for bin_name, args_fn in (
+        ("rsvg-convert", lambda b: [b, "-w", str(max_dim), "-f", "png", "-o", str(out_png), str(svg_path)]),
+        ("inkscape", lambda b: [b, str(svg_path), "--export-type=png", f"--export-width={max_dim}", f"--export-filename={out_png}"]),
+    ):
+        exe = _shutil.which(bin_name)
+        if exe:
+            try:
+                _subprocess.run(args_fn(exe), check=True, capture_output=True, timeout=20)
+                if out_png.is_file() and out_png.stat().st_size > 0:
+                    return out_png
+            except Exception:                                 # noqa: BLE001
+                pass
+    ql = _shutil.which("qlmanage")
+    if ql:
+        try:
+            _subprocess.run([ql, "-t", "-s", str(max_dim), "-o", str(out_png.parent), str(svg_path)], check=True, capture_output=True, timeout=15)
+            ql_out = out_png.parent / f"{svg_path.name}.png"
+            if ql_out.is_file() and ql_out.stat().st_size > 0:
+                ql_out.replace(out_png)
+                return out_png
+        except Exception:                                     # noqa: BLE001
+            pass
+    raise ValueError(
+        "Impossible de convertir le logo SVG sur cette machine (installez cairosvg ou librsvg, ou importez le logo en PNG/JPG/WebP)."
+    )
+
+
 def render_watermark_png(
     output_png: str | Path,
     *,
@@ -62,6 +105,8 @@ def render_watermark_png(
     alpha_scale = max(0.05, min(1.0, float(opacity)))
 
     lp = Path(logo_path).expanduser() if logo_path else None
+    if lp and lp.is_file() and lp.suffix.lower() == ".svg":
+        lp = _rasterize_svg_logo(lp, out.parent / f"{out.stem}-svg.png", max_dim=max(256, target_w * 2))
     if lp and lp.is_file() and lp.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg"):
         with Image.open(lp) as im:
             rgba = im.convert("RGBA")
@@ -71,7 +116,7 @@ def render_watermark_png(
     else:
         label = (text or "").strip()
         if not label:
-            raise ValueError("Watermark requires either text or a valid PNG/WebP/JPG logo file.")
+            raise ValueError("Watermark requires either text or a valid PNG/SVG/WebP/JPG logo file.")
         font_px = max(16, int(round(target_w / max(4, len(label) * 0.58))))
         font = _load_font(font_px)
         probe = Image.new("RGBA", (16, 16), (0, 0, 0, 0))

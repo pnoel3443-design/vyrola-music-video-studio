@@ -66,7 +66,44 @@ _HW_HEVC_BY_OS = {
 }
 
 
-def detect_hardware_encoders(ffmpeg: str = "ffmpeg", *, refresh: bool = False) -> dict:
+_VERIFIED_HW_ENCODERS: dict[str, dict[str, bool]] = {}
+
+
+def verify_hardware_encoder_runtime(ffmpeg: str, encoder: str, *, refresh: bool = False) -> bool:
+    """Actually test-encode 2 tiny frames to prove a hardware encoder works at runtime."""
+    enc = (encoder or "").strip().lower()
+    if not enc or enc in ("libx264", "libx265"):
+        return True
+    try:
+        exe = resolve_ffmpeg(ffmpeg)
+    except ValueError:
+        return False
+    with _HW_LOCK:
+        cached = None if refresh else _VERIFIED_HW_ENCODERS.get(exe, {}).get(enc)
+    if cached is not None:
+        return cached
+    ok = False
+    try:
+        proc = subprocess.run(
+            [
+                exe, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=black:s=128x128:r=10:d=0.2",
+                "-frames:v", "2", "-pix_fmt", "yuv420p",
+                "-c:v", enc, "-f", "null", "-",
+            ],
+            capture_output=True, text=True, timeout=10,
+        )
+        ok = proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    with _HW_LOCK:
+        _VERIFIED_HW_ENCODERS.setdefault(exe, {})[enc] = ok
+        if not ok:
+            _FAILED_HW_ENCODERS.setdefault(exe, set()).add(enc)
+    return ok
+
+
+def detect_hardware_encoders(ffmpeg: str = "ffmpeg", *, refresh: bool = False, verify_runtime: bool = False) -> dict:
     """Detect FFmpeg hardware video encoders honestly (cached per executable).
 
     Note: listing an encoder in ``ffmpeg -encoders`` proves the FFmpeg build was
@@ -101,16 +138,29 @@ def detect_hardware_encoders(ffmpeg: str = "ffmpeg", *, refresh: bool = False) -
     hevc_order = _HW_HEVC_BY_OS.get(plat, ())
     h264_hw = [e for e in h264_order if e in names and e not in failed]
     hevc_hw = [e for e in hevc_order if e in names and e not in failed]
+    verified_map: dict[str, bool] = {}
+    if verify_runtime:
+        for e in list(h264_hw) + list(hevc_hw):
+            verified_map[e] = verify_hardware_encoder_runtime(exe, e, refresh=refresh)
+        with _HW_LOCK:
+            failed = set(_FAILED_HW_ENCODERS.get(exe, set()))
+        h264_hw = [e for e in h264_hw if verified_map.get(e)]
+        hevc_hw = [e for e in hevc_hw if verified_map.get(e)]
+    else:
+        with _HW_LOCK:
+            verified_map = dict(_VERIFIED_HW_ENCODERS.get(exe, {}))
     return {
         "ffmpeg": exe,
         "platform": plat,
         "h264": h264_hw,
         "hevc": hevc_hw,
+        "compiled_in_h264": [e for e in h264_order if e in names],
         "preferred_h264": h264_hw[0] if h264_hw else "libx264",
         "preferred_hevc": hevc_hw[0] if hevc_hw else "libx265",
         "software_only": not h264_hw and not hevc_hw,
         "failed_runtime": sorted(failed),
-        "detection_note": "compiled_in_until_runtime_verified",
+        "runtime_verified": verified_map,
+        "detection_note": "runtime_verified" if verify_runtime else "compiled_in_until_runtime_verified",
     }
 
 
