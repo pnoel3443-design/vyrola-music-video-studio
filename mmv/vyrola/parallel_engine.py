@@ -562,6 +562,8 @@ class ParallelRenderEngine:
                             in_flight[fut] = node["id"]
                         self.save(dag)
                         snap = summarize_dag(dag)
+                    _notify(snap)
+
                     if not in_flight:
                         if made_noop and not ev.is_set():
                             continue

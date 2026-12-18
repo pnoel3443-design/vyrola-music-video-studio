@@ -26,6 +26,11 @@ def all_engines() -> list[VideoEngine]:
         engines.append(FastWanEngine())
     except ImportError:
         pass
+    try:
+        from .mlx_video import MlxVideoEngine
+        engines.append(MlxVideoEngine())
+    except ImportError:
+        pass
     engines.extend([PhospheneEngine(), WanGPEngine(), FFmpegMotionEngine()])
     return engines
 
@@ -103,6 +108,7 @@ def machine_profile(report: dict | None = None) -> dict:
 
 ENGINE_TARGETS = {
     "fastmetal": ["mac_apple_silicon"],
+    "mlx_video": ["mac_apple_silicon"],
     "fastwan": ["workstation", "windows_nvidia"],   # Linux & Windows WSL2 CUDA
     "phosphene": ["mac_apple_silicon"],
     "wangp": ["windows_nvidia", "windows_amd", "windows_cpu", "workstation"],
@@ -171,9 +177,11 @@ def _is_engine_usable(name: str, status: dict, *, require_i2v: bool = False,
         return True
     # Never auto-select an AI engine without verified local models (except Phosphene if live API handles catalog).
     models = status.get("models") or []
-    if name in ("fastmetal", "fastwan", "wangp") and not models:
+    if name in ("fastmetal", "fastwan", "wangp", "mlx_video") and not models:
         return False
     if require_i2v and name == "fastmetal":
+        return False
+    if name == "mlx_video" and ram_gb and ram_gb < 15.0:
         return False
     if require_i2v and name == "fastwan":
         if not any("ti2v" in m.lower() or "i2v" in m.lower() for m in models):
@@ -204,6 +212,10 @@ def select_video_engine(profile: dict | None = None, *, statuses_list: list[dict
     if family == "windows_nvidia" and "wangp" in preferred and "fastwan" in preferred:
         preferred.remove("wangp")
         preferred.insert(preferred.index("fastwan"), "wangp")
+    # On Apple Silicon when strict I2V is requested, prefer mlx_video/phosphene (FastMetal MLX is T2V-only).
+    if require_i2v and family == "mac_apple_silicon" and "mlx_video" not in preferred:
+        idx = preferred.index("phosphene") if "phosphene" in preferred else len(preferred) - 1
+        preferred.insert(idx, "mlx_video")
     compatible_order = [n for n in preferred if family in ENGINE_TARGETS.get(n, [])]
     for n in ENGINE_TARGETS:
         if n not in compatible_order and family in ENGINE_TARGETS[n]:
@@ -300,6 +312,143 @@ def universal_hardware_profiles() -> list[dict]:
             "note_en": "FFmpeg camera animation, multi-track montage, narration, subtitles and multi-format export. CPU-only video diffusion is impractically slow.",
         },
     ]
+
+
+def classify_hardware_tier(profile: dict | None = None) -> str:
+    """Classify machine capability tier without ever capping powerful workstations."""
+    prof = profile or machine_profile()
+    fam = str(prof.get("family") or "unknown")
+    ram = float(prof.get("ram_gb") or 0.0)
+    gpu = prof.get("gpu") or {}
+    vram = float(gpu.get("nvidia_vram_gb") or gpu.get("amd_vram_gb") or 0.0)
+    if fam == "mac_apple_silicon":
+        if ram >= 64:
+            return "mac_ultra"
+        if ram >= 32:
+            return "mac_pro_max"
+        if ram >= 24:
+            return "mac_mid_24gb"
+        if ram >= 15:
+            return "mac_entry_16gb"
+        return "mac_low_8gb"
+    if fam in ("workstation", "windows_nvidia"):
+        if vram >= 24:
+            return "nvidia_workstation_24gb_plus"
+        if vram >= 12:
+            return "nvidia_mid_12_16gb"
+        if vram >= 6:
+            return "nvidia_entry_6_8gb"
+    return "cpu_or_limited"
+
+
+def smart_select_pipeline(
+    *,
+    profile: dict | None = None,
+    statuses_list: list[dict] | None = None,
+    mode: str = "auto",
+    duration_seconds: float = 15.0,
+    require_continuity: bool = False,
+    require_i2v: bool = False,
+    has_reference_images: bool = False,
+    aspect: str = "16:9",
+    chip_name: str = "",
+    gpu_count: int = 1,
+    pressure_level: str = "normal",
+    use_experimental_kv_cache: bool = False,
+) -> dict:
+    """MAGIC SMART AI ENGINE — unified image + video + concurrency plan across 5 modes.
+
+    Never caps high-end machines (32–128 GB Mac Pro/Max/Ultra or 24 GB+ CUDA
+    workstations) to Mac M2 16 GB limits. Explicitly distinguishes true AI video
+    from FFmpeg still-image camera animation (``is_ai_video``).
+    """
+    prof = profile or machine_profile()
+    fam = str(prof.get("family") or "unknown")
+    ram = float(prof.get("ram_gb") or 0.0)
+    gpu = prof.get("gpu") or {}
+    vram = float(gpu.get("nvidia_vram_gb") or gpu.get("amd_vram_gb") or 0.0)
+    tier = classify_hardware_tier(prof)
+    norm_mode = (mode or "auto").strip().lower()
+    if norm_mode not in CREATION_MODES:
+        norm_mode = "auto"
+
+    need_i2v = bool(require_i2v or (require_continuity and has_reference_images))
+    video_choice = select_video_engine(
+        profile=prof, statuses_list=statuses_list, mode=norm_mode, require_i2v=need_i2v,
+    )
+    chosen_video = str(video_choice.get("chosen") or "ffmpeg_motion")
+    is_ai_video = chosen_video != "ffmpeg_motion"
+
+    # Build image plan via MAGIC IMAGE ENGINE (respects PREMIUM/CINEMA native res & 512 tok lock)
+    from ..magic_image_engine import plan_image_run
+    img_plan = plan_image_run(
+        mode=norm_mode,
+        aspect=aspect,
+        has_reference=bool(has_reference_images or require_continuity),
+        ram_gb=ram if ram > 0 else 16.0,
+        vram_gb=vram,
+        pressure_level=pressure_level,
+        platform_name="Darwin" if fam == "mac_apple_silicon" else str(prof.get("system") or ""),
+        chip_gen=chip_name,
+        options={"use_kv_cache": bool(use_experimental_kv_cache)},
+    )
+
+    from ..parallel_engine import compute_worker_budgets
+    budgets = compute_worker_budgets(
+        ram_gb=ram if ram > 0 else 16.0,
+        vram_gb=vram,
+        gpu_count=gpu_count,
+        pressure_level=pressure_level,
+        is_apple_silicon=(fam == "mac_apple_silicon"),
+    )
+
+    # Strategy summary (honest about T2V vs I2V vs FFmpeg)
+    if has_reference_images and not is_ai_video:
+        strategy = "image_first_edit_plus_ffmpeg_motion"
+        note_fr = (
+            "Images cohérentes via FLUX.2 Edit puis animation caméra FFmpeg "
+            "(AUCUN moteur vidéo IA I2V actif — animation d'image fixe, pas de vidéo IA)."
+        )
+        note_en = (
+            "Consistent stills via FLUX.2 Edit then FFmpeg camera motion "
+            "(NO active I2V AI video engine — still-image animation, NOT AI video)."
+        )
+    elif has_reference_images and is_ai_video:
+        strategy = "image_first_edit_plus_ai_i2v"
+        note_fr = f"Images cohérentes via FLUX.2 Edit puis vraie vidéo IA via {chosen_video}."
+        note_en = f"Consistent stills via FLUX.2 Edit then true AI video via {chosen_video}."
+    elif is_ai_video:
+        strategy = "ai_t2v_direct"
+        note_fr = f"Vraie vidéo IA via {chosen_video} (mode {norm_mode.upper()})."
+        note_en = f"True AI video via {chosen_video} ({norm_mode.upper()} mode)."
+    else:
+        strategy = "stills_plus_ffmpeg_motion"
+        note_fr = "Animation caméra FFmpeg sur images/cartes (pas de vidéo IA)."
+        note_en = "FFmpeg camera motion on stills/cards (NOT AI video)."
+
+    # Recommend chaptered DAG for ALL durations (5 s -> 1 h+)
+    use_parallel_dag = True
+    return {
+        "mode": norm_mode,
+        "hardware_tier": tier,
+        "family": fam,
+        "ram_gb": ram,
+        "vram_gb": vram,
+        "duration_seconds": float(duration_seconds or 0.0),
+        "strategy": strategy,
+        "video_engine": chosen_video,
+        "video_selection": video_choice,
+        "is_ai_video": is_ai_video,
+        "video_kind_label_fr": "Vidéo IA" if is_ai_video else "Animation d'image fixe (FFmpeg)",
+        "video_kind_label_en": "AI Video" if is_ai_video else "Still-image animation (FFmpeg)",
+        "image_plan": img_plan,
+        "worker_budgets": budgets,
+        "use_parallel_dag": use_parallel_dag,
+        "native_resolution_locked": norm_mode in ("premium", "cinema"),
+        "requires_visual_inspection": bool(require_continuity or has_reference_images),
+        "note_fr": note_fr,
+        "note_en": note_en,
+    }
 
 
 def active_engine_progress() -> dict:

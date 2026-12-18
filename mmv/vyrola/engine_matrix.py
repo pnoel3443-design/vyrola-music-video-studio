@@ -105,6 +105,24 @@ MATRIX = [
         "evidence": VERIFIED_HERE,
         "notes": "FFmpeg scale/pad to every delivery shape at the studio's CRF-6 quality; real exports produced in tests and in the first test report.",
     },
+    {
+        "task": "image", "engine": "MFLUX FLUX.2-klein-4B (persistent worker, 4-bit MLX, Apache-2.0)",
+        "mac_m2_16gb": "verified_cli (39.66 s / 71.39 s float16 baseline)", "windows_11": "not_recommended (macOS MLX)",
+        "evidence": EXPECTED_M2,
+        "notes": "Persistent worker eliminates ~5 s reload; float16 already used in M2 baseline. Experimental Flux2KVCache OFF by default. PREMIUM/CINEMA keep native resolution.",
+    },
+    {
+        "task": "image", "engine": "stable-diffusion.cpp / sd-cli (MIT, optional external CLI)",
+        "mac_m2_16gb": "experimental (Metal 3D-conv VAE slower than mflux)", "windows_11": "expected (CUDA/Vulkan)",
+        "evidence": EXPECTED_M2,
+        "notes": "Detection-only optional backend; prefer mflux on Apple Silicon and CUDA on Windows/Linux.",
+    },
+    {
+        "task": "video_i2v", "engine": "mlx-video Wan 2.2 TI2V-5B (Apple Silicon MLX, optional external)",
+        "mac_m2_16gb": "not_tested (experimental adapter)", "windows_11": "not_recommended (macOS MLX)",
+        "evidence": EXPECTED_M2,
+        "notes": "Wan 2.2 weights Apache-2.0; verify wrapper license. Complements T2V-only FastMetal MLX. Not tested on hardware yet.",
+    },
 ]
 
 

@@ -197,3 +197,9 @@ def select_engines(report: dict, settings: dict | None = None,
             "comfy_video_models": comfy_video, "comfy_lipsync_models": comfy_lipsync,
         },
     }
+
+
+def smart_select_pipeline(**kwargs):
+    """Re-export MAGIC SMART AI ENGINE unified planner (avoids circular imports)."""
+    from .video_engines import smart_select_pipeline as _impl
+    return _impl(**kwargs)
