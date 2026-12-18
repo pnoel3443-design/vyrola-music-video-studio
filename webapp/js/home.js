@@ -3260,20 +3260,15 @@ function renderLiveProduction(data) {
   document.body.classList.toggle("nx-has-live-job", isBusy);
   // Mirror the permanent red banner when #nx-studio (Studio Pro) is visible so it appears on ALL pages.
   const studioHidden = Boolean($("#nx-studio")?.hidden ?? true);
-  let portal = $("#nx-live-banner-studio");
-  if (isBusy && !studioHidden) {
-    if (!portal) {
-      portal = document.createElement("button");
-      portal.type = "button";
-      portal.id = "nx-live-banner-studio";
-      portal.className = "nx-live-banner nx-live-banner-fixed";
+  const portal = $("#nx-live-banner-studio");
+  if (portal) {
+    if (isBusy && !studioHidden) {
       portal.onclick = () => { showHome(); const dr = $("#nx-live-drawer"); if (dr) dr.hidden = false; };
-      document.body.prepend(portal);
+      portal.textContent = i18nT("ui.live.banner", "CRÉATION EN COURS — VOIR MA VIDÉO ET SA PROGRESSION");
+      portal.hidden = false;
+    } else {
+      portal.hidden = true;
     }
-    portal.textContent = i18nT("ui.live.banner", "CRÉATION EN COURS — VOIR MA VIDÉO ET SA PROGRESSION");
-    portal.hidden = false;
-  } else if (portal) {
-    portal.hidden = true;
   }
   if (!isBusy) return;
 

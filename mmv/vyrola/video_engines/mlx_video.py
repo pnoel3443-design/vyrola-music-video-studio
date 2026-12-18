@@ -70,8 +70,8 @@ class MlxVideoEngine(VideoEngine):
             return EngineStatus(
                 name=self.name, label=self.label, status="incompatible",
                 installed=False, running=False,
-                license_note_en="Wan 2.2 weights are Apache-2.0; verify Blaizzy/mlx-video wrapper license before commercial redistribution.",
-                license_note_fr="Poids Wan 2.2 en Apache-2.0 ; vérifiez la licence du wrapper Blaizzy/mlx-video avant redistribution commerciale.",
+                license_note_en="Blaizzy/mlx-video wrapper is MIT (verified); Wan 2.2 weights are Apache-2.0.",
+                license_note_fr="Le wrapper Blaizzy/mlx-video est sous licence MIT (vérifiée) ; les poids Wan 2.2 sont en Apache-2.0.",
                 detail_en="Requires Apple Silicon macOS (M1/M2/M3/M4/M5).",
                 detail_fr="Requiert macOS Apple Silicon (M1/M2/M3/M4/M5).",
             )

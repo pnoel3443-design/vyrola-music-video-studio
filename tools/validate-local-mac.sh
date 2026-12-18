@@ -141,4 +141,21 @@ print('Cache FastVideo:', json.dumps(inspect_prompt_cache(), ensure_ascii=False)
 "
 
 echo ""
+echo "=== 9. ULTRA TURBO ENGINE (12 langues, worker mflux IPC, DAG, stream-copy) ==="
+PYTHONPATH=. "$PYTHON" -c "
+import json
+from mmv.vyrola.multilingual import audit_locales
+from mmv.vyrola.magic_image_engine import detect_sd_cpp
+from mmv.vyrola.image_gen import find_mflux_python
+rep = audit_locales()
+print('Locales actives:', rep['active_count'], '/', rep['total_languages'], rep['active_languages'])
+print('mflux Python:', find_mflux_python() or 'non détecté')
+print('sd-cli (MIT):', json.dumps(detect_sd_cpp(), ensure_ascii=False))
+"
+echo "Benchmarks reproductibles disponibles :"
+echo "  $PYTHON tools/bench-vyrola-scenarios.py"
+echo "  $PYTHON tools/bench-flux2-m2.py          # offline par défaut, float16 = baseline M2"
+echo "  $PYTHON tools/bench-flux2-m2.py --include-experimental-kv  # A/B Flux2KVCache (OFF par défaut)"
+
+echo ""
 echo "=== Validation locale macOS terminée ==="

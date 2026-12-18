@@ -65,6 +65,17 @@ with tempfile.TemporaryDirectory() as td:
     print('9:16:', res916['measured']['output_resolution'], res916['measured']['render_seconds'])
 "
 
+Write-Host "`n=== 7. ULTRA TURBO ENGINE (12 langues, sd-cli, benchmarks) ===" -ForegroundColor Cyan
+& $Python -c "
+import json
+from mmv.vyrola.multilingual import audit_locales
+from mmv.vyrola.magic_image_engine import detect_sd_cpp
+rep = audit_locales()
+print('Locales actives:', rep['active_count'], '/', rep['total_languages'], rep['active_languages'])
+print('sd-cli (MIT):', json.dumps(detect_sd_cpp(), ensure_ascii=False))
+"
+Write-Host "Benchmark 8 scénarios: $Python tools/bench-vyrola-scenarios.py" -ForegroundColor Cyan
+
 Write-Host "`nNOTE Windows natif: préférez Diffusers / ComfyUI (GPL-3.0, outil externe) ou WanGP (WanGP Community License 2.0 — outil externe uniquement, non intégré commercialement) avant WSL2. FastWan CUDA requiert Linux ou WSL2." -ForegroundColor Yellow
 Write-Host "NOTE Licences LLM: Qwen2.5-3B est non-commercial (Qwen Research License). Préférez qwen3:4b, qwen3:1.7b, qwen2.5:1.5b ou qwen2.5:7b (Apache-2.0)." -ForegroundColor Yellow
 Write-Host "=== Validation locale Windows terminée ===" -ForegroundColor Green

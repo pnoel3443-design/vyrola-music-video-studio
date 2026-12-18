@@ -53,7 +53,7 @@ def step01_app_boots(ctx):
 # ---------------------------------------------------------------- STEP 02
 def step02_i18n_served(ctx):
     english = ctx["client"].get("/api/vyrola/i18n?lang=en").json()
-    assert set(english["languages"]) == {"fr", "en"}
+    assert {"fr", "en"}.issubset(set(english["languages"])) and len(english["languages"]) == 12
     assert english["strings"]["nav.scenario"] == "Scenario & Timeline"
     french = ctx["client"].get("/api/vyrola/i18n?lang=fr").json()
     assert french["lang"] == "fr"

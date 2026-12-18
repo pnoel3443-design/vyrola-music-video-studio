@@ -190,7 +190,7 @@ def test_nexora_registry_honest():
     from mmv.nexora import aggregate_status, one_heavy_engine_at_a_time, resource_report
     snapshot = aggregate_status()
     ids = [engine["id"] for engine in snapshot["engines"]]
-    assert ids == ["ollama", "comfyui", "fastmetal", "fastwan", "phosphene", "wangp", "ffmpeg", "voice", "safety"]
+    assert ids == ["ollama", "comfyui", "fastmetal", "fastwan", "mlx_video", "phosphene", "wangp", "ffmpeg", "voice", "safety"]
     by_id = {engine["id"]: engine for engine in snapshot["engines"]}
     assert by_id["safety"]["status"] == "installed_tested"
     assert by_id["phosphene"]["heavy"] and by_id["wangp"]["heavy"]
