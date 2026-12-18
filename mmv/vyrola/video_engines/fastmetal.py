@@ -1051,93 +1051,196 @@ class FastMetalEngine(VideoEngine):
 
         job_id = f"fm-{uuid.uuid4().hex[:8]}"
         started = time.monotonic()
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, bufsize=1, cwd=str(repo), env=env, start_new_session=True,
-        )
-        with _LOCK:
-            _JOBS[job_id] = {
-                "proc": proc, "state": "running", "started": started,
-                "stage": "starting",
-                "phase": "starting",
-                "phase_fr": "Initialisation FastMetal…",
-                "phase_en": "Starting FastMetal…",
-                "pct": 2,
-                "pct_source": "phase_estimate",
-                "step": 0, "steps_total": spec.get("steps", 3),
-                "model_key": chosen_key,
-                "resolution": f"{width}x{height}",
-                "num_frames": plan["num_frames"],
-                "fast_rife": bool(fast_rife if fast_rife is not None else plan["fast_rife"]),
-                "compile_dit": "--compile" in cmd or (spec["family"] == "wan21" and "--no-mlx-compile" not in cmd),
-                "last_log": "",
-                "adjustments_fr": list(plan["adjustments_fr"]),
-                "adjustments_en": list(plan["adjustments_en"]),
-                "memory_pressure": mp,
-            }
+        opts = dict(request.engine_options or {})
+        env_worker = os.environ.get("VYROLA_FASTMETAL_WORKER", "1").strip().lower() not in ("0", "false", "no", "off")
+        if "use_worker" in opts:
+            want_worker = bool(opts["use_worker"])
+        elif str(opts.get("backend") or "").strip().lower() in ("subprocess", "lota", "subprocess_lota"):
+            want_worker = False
+        else:
+            want_worker = env_worker
+        if opts.get("experimental_i2v_first_frame") and not opts.get("allow_experimental_i2v"):
+            want_worker = False
 
-        stdout_lines: list[str] = []
-        stderr_lines: list[str] = []
+        compile_used = "--compile" in cmd or (spec["family"] == "wan21" and "--no-mlx-compile" not in cmd)
+        eff_rife = bool(fast_rife if fast_rife is not None else plan["fast_rife"])
+        fallback_warnings: list[str] = []
+        execution_mode = "subprocess_lota"
+        worker_meta: dict[str, Any] = {}
+        worker_ok = False
+        worker_log = ""
 
-        def _read_stdout() -> None:
-            if not proc.stdout:
-                return
-            for raw_line in proc.stdout:
-                line = raw_line.rstrip("\r\n")
-                stdout_lines.append(line)
-                if len(stdout_lines) > 400:
-                    del stdout_lines[:100]
-                parsed = parse_fastmetal_log_line(line)
+        if want_worker:
+            from .fastmetal_worker import get_fastmetal_worker
+            worker = get_fastmetal_worker()
+            st_res = worker.start(py, repo=repo, ram_gb=ram or 16.0)
+            if st_res.get("ok"):
                 with _LOCK:
-                    entry = _JOBS.get(job_id)
-                    if not entry:
-                        continue
-                    if line.strip():
-                        entry["last_log"] = line.strip()[:200]
-                    if parsed:
-                        entry.update(parsed)
+                    _JOBS[job_id] = {
+                        "proc": None, "worker_client": worker, "state": "running", "started": started,
+                        "stage": "starting", "phase": "starting",
+                        "phase_fr": "Worker persistant FastMetal…",
+                        "phase_en": "FastMetal persistent worker…",
+                        "pct": 5, "pct_source": "phase_estimate",
+                        "step": 0, "steps_total": spec.get("steps", 3),
+                        "model_key": chosen_key, "resolution": f"{width}x{height}",
+                        "num_frames": plan["num_frames"], "fast_rife": eff_rife,
+                        "compile_dit": compile_used, "last_log": "",
+                        "adjustments_fr": list(plan["adjustments_fr"]),
+                        "adjustments_en": list(plan["adjustments_en"]),
+                        "memory_pressure": mp, "execution_mode": "persistent_worker",
+                    }
+                w_req: dict[str, Any] = {
+                    "cmd": "generate",
+                    "script_path": str(script),
+                    "model_root": model_root,
+                    "family": spec["family"],
+                    "cwd": str(repo),
+                    "cli_args": cmd[2:],
+                    "output_path": str(out_path),
+                    "fast_rife": eff_rife,
+                    "already_interpolated": bool(opts.get("already_interpolated", False)),
+                    "allow_download": bool(opts.get("allow_download", False)),
+                }
+                if opts.get("mlx_memory_limit_gib"):
+                    w_req["mlx_memory_limit_gib"] = float(opts["mlx_memory_limit_gib"])
+                if opts.get("mlx_cache_limit_gib"):
+                    w_req["mlx_cache_limit_gib"] = float(opts["mlx_cache_limit_gib"])
+                w_resp = worker.send(w_req, timeout=timeout)
+                with _LOCK:
+                    worker_cancelled = _JOBS.get(job_id, {}).get("state") == "cancelled"
+                if worker_cancelled:
+                    Path(metrics_file).unlink(missing_ok=True)
+                    return GenerationResult(
+                        ok=False, engine=self.name, job_id=job_id,
+                        warnings=list(plan["adjustments_fr"]),
+                        message_en="FastMetal generation cancelled.",
+                        message_fr="Génération FastMetal annulée.",
+                    )
+                if w_resp.get("ok"):
+                    worker_ok = True
+                    execution_mode = "persistent_worker"
+                    worker_log = str(w_resp.get("log_tail") or "")
+                    worker_meta = {
+                        "worker_pid": w_resp.get("worker_pid") or st_res.get("pid"),
+                        "warm_runtime": bool(w_resp.get("warm_runtime", False)),
+                        "dit_resident": bool(w_resp.get("dit_resident", False)),
+                        "worker_run_kind": str(w_resp.get("run_kind") or "cold"),
+                        "worker_stage_timings": dict(w_resp.get("stage_timings") or {}),
+                        "rife_skipped_double": bool(w_resp.get("rife_skipped_double", False)),
+                    }
+                else:
+                    reason = str(w_resp.get("error") or "worker_failed")
+                    fallback_warnings.append(
+                        f"Worker persistant FastMetal indisponible ({reason}) — repli automatique sur le moteur sous-processus Lot A."
+                    )
+                    execution_mode = "subprocess_fallback_lota"
+                    if reason not in ("script_missing_main",):
+                        worker.stop()
+            else:
+                reason = str(st_res.get("error") or "startup_failed")
+                fallback_warnings.append(
+                    f"Démarrage du worker persistant impossible ({reason}) — repli automatique sur le sous-processus Lot A."
+                )
+                execution_mode = "subprocess_fallback_lota"
 
-        def _read_stderr() -> None:
-            if not proc.stderr:
-                return
-            for raw_line in proc.stderr:
-                stderr_lines.append(raw_line.rstrip("\r\n"))
-                if len(stderr_lines) > 600:
-                    del stderr_lines[:200]
-
-        t_out = threading.Thread(target=_read_stdout, daemon=True)
-        t_err = threading.Thread(target=_read_stderr, daemon=True)
-        t_out.start()
-        t_err.start()
-        try:
-            proc.wait(timeout=timeout)
-            t_out.join(timeout=5.0)
-            t_err.join(timeout=5.0)
-        except subprocess.TimeoutExpired:
-            self.stop(job_id)
-            t_out.join(timeout=2.0)
-            t_err.join(timeout=2.0)
+        if worker_ok:
+            elapsed = round(time.monotonic() - started, 3)
+            clean_err, warnings = filter_stderr_warnings(worker_log)
+            if plan["adjustments_fr"]:
+                warnings = list(plan["adjustments_fr"]) + warnings
+            stdout, stderr = worker_log, ""
+            proc_rc = 0
+        else:
+            started_sub = time.monotonic()
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, bufsize=1, cwd=str(repo), env=env, start_new_session=True,
+            )
             with _LOCK:
-                _JOBS[job_id]["state"] = "failed"
-            Path(metrics_file).unlink(missing_ok=True)
-            return GenerationResult(ok=False, engine=self.name, job_id=job_id,
-                                    message_en=f"FastMetal timed out after {timeout:.0f}s.",
-                                    message_fr=f"FastMetal a dépassé le délai de {timeout:.0f} s.")
-        stdout = "\n".join(stdout_lines)
-        stderr = "\n".join(stderr_lines)
-        elapsed = round(time.monotonic() - started, 3)
-        clean_err, warnings = filter_stderr_warnings(stderr)
-        if plan["adjustments_fr"]:
-            warnings = list(plan["adjustments_fr"]) + warnings
-        with _LOCK:
-            was_cancelled = _JOBS.get(job_id, {}).get("state") == "cancelled"
-            compile_used = bool(_JOBS.get(job_id, {}).get("compile_dit", False))
-        if was_cancelled:
-            Path(metrics_file).unlink(missing_ok=True)
-            return GenerationResult(ok=False, engine=self.name, job_id=job_id,
-                                    warnings=warnings,
-                                    message_en="FastMetal generation cancelled.",
-                                    message_fr="Génération FastMetal annulée.")
+                _JOBS[job_id] = {
+                    "proc": proc, "worker_client": None, "state": "running", "started": started_sub,
+                    "stage": "starting",
+                    "phase": "starting",
+                    "phase_fr": "Initialisation FastMetal…",
+                    "phase_en": "Starting FastMetal…",
+                    "pct": 2,
+                    "pct_source": "phase_estimate",
+                    "step": 0, "steps_total": spec.get("steps", 3),
+                    "model_key": chosen_key,
+                    "resolution": f"{width}x{height}",
+                    "num_frames": plan["num_frames"],
+                    "fast_rife": eff_rife,
+                    "compile_dit": compile_used,
+                    "last_log": "",
+                    "adjustments_fr": list(plan["adjustments_fr"]),
+                    "adjustments_en": list(plan["adjustments_en"]),
+                    "memory_pressure": mp,
+                    "execution_mode": execution_mode,
+                }
+
+            stdout_lines: list[str] = []
+            stderr_lines: list[str] = []
+
+            def _read_stdout() -> None:
+                if not proc.stdout:
+                    return
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip("\r\n")
+                    stdout_lines.append(line)
+                    if len(stdout_lines) > 400:
+                        del stdout_lines[:100]
+                    parsed = parse_fastmetal_log_line(line)
+                    with _LOCK:
+                        entry = _JOBS.get(job_id)
+                        if not entry:
+                            continue
+                        if line.strip():
+                            entry["last_log"] = line.strip()[:200]
+                        if parsed:
+                            entry.update(parsed)
+
+            def _read_stderr() -> None:
+                if not proc.stderr:
+                    return
+                for raw_line in proc.stderr:
+                    stderr_lines.append(raw_line.rstrip("\r\n"))
+                    if len(stderr_lines) > 600:
+                        del stderr_lines[:200]
+
+            t_out = threading.Thread(target=_read_stdout, daemon=True)
+            t_err = threading.Thread(target=_read_stderr, daemon=True)
+            t_out.start()
+            t_err.start()
+            try:
+                proc.wait(timeout=timeout)
+                t_out.join(timeout=5.0)
+                t_err.join(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                self.stop(job_id)
+                t_out.join(timeout=2.0)
+                t_err.join(timeout=2.0)
+                with _LOCK:
+                    _JOBS[job_id]["state"] = "failed"
+                Path(metrics_file).unlink(missing_ok=True)
+                return GenerationResult(ok=False, engine=self.name, job_id=job_id,
+                                        message_en=f"FastMetal timed out after {timeout:.0f}s.",
+                                        message_fr=f"FastMetal a dépassé le délai de {timeout:.0f} s.")
+            stdout = "\n".join(stdout_lines)
+            stderr = "\n".join(stderr_lines)
+            proc_rc = int(proc.returncode or 0)
+            elapsed = round(time.monotonic() - started, 3)
+            clean_err, warnings = filter_stderr_warnings(stderr)
+            warnings = fallback_warnings + list(plan["adjustments_fr"]) + warnings
+            with _LOCK:
+                was_cancelled = _JOBS.get(job_id, {}).get("state") == "cancelled"
+                compile_used = bool(_JOBS.get(job_id, {}).get("compile_dit", False))
+            if was_cancelled:
+                Path(metrics_file).unlink(missing_ok=True)
+                return GenerationResult(ok=False, engine=self.name, job_id=job_id,
+                                        warnings=warnings,
+                                        message_en="FastMetal generation cancelled.",
+                                        message_fr="Génération FastMetal annulée.")
         raw_metrics: dict[str, Any] = {}
         try:
             mpath = Path(metrics_file)
@@ -1148,10 +1251,10 @@ class FastMetalEngine(VideoEngine):
         finally:
             Path(metrics_file).unlink(missing_ok=True)
 
-        if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size < 1024:
+        if proc_rc != 0 or not out_path.is_file() or out_path.stat().st_size < 1024:
             with _LOCK:
                 _JOBS[job_id]["state"] = "failed"
-            err = (clean_err or stdout or f"exit {proc.returncode}").strip()[-500:]
+            err = (clean_err or stdout or f"exit {proc_rc}").strip()[-500:]
             return GenerationResult(ok=False, engine=self.name, job_id=job_id,
                                     warnings=warnings,
                                     message_en=f"FastMetal failed: {err}",
@@ -1159,6 +1262,13 @@ class FastMetalEngine(VideoEngine):
 
         measured = parse_fastmetal_metrics(raw_metrics, wall_seconds=elapsed,
                                            model_key=chosen_key, rss_mb=process_rss_mb())
+        measured["execution_mode"] = execution_mode
+        if worker_meta:
+            measured.update(worker_meta)
+        parsed_stages = parse_stage_timings(f"{stdout}\n{stderr}")
+        if worker_meta.get("worker_stage_timings"):
+            parsed_stages = {**worker_meta["worker_stage_timings"], **parsed_stages}
+        measured["stage_timings"] = parsed_stages
         measured["num_frames"] = int(raw_metrics.get("target_frames") or plan["num_frames"])
         measured["compile_enabled"] = compile_used
         measured["output_resolution"] = f"{raw_metrics.get('width', width)}x{raw_metrics.get('height', height)}"
@@ -1187,6 +1297,12 @@ class FastMetalEngine(VideoEngine):
             message_fr=f"Généré avec FastMetal ({chosen_key}) en {elapsed:.1f} s (total).",
         )
 
+    def unload(self) -> dict:
+        """Stop the persistent FastMetal worker and release unified memory."""
+        from .fastmetal_worker import get_fastmetal_worker
+        stopped = get_fastmetal_worker().stop()
+        return {"ok": True, "engine": self.name, "unloaded": True, "worker_stopped": stopped}
+
     def progress(self, job_id: str) -> dict:
         with _LOCK:
             entry = _JOBS.get(job_id)
@@ -1200,10 +1316,13 @@ class FastMetalEngine(VideoEngine):
             if not entry:
                 return False
             proc = entry.get("proc")
+            worker = entry.get("worker_client")
             entry["state"] = "cancelled"
             entry["phase"] = "cancelled"
             entry["phase_fr"] = "Annulé"
             entry["phase_en"] = "Cancelled"
+        if worker is not None:
+            return bool(worker.stop())
         if proc and proc.poll() is None:
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)

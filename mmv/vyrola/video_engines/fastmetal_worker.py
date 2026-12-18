@@ -52,7 +52,8 @@ class FastMetalWorkerState:
         self.keep_text_encoder_resident: bool = self.ram_gb >= 32.0
         self.loaded_at: float = 0.0
         self.jobs_completed: int = 0
-        self._runtime_cache: dict[str, Any] = {}
+        self._runtime_cache: dict[str, Any] = {}   # loaded script modules (keeps Python/MLX/FastVideo warm)
+        self._model_cache: dict[str, Any] = {}     # actual resident weights (only when upstream hook supports it)
         self._cancel_requested = threading.Event()
 
     def status_dict(self) -> dict[str, Any]:
@@ -64,7 +65,8 @@ class FastMetalWorkerState:
             "loaded_model_root": self.loaded_model_root,
             "loaded_family": self.loaded_family,
             "keep_text_encoder_resident": self.keep_text_encoder_resident,
-            "dit_resident": bool(self.loaded_model_root and self._runtime_cache),
+            "runtime_warm": bool(self._runtime_cache),
+            "dit_resident": bool(self.loaded_model_root and self._model_cache),
             "jobs_completed": self.jobs_completed,
             "uptime_s": round(max(0.0, time.time() - self.loaded_at), 2) if self.loaded_at else 0.0,
             "experimental_i2v_supported": False,
@@ -74,6 +76,7 @@ class FastMetalWorkerState:
     def unload(self) -> dict[str, Any]:
         import gc
         self._runtime_cache.clear()
+        self._model_cache.clear()
         self.loaded_model_root = ""
         self.loaded_family = ""
         gc.collect()
@@ -90,7 +93,7 @@ class FastMetalWorkerState:
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:
         cmd = str(req.get("cmd") or "").strip().lower()
         if cmd == "ping":
-            return {"ok": True, "pong": True, "dit_resident": bool(self._runtime_cache)}
+            return {"ok": True, "pong": True, "runtime_warm": bool(self._runtime_cache), "dit_resident": bool(self._model_cache)}
         if cmd == "status":
             return self.status_dict()
         if cmd == "unload":
@@ -202,20 +205,31 @@ class FastMetalWorkerState:
         if not self.loaded_at:
             self.loaded_at = time.time()
 
-        # Invoke upstream ``main()`` with patched sys.argv while capturing stdout/stderr.
+        # Prefer an explicit reusable weight-caching hook when upstream exposes one;
+        # otherwise invoke ``main()`` with patched sys.argv (keeps Python/MLX/module warm,
+        # while honestly reporting dit_resident=False if weights are released after main()).
+        persistent_fn = getattr(mod, "run_persistent", None) or getattr(mod, "generate_cached", None)
         main_fn = getattr(mod, "main", None)
-        if not callable(main_fn):
+        if not callable(persistent_fn) and not callable(main_fn):
             return {"ok": False, "error": "script_missing_main", "fallback_cli": True}
 
         buf = io.StringIO()
         old_argv = list(sys.argv)
+        old_cwd = os.getcwd()
         old_offline = os.environ.get("HF_HUB_OFFLINE")
         os.environ["HF_HUB_OFFLINE"] = "0" if req.get("allow_download") else "1"
+        req_cwd = str(req.get("cwd") or self.repo or "").strip()
         tg = time.perf_counter()
         try:
+            if req_cwd and os.path.isdir(req_cwd):
+                os.chdir(req_cwd)
             sys.argv = [script_path] + cli_args
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-                main_fn()
+                if callable(persistent_fn):
+                    persistent_fn(cli_args, self._model_cache)
+                else:
+                    assert callable(main_fn)
+                    main_fn()
         except SystemExit as exc:
             code = exc.code if isinstance(exc.code, int) else 0
             if code != 0:
@@ -234,6 +248,10 @@ class FastMetalWorkerState:
             }
         finally:
             sys.argv = old_argv
+            try:
+                os.chdir(old_cwd)
+            except OSError:
+                pass
             if old_offline is None:
                 os.environ.pop("HF_HUB_OFFLINE", None)
             else:
@@ -253,27 +271,34 @@ class FastMetalWorkerState:
                 "error": "output_missing_or_empty",
                 "output_path": out_path,
                 "log_tail": buf.getvalue()[-2000:],
+                "fallback_cli": True,
             }
         self.jobs_completed += 1
         return {
             "ok": True,
             "output_path": out_path,
             "warm_runtime": was_warm,
+            "dit_resident": bool(self._model_cache),
             "rife_applied": want_rife,
             "rife_skipped_double": already_interp,
             "total_s": round(time.perf_counter() - t0, 4),
             "stage_timings": stage_timings,
-            "log_tail": buf.getvalue()[-2000:],
+            "log_tail": buf.getvalue()[-4000:],
             "run_kind": "warm" if was_warm and self.jobs_completed == 2 else ("successive" if was_warm else "cold"),
+            "worker_pid": os.getpid(),
         }
 
 
 def _serve_stdio() -> None:
+    # Keep a private handle to the real IPC stdout so stray prints during imports/execution
+    # can never corrupt JSON-lines framing.
+    proto_out = sys.stdout
+    sys.stdout = sys.stderr
     repo = os.environ.get("VYROLA_FASTVIDEO_REPO", "")
     ram_gb = float(os.environ.get("VYROLA_RAM_GB", "16") or 16)
     state = FastMetalWorkerState(repo=repo, ram_gb=ram_gb)
-    sys.stdout.write(json.dumps({"event": "ready", **state.status_dict()}) + "\n")
-    sys.stdout.flush()
+    proto_out.write(json.dumps({"event": "ready", **state.status_dict(), "pid": os.getpid()}) + "\n")
+    proto_out.flush()
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
@@ -286,8 +311,8 @@ def _serve_stdio() -> None:
             req_id = req.get("id") or uuid.uuid4().hex[:8]
             resp = state.handle(req)
             resp["id"] = req_id
-        sys.stdout.write(json.dumps(resp) + "\n")
-        sys.stdout.flush()
+        proto_out.write(json.dumps(resp) + "\n")
+        proto_out.flush()
         if resp.get("shutdown"):
             break
 
@@ -303,6 +328,7 @@ class FastMetalWorkerClient:
         self._repo: str = ""
         self._last_used: float = 0.0
         self._status_cache: dict[str, Any] = {}
+        self._stderr_tail: list[str] = []
 
     def is_running(self) -> bool:
         with self._lock:
@@ -355,7 +381,18 @@ class FastMetalWorkerClient:
             self._python_exe = py
             self._repo = repo_s
             self._last_used = time.time()
+            self._stderr_tail = []
             assert proc.stdout is not None
+            if proc.stderr is not None:
+                def _drain_err(stream: Any, bucket: list[str]) -> None:
+                    try:
+                        for err_ln in stream:
+                            bucket.append(err_ln.rstrip("\r\n"))
+                            if len(bucket) > 200:
+                                del bucket[:100]
+                    except Exception:                         # noqa: BLE001
+                        pass
+                threading.Thread(target=_drain_err, args=(proc.stderr, self._stderr_tail), daemon=True).start()
             ready_line = self._readline_timeout(proc.stdout, startup_timeout)
             if not ready_line:
                 self.stop()
@@ -415,30 +452,29 @@ class FastMetalWorkerClient:
         return self.send({"cmd": "unload"}, timeout=15.0)
 
     def stop(self) -> bool:
-        """Forcefully terminate the worker and its entire process group (real cancel)."""
-        with self._lock:
-            proc = self._proc
-            self._proc = None
-            self._status_cache = {}
-            if proc is None:
-                return False
-            if proc.poll() is not None:
-                return False
+        """Forcefully terminate the worker and its entire process group (real cancel, lock-free)."""
+        # Never block on self._lock because send() holds it while awaiting a running generation;
+        # killing the process group closes stdout so send() returns immediately.
+        proc = self._proc
+        self._proc = None
+        self._status_cache = {}
+        if proc is None or proc.poll() is not None:
+            return False
+        try:
+            if os.name != "nt":
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            else:
+                proc.terminate()
+            proc.wait(timeout=3.0)
+        except Exception:                                     # noqa: BLE001
             try:
                 if os.name != "nt":
-                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                 else:
-                    proc.terminate()
-                proc.wait(timeout=3.0)
+                    proc.kill()
             except Exception:                                 # noqa: BLE001
-                try:
-                    if os.name != "nt":
-                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                    else:
-                        proc.kill()
-                except Exception:                             # noqa: BLE001
-                    pass
-            return True
+                pass
+        return True
 
 
 _DEFAULT_WORKER = FastMetalWorkerClient()

@@ -158,6 +158,9 @@ class LiveProductionStore:
         error: str | None = None,
         engine: str | None = None,
         is_ai_video: bool | None = None,
+        profile_run_id: str | None = None,
+        stage_summary: dict[str, Any] | None = None,
+        outputs_verified: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         jid = identifier(str(job_id).strip())
         with _LOCK:
@@ -200,6 +203,12 @@ class LiveProductionStore:
                 entry["final_output"] = str(final_output)
             if error is not None:
                 entry["error"] = str(error)
+            if profile_run_id is not None:
+                entry["profile_run_id"] = str(profile_run_id)
+            if stage_summary is not None:
+                entry["stage_summary"] = dict(stage_summary)
+            if outputs_verified is not None:
+                entry["outputs_verified"] = dict(outputs_verified)
             entry["updated_at"] = now
             write_json(_job_path(self.home, jid), entry)
             return self._enrich(entry)

@@ -1052,16 +1052,30 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
     @app.post("/api/vyrola/engines/fastmetal/preencode")
     def fastmetal_preencode_route(value: dict) -> dict:
         """Batch pre-encode prompts into FastVideo's persistent prompt_embeds cache (1 UMT5 load)."""
+        from mmv.vyrola.profiler import StageProfiler
         from mmv.vyrola.video_engines import fastmetal_preencode
         prompts = value.get("prompts") or []
         if not isinstance(prompts, list):
             raise ValueError("prompts must be a list of strings")
-        return fastmetal_preencode.preencode_prompts(
-            [str(p) for p in prompts],
-            model_key=str(value.get("model_key") or ""),
-            device=str(value.get("device") or ""),
-            mode=str(value.get("mode") or "auto"),
+        prof = StageProfiler(
+            store.home,
+            project_id=str(value.get("project_id") or ""),
+            kind="preencode",
+            model_key=str(value.get("model_key") or "fastmetal"),
+            meta={"prompt_count": len(prompts), "mode": str(value.get("mode") or "auto")},
         )
+        with prof.span("prompt_encode", label="fastmetal_batch_preencode"):
+            res = fastmetal_preencode.preencode_prompts(
+                [str(p) for p in prompts],
+                model_key=str(value.get("model_key") or ""),
+                device=str(value.get("device") or ""),
+                mode=str(value.get("mode") or "auto"),
+            )
+        saved = prof.save()
+        if isinstance(res, dict):
+            res.setdefault("profile_run_id", saved["run_id"])
+            res.setdefault("stage_summary", saved["by_stage_s"])
+        return res
 
     @app.get("/api/vyrola/engines/active-progress")
     def engines_active_progress_route() -> dict:
@@ -1157,8 +1171,11 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             raise ValueError("Scene length must be between 0 and 30 seconds")
 
         requested_engine = (value.engine or "auto").strip().lower()
+        force_lota_subprocess = requested_engine in ("fastmetal_lota", "fastmetal_subprocess")
+        if force_lota_subprocess:
+            requested_engine = "fastmetal"
         has_image = bool((value.image_file or "").strip())
-        if requested_engine in ("", "auto", "magic", "magic_auto"):
+        if requested_engine in ("", "auto", "magic", "magic_auto", "universal", "vyrola_universal"):
             from mmv.vyrola.video_engines import resolve_engine
             from mmv.nexora import engine as nx_engine
             prof = nx_engine._cached_hardware_summary()
@@ -1202,6 +1219,9 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
                 req_res = (value.resolution or "auto").strip()
                 if not req_res:
                     req_res = "auto"
+                eff_opts = dict(value.engine_options or {})
+                if force_lota_subprocess:
+                    eff_opts["use_worker"] = False
                 req = GenerationRequest(
                     prompt=value.prompt or value.motion or value.title or "cinematic scene",
                     start_image=start_img,
@@ -1216,7 +1236,7 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
                     seed=value.seed,
                     motion=value.motion,
                     output=str(out_path),
-                    engine_options=dict(value.engine_options or {}),
+                    engine_options=eff_opts,
                 )
                 res = eng.generate(req)
                 out_file = Path(res.outputs[0]) if res.outputs else None
@@ -2274,7 +2294,7 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
                 s["seconds"] = float(s.get("seconds") or s.get("duration") or 4.0)
                 has_img = bool(str(s.get("image_file") or "").strip()) or needs_images
                 sc_eng = str(s.get("engine") or engine_req or "auto").strip().lower()
-                if sc_eng in ("", "auto", "magic", "magic_auto"):
+                if sc_eng in ("", "auto", "magic", "magic_auto", "universal", "vyrola_universal"):
                     _, sc_eng = resolve_engine("auto", profile=prof, mode=mode, require_i2v=has_img)
                 s["engine"] = sc_eng
                 norm_scenes.append(s)
@@ -2303,10 +2323,43 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
                     "start_seconds": float(tr.get("start_seconds", 0.0) or 0.0),
                 })
 
+        from mmv.vyrola.profiler import StageProfiler
+
+        def _file_fingerprint(path: Path) -> dict:
+            if not path.is_file():
+                return {"exists": False, "bytes": 0, "sha256_12": "", "duration_s": 0.0, "width": 0, "height": 0}
+            h = hashlib.sha256()
+            with path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            dur_s, w_px, h_px = 0.0, 0, 0
+            try:
+                sig = vy_montage.probe_stream_signature(vy_montage._ffmpeg(), str(path))
+                if sig.get("ok"):
+                    dur_s = round(float(sig.get("duration") or 0.0), 3)
+                    w_px = int(sig.get("width") or 0)
+                    h_px = int(sig.get("height") or 0)
+            except Exception:                                 # noqa: BLE001
+                pass
+            return {
+                "exists": True, "bytes": path.stat().st_size,
+                "sha256_12": h.hexdigest()[:12], "duration_s": dur_s,
+                "width": w_px, "height": h_px,
+            }
+
         live = LiveProductionStore(store.home)
         live.start(pid, project_id=pid, title=title, mode=mode,
                    total_scenes=int(dag.get("scene_count") or 0),
                    prep_seconds=prep_seconds)
+        stage_prof = StageProfiler(
+            store.home,
+            project_id=pid,
+            kind="production",
+            model_key=str(engine_req or "auto"),
+            meta={"mode": mode, "scene_count": int(dag.get("scene_count") or 0), "prep_seconds": round(prep_seconds, 2)},
+        )
+        if prep_seconds > 0:
+            stage_prof.record("prompt_encode", prep_seconds, label="pre_dag_prep")
         released_mflux = {"done": False}
         release_lock = threading.Lock()
         chapter_count = len(dag.get("chapters") or [])
@@ -2337,14 +2390,15 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
                     p = Path(r)
                     refs.append(str(p) if p.is_file() else str(image_direct.resolve_image(store.home, r)))
             t0 = time.perf_counter()
-            res = generate_optimized(
-                prompt, out_path, home=store.home,
-                mode=str(pl.get("mode") or mode), aspect=aspect,
-                width=int(body.get("image_width") or 1024),
-                height=int(body.get("image_height") or 576),
-                seed=int(pl.get("seed") or (seed_base + sidx * 17)),
-                reference_images=refs or None, allow_download=allow_download,
-            )
+            with stage_prof.span("image_generate", label=f"image:{sid}", scene_index=sidx, ref_count=len(refs)):
+                res = generate_optimized(
+                    prompt, out_path, home=store.home,
+                    mode=str(pl.get("mode") or mode), aspect=aspect,
+                    width=int(body.get("image_width") or 1024),
+                    height=int(body.get("image_height") or 576),
+                    seed=int(pl.get("seed") or (seed_base + sidx * 17)),
+                    reference_images=refs or None, allow_download=allow_download,
+                )
             dt = time.perf_counter() - t0
             if not res.get("ok"):
                 return {"ok": False, "error": str(res.get("error") or res.get("message_fr") or "Image generation failed")}
@@ -2386,15 +2440,26 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
                 engine_options=engine_options,
             )
             t0 = time.perf_counter()
-            res = app.state.vyrola_scene_render(req)
+            with stage_prof.span("video_render", label=f"video:{sid}", scene_index=sidx, engine=req.engine):
+                res = app.state.vyrola_scene_render(req)
             dt = time.perf_counter() - t0
+            meas = res.get("measured") if isinstance(res.get("measured"), dict) else {}
+            st_map = meas.get("stage_timings") if isinstance(meas.get("stage_timings"), dict) else {}
+            for sk, sv in st_map.items():
+                if isinstance(sv, (int, float)) and sv > 0:
+                    stage_prof.record(str(sk), float(sv), label=f"{sid}:{sk}")
+            fp = _file_fingerprint(Path(str(res["output"])))
             live.update(pid, phase="videos", stage="videos", stage_sample_s=dt,
                         engine=str(res.get("engine") or ""), is_ai_video=bool(res.get("is_ai_video")),
                         preview={"scene_id": sid, "kind": "video",
                                  "path": str(res.get("relative_output") or res.get("output") or ""),
-                                 "url": str(res.get("preview_url") or ""), "label": f"S{sidx + 1}"})
+                                 "url": str(res.get("preview_url") or ""), "label": f"S{sidx + 1}",
+                                 "sha256_12": fp["sha256_12"], "duration_s": fp["duration_s"], "bytes": fp["bytes"]})
             return {"ok": True, "output_path": str(res["output"]), "relative_output": res.get("relative_output", ""),
-                    "preview_url": res.get("preview_url", ""), "is_ai_video": bool(res.get("is_ai_video"))}
+                    "preview_url": res.get("preview_url", ""), "is_ai_video": bool(res.get("is_ai_video")),
+                    "engine": str(res.get("engine") or ""), "execution_mode": str(meas.get("execution_mode") or ""),
+                    "sha256_12": fp["sha256_12"], "bytes": fp["bytes"], "duration_s": fp["duration_s"],
+                    "width": fp["width"], "height": fp["height"]}
 
         def h_chapter(node: dict, deps: dict) -> dict:
             cid = str(node.get("chapter_id") or "ch-001")
@@ -2405,10 +2470,11 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             if len(clips) == 1 and chapter_count == 1:
                 return {"ok": True, "output_path": clips[0], "clips": clips}
             ch_out = chap_dir / f"{identifier(cid)}.mp4"
-            res = vy_montage.assemble(
-                clips, ch_out, width=width, height=height, fps=fps, fit=fit,
-                allow_stream_copy=True, hardware=hardware, quality_mode=mode,
-            )
+            with stage_prof.span("montage_video", label=f"chapter:{cid}", clip_count=len(clips)):
+                res = vy_montage.assemble(
+                    clips, ch_out, width=width, height=height, fps=fps, fit=fit,
+                    allow_stream_copy=True, hardware=hardware, quality_mode=mode,
+                )
             return {"ok": True, "output_path": str(ch_out), "stream_copied": bool(res.get("stream_copied")), "clips": clips}
 
         def h_assemble(node: dict, deps: dict) -> dict:
@@ -2423,25 +2489,23 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
                 sub_path = rdir / f"{pid}-subtitles.srt"
                 vy_montage.write_srt(sub_path, raw_subtitles)
             out_mp4 = final_export_dir / f"{pid}-montage.mp4"
-            res = vy_montage.assemble(
-                clips, out_mp4, audio_tracks=safe_tracks, subtitles=sub_path,
-                credits_text=credits_text, fade_in=0.3, fade_out=0.8,
-                width=width, height=height, fps=fps, fit=fit,
-                allow_stream_copy=True, duck_music=duck_music,
-                hardware=hardware, quality_mode=mode,
-            )
+            with stage_prof.span("montage_mux", label="assemble:final", clip_count=len(clips)):
+                res = vy_montage.assemble(
+                    clips, out_mp4, audio_tracks=safe_tracks, subtitles=sub_path,
+                    credits_text=credits_text, fade_in=0.3, fade_out=0.8,
+                    width=width, height=height, fps=fps, fit=fit,
+                    allow_stream_copy=True, duck_music=duck_music,
+                    hardware=hardware, quality_mode=mode,
+                )
+            fp = _file_fingerprint(out_mp4)
+            dur_s = fp["duration_s"] or float(res.get("duration") or res.get("total_seconds") or 0.0)
             live.update(pid, phase="assembly", final_output=out_mp4.name,
                         stage="assembly", stage_done=1, stage_total=1)
-            dur_s = float(res.get("duration") or res.get("total_seconds") or 0.0)
-            if dur_s <= 0.0 and out_mp4.is_file():
-                try:
-                    sig = vy_montage.probe_stream_signature(vy_montage._ffmpeg(), str(out_mp4))
-                    dur_s = float(sig.get("duration") or 0.0)
-                except Exception:                             # noqa: BLE001
-                    dur_s = 0.0
             return {"ok": True, "output_path": str(out_mp4), "output": out_mp4.name,
                     "download_url": f"/api/vyrola/exports/{out_mp4.name}?download=true",
-                    "duration_s": round(dur_s, 2),
+                    "duration_s": round(dur_s, 2), "bytes": fp["bytes"],
+                    "sha256_12": fp["sha256_12"], "width": fp["width"], "height": fp["height"],
+                    "clips_included": len(clips),
                     "stream_copied": bool(res.get("stream_copied"))}
 
         def _bg() -> None:
@@ -2456,6 +2520,15 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             except Exception as exc:                          # noqa: BLE001
                 live.update(pid, status="failed", error=str(exc)[:400])
             finally:
+                try:
+                    saved_prof = stage_prof.save()
+                    final_dag = dag_engine.load(pid) or {}
+                    ver = _verify_dag_outputs(store.home, pid, final_dag)
+                    live.update(pid, profile_run_id=saved_prof["run_id"],
+                                stage_summary=saved_prof["by_stage_s"],
+                                outputs_verified=ver)
+                except Exception:                             # noqa: BLE001
+                    pass
                 with _parallel_lock:
                     _parallel_threads.pop(pid, None)
 
@@ -2464,7 +2537,93 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             _parallel_threads[pid] = th
         th.start()
         return {"started": True, "project_id": pid, "budgets": budgets,
-                "draft_mode": draft_mode, "summary": summarize_dag(dag)}
+                "draft_mode": draft_mode, "profile_run_id": stage_prof.run_id,
+                "summary": summarize_dag(dag)}
+
+    def _verify_dag_outputs(home_dir: Path, pid: str, dag: dict) -> dict:
+        """Verify that every rendered scene preview and Final montage map to real, distinct files."""
+        nodes = (dag or {}).get("nodes") or {}
+        scenes_info: list[dict] = []
+        seen_paths: set[str] = set()
+        duplicate_paths: list[str] = []
+        missing_scenes: list[str] = []
+        for nid in sorted(k for k in nodes if k.startswith("video:")):
+            n = nodes[nid]
+            meta = n.get("meta") or {}
+            op = str(n.get("output_path") or meta.get("output_path") or "").strip()
+            p = Path(op) if op else None
+            exists = bool(p and p.is_file() and p.stat().st_size > 0)
+            resolved = str(p.resolve()) if p and exists else ""
+            if resolved:
+                if resolved in seen_paths:
+                    duplicate_paths.append(resolved)
+                seen_paths.add(resolved)
+            else:
+                missing_scenes.append(nid)
+            scenes_info.append({
+                "node_id": nid,
+                "scene_id": str(n.get("scene_id") or ""),
+                "scene_index": int(n.get("scene_index", 0)),
+                "exists": exists,
+                "file": p.name if p else "",
+                "preview_url": str(meta.get("preview_url") or ""),
+                "bytes": int(meta.get("bytes") or (p.stat().st_size if exists and p else 0)),
+                "duration_s": float(meta.get("duration_s") or 0.0),
+                "sha256_12": str(meta.get("sha256_12") or ""),
+                "engine": str(meta.get("engine") or ""),
+                "is_ai_video": bool(meta.get("is_ai_video", False)),
+            })
+        fin_node = nodes.get("assemble:final") or {}
+        fin_meta = fin_node.get("meta") or {}
+        fin_path = Path(str(fin_node.get("output_path") or fin_meta.get("output_path") or (home_dir / "vyrola" / "exports" / f"{pid}-montage.mp4")))
+        fin_exists = fin_path.is_file() and fin_path.stat().st_size > 0
+        fin_distinct = bool(fin_exists and str(fin_path.resolve()) not in seen_paths)
+        sum_scene_dur = round(sum(s["duration_s"] for s in scenes_info), 2)
+        fin_dur = round(float(fin_meta.get("duration_s") or 0.0), 2)
+        if fin_exists and fin_dur <= 0.0:
+            try:
+                from mmv.vyrola import montage as vy_m
+                sig = vy_m.probe_stream_signature(vy_m._ffmpeg(), str(fin_path))
+                if sig.get("ok"):
+                    fin_dur = round(float(sig.get("duration") or 0.0), 2)
+            except Exception:                                 # noqa: BLE001
+                pass
+        issues: list[str] = []
+        if missing_scenes:
+            issues.append(f"missing_scenes:{','.join(missing_scenes)}")
+        if duplicate_paths:
+            issues.append("duplicate_scene_output_paths")
+        if not fin_exists:
+            issues.append("final_montage_missing")
+        elif not fin_distinct:
+            issues.append("final_aliases_scene_file")
+        if len(scenes_info) >= 2 and fin_exists and sum_scene_dur > 0 and fin_dur + 0.5 < sum_scene_dur:
+            issues.append(f"final_shorter_than_scenes:{fin_dur}s<{sum_scene_dur}s")
+        return {
+            "ok": not issues,
+            "project_id": pid,
+            "scene_count": len(scenes_info),
+            "scenes": scenes_info,
+            "sum_scene_duration_s": sum_scene_dur,
+            "final": {
+                "exists": fin_exists,
+                "distinct_from_scenes": fin_distinct,
+                "file": fin_path.name,
+                "url": f"/api/vyrola/exports/{fin_path.name}",
+                "bytes": int(fin_meta.get("bytes") or (fin_path.stat().st_size if fin_exists else 0)),
+                "duration_s": fin_dur,
+                "sha256_12": str(fin_meta.get("sha256_12") or ""),
+                "stream_copied": bool(fin_meta.get("stream_copied", False)),
+            },
+            "issues": issues,
+        }
+
+    @app.get("/api/vyrola/projects/{project_id}/verify-outputs")
+    def verify_project_outputs_route(project_id: str) -> dict:
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine
+        pid = identifier(project_id)
+        dag = ParallelRenderEngine(store.home).load(pid) or {}
+        return _verify_dag_outputs(store.home, pid, dag)
 
     @app.get("/api/vyrola/parallel/{project_id}")
     def parallel_get(project_id: str) -> dict:
