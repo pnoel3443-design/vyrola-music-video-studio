@@ -356,5 +356,17 @@
   "ui.mode.turbo": "توربو",
   "ui.mode.premium": "مميز",
   "ui.mode.cinema": "سينما",
-  "ui.mode.auto": "تلقائي"
+  "ui.mode.auto": "تلقائي",
+  "speed.upscaler": "رفع دقة التصدير",
+  "speed.upscaler_fast": "سريع (Lanczos)",
+  "speed.upscaler_ai": "جودة (ذكاء اصطناعي · Real-ESRGAN)",
+  "speed.compile_policy": "الترجمة البرمجية (--compile)",
+  "speed.compile_auto": "تلقائي (افتراضي)",
+  "speed.compile_multi": "مشاهد متعددة فقط (≥ 2)",
+  "speed.compile_off": "معطّل",
+  "speed.segment_scenes": "تقسيم المشاهد > 3 ث",
+  "speed.off": "متوقف (افتراضي)",
+  "speed.segment_on": "مفعّل (مقاطع 2–3 ث)",
+  "speed.reduced_fps": "معدل إطارات منخفض + RIFE",
+  "speed.where_time": "أين يذهب الوقت"
 }

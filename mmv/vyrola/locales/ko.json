@@ -356,5 +356,17 @@
   "ui.mode.turbo": "터보",
   "ui.mode.premium": "프리미엄",
   "ui.mode.cinema": "시네마",
-  "ui.mode.auto": "자동"
+  "ui.mode.auto": "자동",
+  "speed.upscaler": "내보내기 업스케일러",
+  "speed.upscaler_fast": "빠름 (Lanczos)",
+  "speed.upscaler_ai": "고품질 (AI · Real-ESRGAN)",
+  "speed.compile_policy": "컴파일 (--compile)",
+  "speed.compile_auto": "자동(기본값)",
+  "speed.compile_multi": "다중 장면만 (≥ 2)",
+  "speed.compile_off": "비활성화",
+  "speed.segment_scenes": "3초 초과 장면 분할",
+  "speed.off": "꺼짐(기본값)",
+  "speed.segment_on": "활성화(2–3초 구간)",
+  "speed.reduced_fps": "저 FPS + RIFE",
+  "speed.where_time": "시간 소요 내역"
 }

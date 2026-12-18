@@ -582,8 +582,14 @@ def plan_fastmetal_run(
     )
     spec = SUPPORTED_MODELS.get(chosen_key, SUPPORTED_MODELS["fastmetal_1_3b"])
     width, height = resolve_dimensions(request, spec, ram_gb=ram_gb, pressure_level=pressure)
-    # Never silently over-sample Wan 2.1 1.3B (native 16 fps) to 24 fps in auto/turbo/express unless explicitly requested.
-    if opts.get("fps"):
+    # Reduced generation fps + RIFE upsampling (optional setting; never throttles PREMIUM/CINEMA).
+    rife_factor = max(2, int(opts.get("fast_factor", 2)))
+    red_fps = str(opts.get("reduced_fps_rife") or "").strip().lower()
+    if mode not in ("premium", "cinema") and red_fps in ("12_to_24", "6_to_24"):
+        gen_fps = 12 if red_fps == "12_to_24" else 6
+        rife_factor = 2 if red_fps == "12_to_24" else 4
+        fps = gen_fps
+    elif opts.get("fps"):
         fps = int(opts["fps"])
     elif spec.get("family") == "wan21" and mode in ("auto", "turbo", "express") and int(request.fps or 0) > int(spec["fps"]):
         fps = int(spec["fps"])
@@ -595,9 +601,14 @@ def plan_fastmetal_run(
     if (num_frames - 1) % 4 != 0:
         num_frames = max(9, int(round((num_frames - 1) / 4)) * 4 + 1)
 
-    # RIFE 2x (--fast): keep off in premium/cinema, enable in express/turbo, and in auto on <=24 GB Macs.
-    if "fast_rife" in opts:
+    # RIFE 2x/4x (--fast): keep off in premium/cinema, enable in express/turbo, reduced_fps_rife,
+    # and in auto on <=24 GB Macs. Respect already_interpolated guard (never double-interpolate).
+    if opts.get("already_interpolated"):
+        fast_rife = False
+    elif "fast_rife" in opts:
         fast_rife = bool(opts["fast_rife"])
+    elif mode not in ("premium", "cinema") and red_fps in ("12_to_24", "6_to_24"):
+        fast_rife = True
     elif mode in ("express", "turbo") or request.quality == "fast":
         fast_rife = True
     elif mode == "auto" and (is_compact or is_mid or pressure in ("warn", "critical")):
@@ -605,10 +616,14 @@ def plan_fastmetal_run(
     else:
         fast_rife = False
 
-    # --compile / --mlx-compile: disable automatically on compact RAM under real memory pressure
-    # or on 5B when in auto mode on 16 GB with warn/critical pressure to avoid swap spikes.
+    # --compile / --mlx-compile: disable automatically on compact RAM under real memory pressure,
+    # or when optional compile_only_multi_scene is enabled for a single scene (< 2 scenes).
+    scene_count = max(1, int(opts.get("scene_count") or 1))
+    compile_only_multi = bool(opts.get("compile_only_multi_scene", False))
     if "compile" in opts:
         compile_dit = bool(opts["compile"])
+    elif compile_only_multi and scene_count < 2 and mode not in ("premium", "cinema"):
+        compile_dit = False
     elif is_compact and pressure in ("warn", "critical"):
         compile_dit = False
     elif is_compact and mode == "auto" and spec.get("family") == "wan22" and pressure != "normal":
@@ -667,8 +682,15 @@ def plan_fastmetal_run(
         "fps": fps,
         "num_frames": num_frames,
         "fast_rife": fast_rife,
-        "fast_factor": max(2, int(opts.get("fast_factor", 2))),
+        "fast_factor": rife_factor,
+        "already_interpolated": bool(opts.get("already_interpolated", False)),
+        "reduced_fps_rife": red_fps or "off",
+        "target_fps": fps * rife_factor if fast_rife else fps,
+        "steps": int(opts.get("steps") or spec.get("steps", 3)),
         "compile_dit": compile_dit,
+        "compile_only_multi_scene": compile_only_multi,
+        "scene_count": scene_count,
+        "swap_warning": bool(swap_used_mb >= 2048.0),
         "decode_backend": decode_backend,
         "taew_super_path": taew_super_path,
         "fast_spatial": bool(opts.get("fast_spatial") is True),
@@ -1349,6 +1371,7 @@ def parse_stage_timings(log_text: str) -> dict[str, float]:
         ("denoise", r"denois(?:e|ed|ing)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
         ("vae_decode", r"(?:vae|taehv)[^\n]*?decod(?:e|ed|ing)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
         ("rife", r"rife(?:[\s_-]*\d+x)?[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
+        ("upscale", r"upscal(?:e|ed|ing)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
         ("disk_write", r"(?:saved|wrote|write|export)[^\n0-9]*([0-9]+(?:\.[0-9]+)?)\s*s\b"),
     )
     low = log_text.lower()
@@ -1359,6 +1382,8 @@ def parse_stage_timings(log_text: str) -> dict[str, float]:
                 out[key] = round(float(m.group(1)), 4)
             except ValueError:
                 pass
+    if "mlx_compile" in out and "compile" not in out:
+        out["compile"] = out["mlx_compile"]
     return out
 
 

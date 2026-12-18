@@ -356,5 +356,17 @@
   "ui.mode.turbo": "TURBO",
   "ui.mode.premium": "PREMIUM",
   "ui.mode.cinema": "KINO",
-  "ui.mode.auto": "AUTO"
+  "ui.mode.auto": "AUTO",
+  "speed.upscaler": "Skalowanie eksportu",
+  "speed.upscaler_fast": "Szybki (Lanczos)",
+  "speed.upscaler_ai": "Jakość (AI · Real-ESRGAN)",
+  "speed.compile_policy": "Kompilacja (--compile)",
+  "speed.compile_auto": "Auto (domyślnie)",
+  "speed.compile_multi": "Tylko wiele scen (≥ 2)",
+  "speed.compile_off": "Wyłączona",
+  "speed.segment_scenes": "Dziel sceny > 3 s",
+  "speed.off": "Wyłączone (domyślnie)",
+  "speed.segment_on": "Włączone (segmenty 2–3 s)",
+  "speed.reduced_fps": "Obniżone FPS + RIFE",
+  "speed.where_time": "Gdzie ucieka czas"
 }

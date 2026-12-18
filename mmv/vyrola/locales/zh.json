@@ -356,5 +356,17 @@
   "ui.mode.turbo": "涡轮",
   "ui.mode.premium": "高级",
   "ui.mode.cinema": "电影",
-  "ui.mode.auto": "自动"
+  "ui.mode.auto": "自动",
+  "speed.upscaler": "导出放大器",
+  "speed.upscaler_fast": "快速 (Lanczos)",
+  "speed.upscaler_ai": "高质量 (AI · Real-ESRGAN)",
+  "speed.compile_policy": "编译 (--compile)",
+  "speed.compile_auto": "自动（默认）",
+  "speed.compile_multi": "仅多场景 (≥ 2)",
+  "speed.compile_off": "已禁用",
+  "speed.segment_scenes": "拆分 > 3 秒场景",
+  "speed.off": "关闭（默认）",
+  "speed.segment_on": "已启用（2–3 秒片段）",
+  "speed.reduced_fps": "降低帧率 + RIFE",
+  "speed.where_time": "耗时分布"
 }

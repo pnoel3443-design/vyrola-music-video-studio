@@ -286,6 +286,10 @@ function collectEngineOptions() {
   const interp = $("#nx-interpolation")?.value || "auto";
   const quant = $("#nx-quantization")?.value || "auto";
   const mem = $("#nx-memory-mode")?.value || "auto";
+  const upscaler = $("#nx-upscaler")?.value || "fast_lanczos";
+  const compilePol = $("#nx-compile-policy")?.value || "auto";
+  const segScenes = $("#nx-segment-scenes")?.value || "off";
+  const redFps = $("#nx-reduced-fps-rife")?.value || "off";
   const priority = ($("#nx-priority")?.value || "").trim().toLowerCase();
   if (modelKey) opts.model_key = modelKey;
   if (steps > 0) opts.steps = steps;
@@ -294,6 +298,15 @@ function collectEngineOptions() {
   if (interp !== "auto") opts.interpolation = interp;
   if (quant !== "auto") opts.quantization = quant;
   if (mem !== "auto") opts.memory_mode = mem;
+  if (upscaler !== "fast_lanczos") opts.upscaler = upscaler;
+  if (compilePol === "multi_only") opts.compile_only_multi_scene = true;
+  else if (compilePol === "off") opts.compile = false;
+  if (segScenes === "on") opts.segment_long_scenes = true;
+  if (redFps !== "off") opts.reduced_fps_rife = redFps;
+  if (state.selectedLora && state.selectedLora.id) {
+    opts.lora_id = state.selectedLora.id;
+    opts.lora_strength = Number(state.selectedLora.strength ?? 0.7);
+  }
   if (priority && priority !== "balanced") opts.priority = priority;
   const rawExtra = ($("#nx-engine-extra")?.value || "").trim();
   if (rawExtra) {
@@ -4175,11 +4188,41 @@ async function cancelActiveLiveJob() {
   } catch {}
 }
 
+async function refreshStageBreakdownAndSwap(projectId) {
+  const pid = projectId || state.project?.id || "_none";
+  try {
+    const d = await api(`/api/vyrola/perf/breakdown/${encodeURIComponent(pid)}`).then(r => r.json());
+    const sw = $("#nx-swap-alert");
+    if (sw) {
+      if (d && d.swap_warning) {
+        sw.hidden = false;
+        sw.textContent = `⚠️ Swap élevé détecté (${d.swap_used_mb} Mo). Envisagez le mode TURBO ou fermez les applications lourdes pour limiter les ralentissements.`;
+      } else {
+        sw.hidden = true;
+      }
+    }
+    const box = $("#nx-stage-breakdown");
+    if (box) {
+      if (d && d.measured && Array.isArray(d.breakdown)) {
+        const items = d.breakdown
+          .filter(x => typeof x.seconds === "number")
+          .map(x => `<span style="display:inline-block;margin:2px 8px 2px 0;"><code>${escapeHtml(x.stage)}</code>: <b>${x.seconds}s</b>${x.pct != null ? ` (${x.pct}%)` : ""}</span>`)
+          .join("");
+        box.innerHTML = `<strong data-ui="speed.where_time">Où part le temps</strong> (total mesuré : ${d.total_seconds}s) — ${items}`;
+        box.hidden = !items;
+      } else {
+        box.hidden = true;
+      }
+    }
+  } catch {}
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initNxHome();
   api("/api/vyrola/multilingual/layers").then(r => r.json()).then(d => {
     if (d && d.layers) state.langLayers = d.layers;
   }).catch(() => {});
   refreshLiveProduction();
+  refreshStageBreakdownAndSwap();
   setInterval(refreshLiveProduction, 3_000);
 });

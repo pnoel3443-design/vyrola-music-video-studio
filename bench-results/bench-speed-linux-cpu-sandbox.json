@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-18T23:12:52Z",
+  "engine": "ffmpeg_motion",
+  "gpu_executed": false,
+  "ai_video_executed": false,
+  "prompt": "A luxury silver sports car inside a minimalist white marble showroom, slow smooth push-in camera motion, crisp studio reflections, natural daylight",
+  "seed": 42,
+  "seconds": 5.0,
+  "environment": {
+    "system": "Linux",
+    "release": "6.1.158+",
+    "machine": "x86_64",
+    "python": "3.11.2",
+    "ram_gb": 3.8,
+    "nvidia": {
+      "has_nvidia": false,
+      "nvidia_smi": "",
+      "gpus": [],
+      "vram_gb": 0.0,
+      "free_vram_gb": 0.0,
+      "compute_sm": 0,
+      "driver_version": "",
+      "cuda_version": "",
+      "supports_fp8": false,
+      "supports_bf16": false,
+      "is_wsl": false
+    }
+  },
+  "profiles": {
+    "current": {
+      "profile": "current",
+      "engine": "ffmpeg_motion",
+      "width": 832,
+      "height": 480,
+      "fps": 24,
+      "seed": 42,
+      "seconds": 5.0,
+      "runs": [
+        {
+          "run": "cold",
+          "ok": true,
+          "wall_s": 1.646,
+          "stages": {
+            "denoise": 0.0,
+            "upscale": 0.0,
+            "disk_write": 0.0
+          },
+          "error": ""
+        },
+        {
+          "run": "warm",
+          "ok": true,
+          "wall_s": 1.542,
+          "stages": {
+            "denoise": 0.0,
+            "upscale": 0.0,
+            "disk_write": 0.0
+          },
+          "error": ""
+        },
+        {
+          "run": "successive",
+          "ok": true,
+          "wall_s": 1.553,
+          "stages": {
+            "denoise": 0.0,
+            "upscale": 0.0,
+            "disk_write": 0.0
+          },
+          "error": ""
+        }
+      ],
+      "median_wall_s": 1.553
+    },
+    "turbo": {
+      "profile": "turbo",
+      "engine": "ffmpeg_motion",
+      "width": 640,
+      "height": 352,
+      "fps": 16,
+      "seed": 42,
+      "seconds": 5.0,
+      "runs": [
+        {
+          "run": "cold",
+          "ok": true,
+          "wall_s": 0.983,
+          "stages": {
+            "denoise": 0.0,
+            "upscale": 0.0,
+            "disk_write": 0.0
+          },
+          "error": ""
+        },
+        {
+          "run": "warm",
+          "ok": true,
+          "wall_s": 1.188,
+          "stages": {
+            "denoise": 0.0,
+            "upscale": 0.0,
+            "disk_write": 0.0
+          },
+          "error": ""
+        },
+        {
+          "run": "successive",
+          "ok": true,
+          "wall_s": 1.052,
+          "stages": {
+            "denoise": 0.0,
+            "upscale": 0.0,
+            "disk_write": 0.0
+          },
+          "error": ""
+        }
+      ],
+      "median_wall_s": 1.052
+    }
+  }
+}

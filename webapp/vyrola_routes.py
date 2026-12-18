@@ -3232,3 +3232,69 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
         dst = out_dir / f"wm-{safe}"
         dst.write_bytes(raw)
         return {"ok": True, "filename": dst.name, "path": str(dst), "size": len(raw), "ext": ext}
+
+    # --- Chantier 1: Speed breakdown, honest ETA & upscaler choices ---
+    @app.get("/api/vyrola/upscalers")
+    def vyrola_upscalers() -> dict:
+        from mmv.vyrola import upscale as up_mod
+        return {"choices": up_mod.upscaler_choices()}
+
+    @app.get("/api/vyrola/perf/breakdown/{project_id}")
+    def vyrola_perf_breakdown(project_id: str) -> dict:
+        from mmv.nexora import resources as nx_res
+        from mmv.vyrola import perf_profile as pp
+        from mmv.vyrola.profiler import list_profiles
+        rows = [r for r in list_profiles(store.home, limit=100) if str(r.get("project_id") or "") == project_id]
+        raw_prof = rows[0] if rows else {}
+        stage_map = raw_prof.get("stages") or {}
+        if isinstance(stage_map, list):
+            stage_map = {str(s.get("name")): s.get("duration_s", s.get("seconds")) for s in stage_map if isinstance(s, dict)}
+        stages = pp.normalize_stage_timings(stage_map or raw_prof)
+        total = round(sum(stages.values()), 3) if stages else float(raw_prof.get("total_s") or raw_prof.get("wall_clock_seconds") or 0.0)
+        breakdown = [
+            {"stage": k, "seconds": stages.get(k),
+             "pct": round((stages[k] / total) * 100.0, 1) if (k in stages and total > 0) else None}
+            for k in pp.UNIFIED_STAGE_KEYS
+        ]
+        raw_swap = nx_res.swap_usage_mb()
+        swap_mb = float((raw_swap[0] if isinstance(raw_swap, (tuple, list)) and raw_swap else raw_swap) or 0.0)
+        return {
+            "project_id": project_id, "measured": bool(stages),
+            "total_seconds": total if stages else None,
+            "breakdown": breakdown,
+            "swap_used_mb": round(swap_mb, 1),
+            "swap_warning": swap_mb >= 2048.0,
+        }
+
+    @app.post("/api/vyrola/speed/estimate")
+    def vyrola_speed_estimate(payload: dict) -> dict:
+        from mmv.vyrola import perf_profile as pp
+        from mmv.vyrola.video_engines.base import GenerationRequest
+        from mmv.vyrola.video_engines.fastmetal import plan_fastmetal_run
+        from mmv.vyrola.video_engines.fastwan import inspect_nvidia_gpu, plan_fastwan_run
+        engine = str(payload.get("engine") or "fastmetal").strip().lower()
+        mode = str(payload.get("mode") or "auto").strip().lower()
+        scenes = max(1, int(payload.get("scene_count") or 1))
+        seconds = float(payload.get("seconds") or 5.0)
+        req = GenerationRequest(
+            prompt="estimate", seconds=seconds, mode=mode,
+            resolution=str(payload.get("resolution") or "720p"),
+            aspect=str(payload.get("aspect") or "16:9"),
+            engine_options=dict(payload.get("engine_options") or {}, scene_count=scenes),
+        )
+        nv = inspect_nvidia_gpu() if engine == "fastwan" else {}
+        plan = plan_fastwan_run(req, vram_gb=nv.get("vram_gb", 0.0),
+                                compute_sm=nv.get("compute_sm", 0)) if engine == "fastwan" else plan_fastmetal_run(req)
+        res_str = f"{plan.get('width', 832)}x{plan.get('height', 480)}"
+        run_kind = "cached_prompt" if payload.get("cached_prompt") else "new_prompt"
+        est = pp.estimate_scene_seconds(
+            store.home, engine, resolution=res_str, mode=mode, run_kind=run_kind,
+            model_key=str(plan.get("model_key") or ""),
+        )
+        per_s = est.get("seconds", est.get("estimated_seconds")) if isinstance(est, dict) else None
+        return {
+            "engine": engine, "mode": mode, "scene_count": scenes, "plan": plan,
+            "estimate": est,
+            "total_estimated_seconds": round(per_s * scenes, 1) if isinstance(per_s, (int, float)) else None,
+            "honest_note": "Estimation strictement issue des mesures locales précédentes." if per_s is not None else "Aucune mesure locale disponible pour ce profil (non estimé).",
+        }

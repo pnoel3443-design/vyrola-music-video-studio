@@ -702,6 +702,36 @@
                   </select>
                 </label>
                 <label class="nx-field">
+                  <span data-ui="speed.upscaler">Upscale d'export</span>
+                  <select id="nx-upscaler">
+                    <option value="fast_lanczos" selected data-ui="speed.upscaler_fast">Rapide (Lanczos)</option>
+                    <option value="quality_ai" data-ui="speed.upscaler_ai">Qualité (IA · Real-ESRGAN)</option>
+                  </select>
+                </label>
+                <label class="nx-field">
+                  <span data-ui="speed.compile_policy">Compilation (--compile)</span>
+                  <select id="nx-compile-policy">
+                    <option value="auto" selected data-ui="speed.compile_auto">Auto (par défaut)</option>
+                    <option value="multi_only" data-ui="speed.compile_multi">Multi-scènes uniquement (≥ 2)</option>
+                    <option value="off" data-ui="speed.compile_off">Désactivée</option>
+                  </select>
+                </label>
+                <label class="nx-field">
+                  <span data-ui="speed.segment_scenes">Découpe scènes &gt; 3 s</span>
+                  <select id="nx-segment-scenes">
+                    <option value="off" selected data-ui="speed.off">Désactivée (défaut)</option>
+                    <option value="on" data-ui="speed.segment_on">Activée (segments 2–3 s)</option>
+                  </select>
+                </label>
+                <label class="nx-field">
+                  <span data-ui="speed.reduced_fps">FPS réduit + RIFE</span>
+                  <select id="nx-reduced-fps-rife">
+                    <option value="off" selected data-ui="speed.off">Désactivé (défaut)</option>
+                    <option value="12_to_24">12 fps → RIFE 2× (24 fps)</option>
+                    <option value="6_to_24">6 fps → RIFE 4× (24 fps)</option>
+                  </select>
+                </label>
+                <label class="nx-field">
                   <span>Marques protégées</span>
                   <input type="text" id="nx-brand-terms" placeholder="ex. VYROLA, SITEVORYX">
                 </label>
@@ -721,6 +751,8 @@
           </details>
 
           <div class="nx-card-foot is-centered">
+            <div class="nx-swap-alert" id="nx-swap-alert" hidden role="status" style="margin-bottom:8px;padding:8px 12px;border-radius:10px;border:1px solid rgba(255,176,32,.45);background:rgba(255,176,32,.10);font-size:12px;"></div>
+            <div class="nx-stage-breakdown" id="nx-stage-breakdown" hidden style="width:100%;max-width:760px;margin-bottom:10px;text-align:left;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(12,16,28,.55);font-size:12px;"></div>
             <div class="nx-sb-progress" id="nx-sb-progress" hidden aria-live="polite">
               <div class="nx-sb-progress-head">
                 <span id="nx-sb-stage-label">Analyse de l'idée…</span>

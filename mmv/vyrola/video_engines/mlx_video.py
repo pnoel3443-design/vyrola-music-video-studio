@@ -95,7 +95,7 @@ class MlxVideoEngine(VideoEngine):
         st = self.detect()
         if not st.installed:
             return GenerationResult(ok=False, engine=self.name, message_en=st.detail_en, message_fr=st.detail_fr)
-        opts = dict(getattr(request, "options", None) or {})
+        opts = dict(getattr(request, "engine_options", None) or {})
         if not opts.get("allow_experimental"):
             return GenerationResult(
                 ok=False, engine=self.name,
@@ -113,7 +113,7 @@ class MlxVideoEngine(VideoEngine):
                 message_en="Installed mlx-video CLI flags could not be verified via --help.",
                 message_fr="Les options de la CLI mlx-video installée n'ont pas pu être vérifiées via --help.",
             )
-        out = Path(request.output_path) if request.output_path else Path.cwd() / "mlx-video-out.mp4"
+        out = Path(request.output) if request.output else Path.cwd() / "mlx-video-out.mp4"
         out.parent.mkdir(parents=True, exist_ok=True)
         model = str(opts.get("model") or (st.models[0] if st.models else "Wan-AI/Wan2.2-TI2V-5B"))
         cmd = [cli, "--prompt", request.prompt, "--output", str(out)]
@@ -130,6 +130,7 @@ class MlxVideoEngine(VideoEngine):
         if done.returncode != 0 or not out.is_file():
             msg = (done.stderr or done.stdout or "mlx-video failed").strip()[:400]
             return GenerationResult(ok=False, engine=self.name, message_en=msg, message_fr=msg)
-        return GenerationResult(ok=True, engine=self.name, output_path=str(out),
+        return GenerationResult(ok=True, engine=self.name, outputs=[str(out)],
+                                motion_kind="ai", seconds=request.seconds,
                                 message_en="Generated via mlx-video (experimental).",
                                 message_fr="Généré via mlx-video (expérimental).")

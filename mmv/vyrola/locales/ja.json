@@ -356,5 +356,17 @@
   "ui.mode.turbo": "ターボ",
   "ui.mode.premium": "プレミアム",
   "ui.mode.cinema": "シネマ",
-  "ui.mode.auto": "オート"
+  "ui.mode.auto": "オート",
+  "speed.upscaler": "書き出しアップスケール",
+  "speed.upscaler_fast": "高速 (Lanczos)",
+  "speed.upscaler_ai": "高品質 (AI · Real-ESRGAN)",
+  "speed.compile_policy": "コンパイル (--compile)",
+  "speed.compile_auto": "自動（既定）",
+  "speed.compile_multi": "複数シーンのみ (≥ 2)",
+  "speed.compile_off": "無効",
+  "speed.segment_scenes": "3秒超のシーンを分割",
+  "speed.off": "オフ（既定）",
+  "speed.segment_on": "有効（2〜3秒セグメント）",
+  "speed.reduced_fps": "低FPS + RIFE",
+  "speed.where_time": "時間の内訳"
 }

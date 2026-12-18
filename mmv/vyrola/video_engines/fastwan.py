@@ -88,6 +88,117 @@ def _is_linux() -> bool:
     return sys.platform.startswith("linux")
 
 
+def inspect_nvidia_gpu() -> dict:
+    """Detailed NVIDIA GPU probe (name, VRAM total/free, compute_cap, driver, CUDA, FP8/BF16)."""
+    import re
+    smi = shutil.which("nvidia-smi")
+    info = {
+        "has_nvidia": False, "nvidia_smi": smi or "", "gpus": [],
+        "vram_gb": 0.0, "free_vram_gb": 0.0, "compute_sm": 0,
+        "driver_version": "", "cuda_version": "",
+        "supports_fp8": False, "supports_bf16": False,
+        "is_wsl": False,
+    }
+    try:
+        info["is_wsl"] = "microsoft" in Path("/proc/version").read_text(errors="ignore").lower()
+    except OSError:
+        pass
+    if not smi:
+        return info
+    try:
+        res = subprocess.run(
+            [smi, "--query-gpu=name,memory.total,memory.free,compute_cap,driver_version",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=6,
+        )
+        if res.returncode != 0:
+            return info
+        for line in res.stdout.strip().splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) < 2:
+                continue
+            name = parts[0]
+            try:
+                tot = round(float(parts[1]) / 1024.0, 1)
+                free = round(float(parts[2]) / 1024.0, 1) if len(parts) > 2 else 0.0
+            except ValueError:
+                tot, free = 0.0, 0.0
+            sm = 0
+            if len(parts) > 3 and "." in parts[3]:
+                try:
+                    maj, mn = parts[3].split(".", 1)
+                    sm = int(maj) * 10 + int(mn)
+                except ValueError:
+                    pass
+            drv = parts[4] if len(parts) > 4 else ""
+            info["gpus"].append({"name": name, "vram_gb": tot, "free_vram_gb": free, "compute_sm": sm, "driver_version": drv})
+            info["vram_gb"] = max(info["vram_gb"], tot)
+            info["free_vram_gb"] = max(info["free_vram_gb"], free)
+            info["compute_sm"] = max(info["compute_sm"], sm)
+            if drv and not info["driver_version"]:
+                info["driver_version"] = drv
+        hdr = subprocess.run([smi], capture_output=True, text=True, timeout=5)
+        m = re.search(r"CUDA Version:\s*([0-9]+(?:\.[0-9]+)?)", hdr.stdout or "")
+        if m:
+            info["cuda_version"] = m.group(1)
+        info["has_nvidia"] = bool(info["gpus"])
+        info["supports_fp8"] = info["compute_sm"] >= 89
+        info["supports_bf16"] = info["compute_sm"] >= 80
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return info
+
+
+def parse_fastwan_stage_timings(log_text: str) -> dict[str, float]:
+    """Parse per-stage durations (seconds) from FastVideo CUDA stdout/stderr logs."""
+    from .fastmetal import parse_stage_timings
+    return parse_stage_timings(log_text)
+
+
+def plan_fastwan_run(request: GenerationRequest, *, vram_gb: float = 0.0, compute_sm: int = 0,
+                     model_key: str = "") -> dict:
+    """Adaptive NVIDIA FastWan execution plan (TURBO never throttles PREMIUM/CINEMA)."""
+    mode = (request.mode or "auto").strip().lower()
+    opts = dict(request.engine_options or {})
+    compact_vram = 0 < vram_gb < 16.0
+    if model_key and model_key in SUPPORTED_MODELS:
+        chosen = model_key
+    elif mode in ("express", "turbo") or request.quality == "fast" or compact_vram:
+        chosen = "fastwan_qad_fp8_1_3b" if (compute_sm >= 89 and "fastwan_qad_fp8_1_3b" in SUPPORTED_MODELS) else "fastwan21_1_3b"
+    else:
+        chosen = "fastwan22_5b" if ("fastwan22_5b" in SUPPORTED_MODELS and (vram_gb == 0 or vram_gb >= 16.0)) else "fastwan21_1_3b"
+    spec = SUPPORTED_MODELS.get(chosen, SUPPORTED_MODELS["fastwan21_1_3b"])
+    if mode in ("express", "turbo") and compact_vram:
+        width, height = (352, 640) if request.aspect == "9:16" else (640, 352)
+    elif mode in ("express", "turbo"):
+        width, height = (480, 832) if request.aspect == "9:16" else (640, 352)
+    elif mode in ("premium", "cinema") or (request.resolution or "").lower() in ("720p", "704p", "hd"):
+        width, height = spec["default_res"]
+    else:
+        width, height = spec["default_res"]
+    red_fps = str(opts.get("reduced_fps_rife") or "").strip().lower()
+    fps = int(opts.get("fps") or request.fps or spec["default_fps"])
+    rife_factor = 1
+    if mode not in ("premium", "cinema") and not opts.get("already_interpolated"):
+        if red_fps == "12_to_24":
+            fps, rife_factor = 12, 2
+        elif red_fps == "6_to_24":
+            fps, rife_factor = 6, 4
+    num_frames = max(9, int(round(float(request.seconds or 5.0) * fps)))
+    num_frames = int(round((num_frames - 1) / 4) * 4) + 1
+    steps = int(opts.get("steps") or (3 if mode == "turbo" else (6 if mode in ("premium", "cinema") else 4)))
+    precision = str(opts.get("precision") or "").lower()
+    if precision not in ("fp8", "bf16", "fp16"):
+        precision = "fp8" if compute_sm >= 89 else ("bf16" if compute_sm >= 80 else "fp16")
+    return {
+        "model_key": chosen, "width": width, "height": height, "fps": fps,
+        "target_fps": fps * rife_factor, "rife_factor": rife_factor,
+        "num_frames": num_frames, "steps": steps, "precision": precision,
+        "use_fp8": precision == "fp8", "use_taehv": mode in ("express", "turbo", "auto") and mode != "cinema",
+        "already_interpolated": bool(opts.get("already_interpolated", False)),
+    }
+
+
 def _has_nvidia() -> tuple[bool, float, int]:
     """Return (has_nvidia, max_vram_gb, max_compute_sm)."""
     smi = shutil.which("nvidia-smi")
@@ -422,15 +533,19 @@ class FastWanEngine(VideoEngine):
             return GenerationResult(ok=False, engine=self.name, job_id=job_id,
                                     message_en=f"FastWan failed: {err}",
                                     message_fr=f"Échec FastWan : {err}")
+        stages = parse_fastwan_stage_timings(f"{stdout or ''}\n{stderr or ''}")
         with _LOCK:
             _JOBS[job_id]["state"] = "done"
             _JOBS[job_id]["elapsed_sec"] = elapsed
             _JOBS[job_id]["output"] = str(out_path)
+            _JOBS[job_id]["stage_timings"] = stages
+        measured_payload = {"total_seconds": elapsed, "stage_timings": stages}
+        measured_payload.update({f"{k}_seconds": v for k, v in stages.items()})
         return GenerationResult(
             ok=True, engine=self.name, job_id=job_id,
             outputs=[str(out_path)], motion_kind="ai",
             seconds=request.seconds, resolution=request.resolution,
-            measured={"total_seconds": elapsed},
+            measured=measured_payload,
             message_en=f"Generated with FastWan in {elapsed}s.",
             message_fr=f"Généré avec FastWan en {elapsed} s.",
         )

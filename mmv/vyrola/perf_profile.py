@@ -22,10 +22,16 @@ from mmv.storage import read_json, write_json
 _MAX_SAMPLES_PER_BUCKET = 30
 _NUMERIC_KEYS = (
     "text_encode_seconds",
+    "text_encoder_load_seconds",
+    "prompt_encode_seconds",
     "dit_load_seconds",
+    "compile_seconds",
     "denoise_seconds",
     "decode_seconds",
+    "vae_decode_seconds",
     "rife_seconds",
+    "upscale_seconds",
+    "disk_write_seconds",
     "render_seconds",
     "montage_seconds",
     "export_seconds",
@@ -37,6 +43,36 @@ _NUMERIC_KEYS = (
     "free_ram_pct",
     "num_frames",
 )
+
+UNIFIED_STAGE_KEYS = (
+    "text_encoder_load", "prompt_encode", "dit_load", "compile",
+    "denoise", "vae_decode", "rife", "upscale", "disk_write",
+)
+
+
+def normalize_stage_timings(raw: dict[str, Any] | None) -> dict[str, float]:
+    """Normalize FastMetal/FastWan stage timing dicts into the 9 unified stage keys."""
+    if not isinstance(raw, dict):
+        return {}
+    aliases = {
+        "text_encoder_load": ("text_encoder_load", "text_encoder_load_seconds"),
+        "prompt_encode": ("prompt_encode", "prompt_encode_seconds", "text_encode_seconds"),
+        "dit_load": ("dit_load", "dit_load_seconds"),
+        "compile": ("compile", "mlx_compile", "compile_seconds"),
+        "denoise": ("denoise", "denoise_seconds"),
+        "vae_decode": ("vae_decode", "vae_decode_seconds", "decode_seconds"),
+        "rife": ("rife", "rife_seconds"),
+        "upscale": ("upscale", "upscale_seconds"),
+        "disk_write": ("disk_write", "disk_write_seconds"),
+    }
+    out: dict[str, float] = {}
+    for target, keys in aliases.items():
+        for k in keys:
+            v = raw.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+                out[target] = round(float(v), 4)
+                break
+    return out
 
 
 def _profile_path(home: str | Path) -> Path:

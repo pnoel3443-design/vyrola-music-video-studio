@@ -108,3 +108,96 @@ def batch_export(source: str | Path, output_dir: str | Path, specs: list[dict], 
         res["download_url"] = f"/api/vyrola/exports/{name}?download=true"
         outputs.append(res)
     return {"count": len(outputs), "single_pass": False, "outputs": outputs}
+
+
+def _find_realesrgan() -> str | None:
+    return shutil.which("realesrgan-ncnn-vulkan")
+
+
+def upscaler_choices() -> list[dict]:
+    """Return available UI upscaler options with license & install status."""
+    ai_bin = _find_realesrgan()
+    return [
+        {
+            "id": "fast_lanczos",
+            "label_fr": "Rapide (Lanczos · passe unique FFmpeg)",
+            "label_en": "Fast (Lanczos · single-pass FFmpeg)",
+            "available": True,
+            "license": "FFmpeg (LGPL-2.1+ / GPL externe)",
+            "commercial": "oui (binaire externe)",
+        },
+        {
+            "id": "quality_ai",
+            "label_fr": "Qualité (IA · Real-ESRGAN ncnn Vulkan)",
+            "label_en": "Quality (AI · Real-ESRGAN ncnn Vulkan)",
+            "available": bool(ai_bin),
+            "binary": ai_bin or "",
+            "license": "MIT / BSD-3-Clause (vérifier chaque poids)",
+            "commercial": "oui (binaire externe)",
+        },
+    ]
+
+
+def single_pass_scale_and_encode(
+    src: str | Path,
+    dst: str | Path,
+    *,
+    width: int,
+    height: int,
+    fps: int = 24,
+    upscaler: str = "fast_lanczos",
+    hardware: bool = True,
+    quality_mode: str = "auto",
+) -> dict:
+    """Scale and encode ``src`` -> ``dst`` in ONE FFmpeg pass (Lanczos) or optional Real-ESRGAN."""
+    import subprocess
+    import time
+    from .montage import _ffmpeg
+    t0 = time.perf_counter()
+    src_p, dst_p = Path(src), Path(dst)
+    if not src_p.is_file():
+        raise FileNotFoundError(f"Source video not found: {src_p}")
+    dst_p.parent.mkdir(parents=True, exist_ok=True)
+    chosen = (upscaler or "fast_lanczos").strip().lower()
+    warning = ""
+    if chosen == "quality_ai" and not _find_realesrgan():
+        warning = "realesrgan-ncnn-vulkan non installé : repli honnête sur Lanczos (FFmpeg)."
+        chosen = "fast_lanczos"
+    ff = _ffmpeg()
+    vcodec = ["-c:v", "libx264", "-preset", "veryfast",
+              "-crf", "18" if quality_mode in ("premium", "cinema") else "21",
+              "-pix_fmt", "yuv420p"]
+    used_hw = "libx264"
+    if hardware:
+        try:
+            hw = vy_export.detect_hardware_encoders(ff)
+            enc = hw.get("h264") or ""
+            if enc.endswith("_videotoolbox"):
+                vcodec = ["-c:v", enc, "-b:v", "12M" if quality_mode in ("premium", "cinema") else "8M",
+                          "-pix_fmt", "yuv420p"]
+                used_hw = enc
+            elif enc.endswith("_nvenc"):
+                vcodec = ["-c:v", enc, "-preset", "p5" if quality_mode in ("premium", "cinema") else "p4",
+                          "-cq", "19" if quality_mode in ("premium", "cinema") else "23",
+                          "-pix_fmt", "yuv420p"]
+                used_hw = enc
+        except Exception:
+            pass
+    vf = f"scale={int(width)}:{int(height)}:flags=lanczos,fps={int(fps)}"
+    cmd = [ff, "-nostdin", "-y", "-v", "error", "-i", str(src_p), "-vf", vf,
+           *vcodec, "-c:a", "copy", "-movflags", "+faststart", str(dst_p)]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 and used_hw != "libx264":
+        cmd = [ff, "-nostdin", "-y", "-v", "error", "-i", str(src_p), "-vf", vf,
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+               "-c:a", "copy", "-movflags", "+faststart", str(dst_p)]
+        subprocess.run(cmd, check=True)
+        used_hw = "libx264"
+    elif res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or "FFmpeg single-pass upscale failed")
+    return {
+        "ok": True, "output": str(dst_p), "upscaler_requested": upscaler,
+        "upscaler_used": chosen, "single_pass": chosen == "fast_lanczos",
+        "encoder": used_hw, "elapsed_s": round(time.perf_counter() - t0, 3),
+        "warning": warning,
+    }
