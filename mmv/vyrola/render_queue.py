@@ -200,7 +200,9 @@ class RenderQueue:
             return bool(info and info["thread"].is_alive())
 
     def start_worker(self, project_id: str, runner: Callable[[dict], str | dict], *,
-                     before_start: Callable[[list[dict]], object] | None = None) -> bool:
+                     before_start: Callable[[list[dict]], object] | None = None,
+                     title: str = "", mode: str = "auto",
+                     sync_live: bool = True) -> bool:
         """Start a sequential daemon worker thread for ``project_id``.
         Returns False if a worker is already running for this project."""
         pid = identifier(str(project_id).strip())
@@ -213,7 +215,32 @@ class RenderQueue:
                 return False
             stop_event = threading.Event()
 
+            def _live():
+                if not sync_live:
+                    return None
+                try:
+                    from .live_production import LiveProductionStore
+                    return LiveProductionStore(self.home)
+                except Exception:                             # noqa: BLE001
+                    return None
+
             def _loop() -> None:
+                live = _live()
+                snap0 = self._load(pid)
+                total0 = len(snap0["jobs"])
+                done0 = sum(1 for j in snap0["jobs"] if j["state"] == "done")
+                if live is not None:
+                    try:
+                        live.start(pid, project_id=pid, title=title or pid, mode=mode,
+                                   total_scenes=total0,
+                                   stages={
+                                       "storyboard": {"done": total0, "total": max(1, total0)},
+                                       "images": {"done": 0, "total": 0},
+                                       "videos": {"done": done0, "total": total0},
+                                       "assembly": {"done": 0, "total": 1},
+                                   })
+                    except Exception:                         # noqa: BLE001
+                        live = None
                 if before_start is not None and not stop_event.is_set():
                     try:
                         pending_now = [j for j in self._load(pid)["jobs"] if j["state"] == "pending"]
@@ -232,9 +259,22 @@ class RenderQueue:
                         candidates.sort(key=lambda j: (-int(j.get("priority", 0)), int(j["scene_index"])))
                         job = candidates[0]
                         idx = int(job["scene_index"])
+                        total = len(data["jobs"])
                         self.mark(pid, idx, "running")
+                        pl = job.get("payload") or {}
+                        eng_hint = str(pl.get("engine") or "auto")
+                        if live is not None:
+                            try:
+                                live.update(pid, phase="videos",
+                                            message=f"Scene {idx + 1}/{total}",
+                                            engine=eng_hint,
+                                            is_ai_video=eng_hint not in ("", "auto", "ffmpeg_motion", "ffmpeg"))
+                            except Exception:                 # noqa: BLE001
+                                pass
+                        t0 = time.perf_counter()
                         try:
                             res = runner(dict(job))
+                            elapsed = round(max(0.01, time.perf_counter() - t0), 3)
                             out = res.get("relative_output") or res.get("output") or "" if isinstance(res, dict) else str(res or "")
                             # Do not overwrite if user cancelled mid-flight
                             latest = self._load(pid)
@@ -242,9 +282,54 @@ class RenderQueue:
                             if cur and cur["state"] == "cancelled":
                                 continue
                             self.mark(pid, idx, "done", output=str(out))
+                            if live is not None:
+                                try:
+                                    after = self._load(pid)
+                                    done_n = sum(1 for j in after["jobs"] if j["state"] == "done")
+                                    prev = None
+                                    if isinstance(res, dict) and res.get("preview_url"):
+                                        prev = {
+                                            "scene_id": f"sc-{idx + 1:03d}",
+                                            "kind": "video",
+                                            "path": str(out),
+                                            "url": str(res["preview_url"]),
+                                            "label": f"S{idx + 1}",
+                                        }
+                                    live.update(
+                                        pid, phase="videos",
+                                        completed_scenes=done_n,
+                                        stage="videos", stage_done=done_n, stage_total=len(after["jobs"]),
+                                        stage_sample_s=elapsed,
+                                        engine=str(res.get("engine") or eng_hint) if isinstance(res, dict) else eng_hint,
+                                        is_ai_video=bool(res.get("is_ai_video")) if isinstance(res, dict) else False,
+                                        preview=prev,
+                                    )
+                                except Exception:             # noqa: BLE001
+                                    pass
                         except Exception as exc:              # noqa: BLE001
                             self.mark(pid, idx, "failed", error=str(exc)[:400])
+                            if live is not None:
+                                try:
+                                    live.update(pid, error=str(exc)[:300])
+                                except Exception:             # noqa: BLE001
+                                    pass
                 finally:
+                    if live is not None:
+                        try:
+                            fin = self._load(pid)
+                            states = [j["state"] for j in fin["jobs"]]
+                            if fin.get("paused"):
+                                st = "paused"
+                            elif stop_event.is_set() or (states and all(s == "cancelled" for s in states)):
+                                st = "cancelled"
+                            elif any(s == "failed" for s in states):
+                                st = "partial_failed" if any(s == "done" for s in states) else "failed"
+                            else:
+                                st = "done"
+                            live.update(pid, status=st,
+                                        completed_scenes=sum(1 for s in states if s == "done"))
+                        except Exception:                     # noqa: BLE001
+                            pass
                     with _FILE_LOCK:
                         _WORKERS.pop(key, None)
 
@@ -262,6 +347,16 @@ class RenderQueue:
                 info["stop"].set()
         if cancel_pending:
             self.cancel(pid)
+            try:
+                from .live_production import LiveProductionStore
+                LiveProductionStore(self.home).update(pid, status="cancelled", message="Cancelled by user")
+            except Exception:                                 # noqa: BLE001
+                pass
         else:
             self.set_paused(pid, True)
+            try:
+                from .live_production import LiveProductionStore
+                LiveProductionStore(self.home).update(pid, status="paused", message="Paused by user")
+            except Exception:                                 # noqa: BLE001
+                pass
         return self.view(pid)

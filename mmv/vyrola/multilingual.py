@@ -156,6 +156,28 @@ def language_layers(config: dict[str, str] | None = None, *, default_lang: str =
     }
 
 
+def _layers_path(home: str | Path) -> Path:
+    d = Path(home) / "vyrola"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "multilingual_layers.json"
+
+
+def load_saved_layers(home: str | Path, *, default_lang: str = "fr") -> dict[str, Any]:
+    """Load persisted 5-layer language preferences under ``home/vyrola/``."""
+    from mmv.storage import read_json
+    saved = read_json(_layers_path(home))
+    cfg = saved if isinstance(saved, dict) else {}
+    return language_layers(cfg.get("layers") if isinstance(cfg.get("layers"), dict) else cfg, default_lang=default_lang)
+
+
+def save_layers(home: str | Path, config: dict[str, str] | None, *, default_lang: str = "fr") -> dict[str, Any]:
+    """Validate and persist the 5 independent language layers."""
+    from mmv.storage import write_json
+    norm = language_layers(config, default_lang=default_lang)
+    write_json(_layers_path(home), {"layers": norm["layers"]})
+    return norm
+
+
 def load_locale_bundle(lang: str = "en") -> dict[str, Any]:
     """Return full bundle (``lang``, ``dir``, ``meta``, ``strings``, ``ui``) for an active language."""
     code = normalize_lang_code(lang)

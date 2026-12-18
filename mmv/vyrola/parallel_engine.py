@@ -437,6 +437,52 @@ class ParallelRenderEngine:
             dag["status"] = "pending"
             return self.save(dag)
 
+    def refine_scenes(
+        self,
+        project_id: str,
+        scene_ids: list[str],
+        *,
+        target_mode: str = "premium",
+        include_image: bool = True,
+        include_video: bool = True,
+    ) -> dict[str, Any]:
+        """Upgrade selected draft scenes to native ``premium``/``cinema`` quality and invalidate them."""
+        mode = target_mode if target_mode in ("premium", "cinema", "auto", "turbo") else "premium"
+        with _DAG_LOCK:
+            dag = self.load(project_id)
+            if not dag:
+                raise KeyError(f"No parallel DAG found for project {project_id}")
+            nodes = dag["nodes"]
+            targets = {str(s).strip() for s in (scene_ids or []) if str(s).strip()}
+            if not targets:
+                targets = {str(n.get("scene_id") or "") for n in nodes.values() if n.get("scene_id")}
+            to_reset: set[str] = set()
+            for sid in targets:
+                for stage, enabled in (("image", include_image), ("video", include_video), ("qa", include_image)):
+                    nid = f"{stage}:{sid}"
+                    if enabled and nid in nodes:
+                        node = nodes[nid]
+                        pl = dict(node.get("payload") or {})
+                        if stage in ("image", "video"):
+                            pl["mode"] = mode
+                            pl["refined"] = True
+                            node["payload"] = pl
+                            node["input_hash"] = _node_input_hash(stage, pl)
+                        to_reset.add(nid)
+            changed = True
+            while changed:
+                changed = False
+                for nid, node in nodes.items():
+                    if nid not in to_reset and any(d in to_reset for d in node.get("deps") or []):
+                        to_reset.add(nid)
+                        changed = True
+            for nid in to_reset:
+                nodes[nid]["state"] = "pending"
+                nodes[nid]["error"] = ""
+            dag["mode"] = mode
+            dag["status"] = "pending"
+            return self.save(dag)
+
     def cancel(self, project_id: str) -> dict[str, Any]:
         pid = identifier(str(project_id).strip())
         ev = _ACTIVE_STOPS.get(pid)
@@ -519,16 +565,21 @@ class ParallelRenderEngine:
                         nodes = dag["nodes"]
                         ready: list[dict[str, Any]] = []
                         if not ev.is_set():
+                            # Repeat skip propagation so multi-hop downstream nodes (chapter -> assemble) skip cleanly.
+                            prop = True
+                            while prop:
+                                prop = False
+                                for node in nodes.values():
+                                    if node["state"] != "pending":
+                                        continue
+                                    deps = node.get("deps") or []
+                                    if any(nodes[d]["state"] in ("failed", "cancelled", "skipped") for d in deps):
+                                        node["state"] = "skipped"
+                                        node["error"] = "upstream_failed_or_cancelled"
+                                        changed = True
+                                        prop = True
                             for node in nodes.values():
-                                if node["state"] != "pending":
-                                    continue
-                                deps = node.get("deps") or []
-                                if any(nodes[d]["state"] in ("failed", "cancelled") for d in deps):
-                                    node["state"] = "skipped"
-                                    node["error"] = "upstream_failed_or_cancelled"
-                                    changed = True
-                                    continue
-                                if all(nodes[d]["state"] == "done" for d in deps):
+                                if node["state"] == "pending" and all(nodes[d]["state"] == "done" for d in (node.get("deps") or [])):
                                     ready.append(node)
                         ready.sort(key=lambda n: (
                             STAGE_PRIORITY.get(n["stage"], 99),

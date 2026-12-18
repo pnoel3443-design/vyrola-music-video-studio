@@ -200,7 +200,18 @@ class LiveProductionStore:
             write_json(_job_path(self.home, jid), entry)
             return self._enrich(entry)
 
-    def sync_from_dag(self, job_id: str, dag_summary: dict[str, Any], *, title: str = "") -> dict[str, Any]:
+    def sync_from_dag(
+        self,
+        job_id: str,
+        dag_summary: dict[str, Any],
+        *,
+        title: str = "",
+        sample_stage: str | None = None,
+        sample_s: float | None = None,
+        preview: dict[str, Any] | None = None,
+        engine: str | None = None,
+        is_ai_video: bool | None = None,
+    ) -> dict[str, Any]:
         """Mirror a ``ParallelRenderEngine`` summary snapshot into live state."""
         by = dag_summary.get("by_stage") or {}
         st_map = {
@@ -238,6 +249,19 @@ class LiveProductionStore:
                 "videos": {"done": int(vd.get("done", 0)), "total": int(vd.get("total", 0))},
                 "assembly": {"done": int(asm.get("done", 0)), "total": int(asm.get("total", 0))},
             }
+            if engine is not None:
+                entry["engine"] = engine
+            if is_ai_video is not None:
+                entry["is_ai_video"] = bool(is_ai_video)
+            if sample_stage and sample_s is not None and sample_s > 0:
+                entry.setdefault("stage_durations", {}).setdefault(sample_stage, []).append(round(float(sample_s), 3))
+            if preview is not None and (preview.get("path") or preview.get("url")):
+                previews = entry.setdefault("previews", [])
+                sid = str(preview.get("scene_id") or "")
+                kind = str(preview.get("kind") or "image")
+                previews = [p for p in previews if not (sid and p.get("scene_id") == sid and p.get("kind") == kind)]
+                previews.append({**preview, "ts": time.time()})
+                entry["previews"] = previews[-200:]
             if dag_summary.get("final_output"):
                 entry["final_output"] = str(dag_summary["final_output"])
             if status in TERMINAL_STATES and not entry.get("finished_at"):

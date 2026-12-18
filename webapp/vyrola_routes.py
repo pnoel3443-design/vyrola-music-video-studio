@@ -9,10 +9,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, File, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -850,6 +851,10 @@ class _MontageRequest(BaseModel):
     height: int = 0
     fit: str = "pad"
     overlays: list[dict] = Field(default_factory=list)
+    duck_music: bool = False
+    hardware: bool = True
+    quality_mode: str = "balanced"
+    allow_stream_copy: bool = True
 
 
 class _ModelConfirm(BaseModel):
@@ -971,9 +976,10 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         return queue.view(pid)
 
     @app.post("/api/vyrola/queue/{project_id}/start")
-    def queue_start(project_id: str) -> dict:
+    def queue_start(project_id: str, value: dict | None = None) -> dict:
         """Start the real sequential background worker for pending scenes."""
         pid = identifier(project_id)
+        body = value or {}
         queue = render_queue.RenderQueue(store.home)
 
         def _run_job(job: dict) -> dict:
@@ -1034,7 +1040,11 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
                     )
                     fastmetal_preencode.preencode_prompts(fm_prompts, model_key=mkey, mode=mode_hint)
 
-        started = queue.start_worker(pid, _run_job, before_start=_before_start)
+        started = queue.start_worker(
+            pid, _run_job, before_start=_before_start,
+            title=str(body.get("title") or pid),
+            mode=str(body.get("mode") or "auto"),
+        )
         view = queue.view(pid)
         view["started"] = started
         return view
@@ -1173,6 +1183,11 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             lock = nx_res.one_heavy_engine_at_a_time(eng.name)
             if not lock["ok"]:
                 raise ValueError(lock["message_fr"] or lock["message_en"])
+            try:
+                from mmv.vyrola.magic_image_engine import release_for_heavy_video
+                release_for_heavy_video()
+            except Exception:                                 # noqa: BLE001
+                pass
             queue = render_queue.RenderQueue(store.home)
             try:
                 queue.mark(pid, value.scene_index, "running")
@@ -1287,6 +1302,8 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         return {**data, "camera_animation_warning_en": warn_en,
                 "camera_animation_warning_fr": warn_fr}
 
+    app.state.vyrola_scene_render = scene_render
+
     @app.post("/api/vyrola/montage")
     def montage_assemble(value: _MontageRequest) -> dict:
         """Magic Montage — real FFmpeg assembly with multi-track audio mixing."""
@@ -1313,7 +1330,11 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             transition_seconds=value.transition_seconds,
             master_volume=value.master_volume,
             fade_in=value.fade_in, fade_out=value.fade_out,
-            width=value.width, height=value.height, fit=value.fit)
+            width=value.width, height=value.height, fit=value.fit,
+            allow_stream_copy=bool(value.allow_stream_copy),
+            duck_music=bool(value.duck_music),
+            hardware=bool(value.hardware),
+            quality_mode=str(value.quality_mode or "balanced"))
         if value.overlays:
             from mmv.vyrola import brand_text as _bt
             safe_overlays = []
@@ -1349,24 +1370,55 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
 
     @app.post("/api/vyrola/image-gen/generate")
     def image_gen_run(value: dict) -> dict:
-        from mmv.vyrola import image_gen
+        from mmv.vyrola import image_gen, magic_image_engine
         prompt = str(value.get("prompt") or "")
         _safety_guard(prompt, stage="image_prompt")
-        out_name = identifier(str(value.get("name") or f"img-{int(__import__('time').time())}")) + ".png"
+        out_name = identifier(str(value.get("name") or f"img-{int(time.time())}")) + ".png"
         out_path = store.home / "vyrola" / "images" / out_name
         ref_file = str(value.get("reference_image") or "").strip()
-        ref_path = str(image_direct.resolve_image(store.home, ref_file)) if ref_file else None
-        res = image_gen.generate_image(
-            prompt, out_path,
-            model_id=str(value.get("model_id") or "flux2_klein_4b"),
-            width=int(value.get("width") or 1024),
-            height=int(value.get("height") or 576),
-            steps=int(value["steps"]) if value.get("steps") else None,
-            seed=int(value.get("seed") or 0),
-            reference_image=ref_path,
-            low_ram=bool(value.get("low_ram", False)),
-            allow_download=bool(value.get("allow_download", False)),
-        )
+        refs: list[str] = []
+        if ref_file:
+            refs.append(str(image_direct.resolve_image(store.home, ref_file)))
+        for extra_ref in (value.get("reference_images") or []):
+            er = str(extra_ref or "").strip()
+            if er:
+                refs.append(str(image_direct.resolve_image(store.home, er)))
+        model_id = str(value.get("model_id") or "flux2_klein_4b")
+        is_draft = bool(value.get("draft", False))
+        mode = "express" if is_draft else str(value.get("mode") or "auto")
+        use_magic = bool(value.get("use_magic_engine", True))
+        if use_magic and (image_gen.find_mflux_python() or value.get("force_magic_engine")):
+            opts = dict(value.get("options") or {})
+            if value.get("steps"):
+                opts["steps"] = int(value["steps"])
+            if value.get("low_ram"):
+                opts["low_ram"] = True
+            res = magic_image_engine.generate_optimized(
+                prompt, out_path, home=store.home, mode=mode,
+                aspect=str(value.get("aspect") or "16:9"),
+                width=int(value.get("width") or 1024),
+                height=int(value.get("height") or 576),
+                model_id=model_id, seed=int(value.get("seed") or 42),
+                reference_images=refs or None,
+                continuity_strength=str(value.get("continuity_strength") or "edit"),
+                allow_download=bool(value.get("allow_download", False)),
+                options=opts,
+            )
+            res["used_magic_image_engine"] = True
+        else:
+            res = image_gen.generate_image(
+                prompt, out_path,
+                model_id=model_id,
+                width=int(value.get("width") or 1024),
+                height=int(value.get("height") or 576),
+                steps=int(value["steps"]) if value.get("steps") else None,
+                seed=int(value.get("seed") or 0),
+                reference_image=refs[0] if refs else None,
+                low_ram=bool(value.get("low_ram", False)),
+                allow_download=bool(value.get("allow_download", False)),
+            )
+            res["used_magic_image_engine"] = False
+        res["is_draft"] = is_draft
         if res.get("ok"):
             res["file"] = out_name
             res["url"] = f"/api/vyrola/images/file/{out_name}"
@@ -1462,6 +1514,11 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
         from mmv.vyrola import upscale
         return upscale.export_matrix()
 
+    @app.get("/api/vyrola/export/encoders")
+    def export_encoders() -> dict:
+        from mmv.vyrola import export as vy_export
+        return vy_export.detect_hardware_encoders()
+
     @app.post("/api/vyrola/export/batch")
     def export_batch(value: dict) -> dict:
         from mmv.vyrola import upscale
@@ -1485,6 +1542,9 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             src, store.home / "vyrola" / "exports",
             list(value.get("specs") or []),
             fast_preset=bool(value.get("fast_preset", False)),
+            single_pass=bool(value.get("single_pass", True)),
+            hardware=bool(value.get("hardware", True)),
+            quality_mode=str(value.get("quality_mode", "balanced")),
             watermark_config=wm_cfg,
             dry_run=dry_run,
         )
@@ -1493,15 +1553,32 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
     def publish_copy_route(value: dict) -> dict:
         """Editorial publish copy (title, hook, description, hashtags) — never forced #VYROLA."""
         from mmv.vyrola import publish_copy
-        return publish_copy.generate_publish_copy(
+        base_lang = str(value.get("language") or "fr")
+        desc_lang = str(value.get("description_language") or base_lang)
+        tag_lang = str(value.get("hashtag_language") or base_lang)
+        res = publish_copy.generate_publish_copy(
             brief=str(value.get("brief") or ""),
             title=str(value.get("title") or ""),
             platform=str(value.get("platform") or "youtube"),
-            language=str(value.get("language") or "fr"),
+            language=desc_lang,
             tone=str(value.get("tone") or "editorial"),
             use_ollama=bool(value.get("use_ollama", True)),
             ollama_model=value.get("ollama_model") or None,
         )
+        if tag_lang and tag_lang.lower()[:2] != desc_lang.lower()[:2]:
+            tag_res = publish_copy.generate_publish_copy(
+                brief=str(value.get("brief") or ""),
+                title=str(value.get("title") or ""),
+                platform=str(value.get("platform") or "youtube"),
+                language=tag_lang,
+                tone=str(value.get("tone") or "editorial"),
+                use_ollama=bool(value.get("use_ollama", True)),
+                ollama_model=value.get("ollama_model") or None,
+            )
+            res["hashtags"] = tag_res.get("hashtags") or res.get("hashtags") or []
+            res["hashtag_language"] = tag_lang
+        res["description_language"] = desc_lang
+        return res
 
     @app.post("/api/vyrola/watermark/schedule")
     def watermark_schedule_route(value: dict | None = None) -> dict:
@@ -2002,16 +2079,38 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
         )
 
     # -- Phase 2: MAGIC IMAGE ENGINE -------------------------------------------
+    _parallel_lock = threading.RLock()
+    _parallel_threads: dict[str, threading.Thread] = {}
+
+    def _ref_with_url(entry: dict) -> dict:
+        rec = dict(entry)
+        if rec.get("image_path") and Path(str(rec["image_path"])).is_file():
+            rec["image_url"] = f"/api/vyrola/references/asset/{rec['id']}"
+        else:
+            rec["image_url"] = ""
+        return rec
+
     @app.get("/api/vyrola/image-engine/status")
     def image_engine_status() -> dict:
+        from mmv.vyrola.export import detect_hardware_encoders
         from mmv.vyrola.image_gen import detect_image_engines, inspect_mflux_flags
-        from mmv.vyrola.magic_image_engine import detect_sd_cpp
+        from mmv.vyrola.magic_image_engine import detect_sd_cpp, get_persistent_client
         info = detect_image_engines()
-        mflux_bin = next((e.get("binary") or e.get("path") or "" for e in info.get("engines") or [] if e.get("id") == "mflux" or e.get("name") == "mflux"), "")
+        mf_entry = next((e for e in (info.get("engines") or []) if e.get("id") == "mflux" or e.get("name") == "mflux"), {}) or {}
+        binaries = mf_entry.get("binaries") or {}
+        mflux_bin = (
+            mf_entry.get("binary")
+            or mf_entry.get("path")
+            or binaries.get("mflux-generate-flux2")
+            or next((v for v in binaries.values() if v), "")
+        )
         return {
             "engines": info,
+            "mflux_python": info.get("mflux_python", ""),
             "mflux_flags": inspect_mflux_flags(mflux_bin) if mflux_bin else {},
+            "worker": get_persistent_client().status(),
             "sd_cpp": detect_sd_cpp(),
+            "hardware_encoders": detect_hardware_encoders(),
         }
 
     @app.post("/api/vyrola/image-engine/plan")
@@ -2031,6 +2130,57 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             chip_gen=str(value.get("chip_gen", "")),
             options=dict(value.get("options") or {}),
         )
+
+    @app.post("/api/vyrola/image-engine/preencode")
+    def image_engine_preencode(value: dict) -> dict:
+        from mmv.vyrola.magic_image_engine import preencode_prompts
+        prompts = value.get("prompts") or []
+        if not isinstance(prompts, list):
+            raise HTTPException(status_code=400, detail="prompts must be a list of strings")
+        return preencode_prompts(
+            [str(p) for p in prompts],
+            home=store.home,
+            mode=str(value.get("mode") or "auto"),
+            model_id=str(value.get("model_id") or "flux2_klein_4b"),
+            options=dict(value.get("options") or {}),
+            allow_download=bool(value.get("allow_download", False)),
+        )
+
+    @app.post("/api/vyrola/image-engine/refine")
+    def image_engine_refine(value: dict) -> dict:
+        """Regenerate an approved draft image at full native PREMIUM/CINEMA quality."""
+        from mmv.vyrola.magic_image_engine import generate_optimized
+        prompt = str(value.get("prompt") or "").strip()
+        if not prompt:
+            raise HTTPException(status_code=400, detail="prompt is required")
+        _safety_guard(prompt, stage="image_prompt")
+        target_mode = str(value.get("mode") or "premium").strip().lower()
+        if target_mode not in ("premium", "cinema"):
+            target_mode = "premium"
+        out_name = identifier(str(value.get("name") or f"refine-{int(time.time())}")) + ".png"
+        out_path = store.home / "vyrola" / "images" / out_name
+        refs: list[str] = []
+        for rf in ([value.get("reference_image")] if value.get("reference_image") else []) + list(value.get("reference_images") or []):
+            r = str(rf or "").strip()
+            if r:
+                refs.append(str(image_direct.resolve_image(store.home, r)))
+        res = generate_optimized(
+            prompt, out_path, home=store.home, mode=target_mode,
+            aspect=str(value.get("aspect") or "16:9"),
+            width=int(value.get("width") or 1024),
+            height=int(value.get("height") or 576),
+            model_id=str(value.get("model_id") or "flux2_klein_4b"),
+            seed=int(value.get("seed") or 42),
+            reference_images=refs or None,
+            allow_download=bool(value.get("allow_download", False)),
+            options=dict(value.get("options") or {}),
+        )
+        res["refined"] = True
+        res["mode"] = target_mode
+        if res.get("ok"):
+            res["file"] = out_name
+            res["url"] = f"/api/vyrola/images/file/{out_name}"
+        return res
 
     @app.post("/api/vyrola/image-engine/release")
     def image_engine_release() -> dict:
@@ -2055,13 +2205,263 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
         )
         return {"summary": summarize_dag(dag), "dag": dag}
 
+    @app.post("/api/vyrola/parallel/{project_id}/run")
+    def parallel_run(project_id: str, value: dict | None = None) -> dict:
+        """Execute a project's universal DAG in a background thread (5 s -> 1 h+)."""
+        from mmv.nexora import engine as nx_engine, resources as nx_res
+        from mmv.vyrola.live_production import LiveProductionStore
+        from mmv.vyrola.magic_image_engine import generate_optimized, release_for_heavy_video
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine, compute_worker_budgets, summarize_dag
+        from mmv.vyrola.video_engines import machine_profile, resolve_engine
+
+        pid = identifier(project_id)
+        body = value or {}
+        with _parallel_lock:
+            existing_t = _parallel_threads.get(pid)
+            if existing_t and existing_t.is_alive():
+                dag_now = ParallelRenderEngine(store.home).load(pid)
+                return {"started": False, "already_running": True,
+                        "summary": summarize_dag(dag_now) if dag_now else None}
+
+        draft_mode = bool(body.get("draft_mode", False))
+        mode = "express" if draft_mode else str(body.get("mode") or "auto")
+        aspect = str(body.get("aspect") or "16:9")
+        width = int(body.get("width") or 1280)
+        height = int(body.get("height") or 720)
+        fps = int(body.get("fps") or 24)
+        engine_req = str(body.get("engine") or "auto").strip().lower()
+        quality = str(body.get("quality") or "balanced")
+        seed_base = int(body.get("seed") or 42)
+        title = str(body.get("title") or pid)
+        needs_images = bool(body.get("needs_images", False))
+        needs_video = bool(body.get("needs_video", True))
+        needs_qa = bool(body.get("needs_qa", False))
+        include_final = bool(body.get("include_final_assembly", True))
+        duck_music = bool(body.get("duck_music", False))
+        hardware = bool(body.get("hardware", True))
+        allow_download = bool(body.get("allow_download", False))
+        credits_text = str(body.get("credits_text") or "")
+        fit = str(body.get("fit") or "pad")
+        raw_subtitles = list(body.get("subtitles") or [])
+        raw_tracks = list(body.get("audio_tracks") or [])
+        engine_options = dict(body.get("engine_options") or {})
+
+        hw_sum = nx_engine._cached_hardware_summary()
+        prof = machine_profile(hw_sum)
+        mp = nx_res.memory_pressure()
+        budgets = compute_worker_budgets(
+            ram_gb=float(hw_sum.get("ram_gb") or nx_res.total_ram_gb() or 16.0),
+            vram_gb=float((hw_sum.get("gpu") or {}).get("nvidia_vram_gb") or 0.0),
+            gpu_count=int(body.get("gpu_count") or 1),
+            pressure_level=str(mp.get("level") or "normal"),
+            is_apple_silicon=bool((hw_sum.get("gpu") or {}).get("apple_silicon")),
+        )
+
+        dag_engine = ParallelRenderEngine(store.home)
+        scenes_in = list(body.get("scenes") or [])
+        if scenes_in:
+            norm_scenes: list[dict] = []
+            for i, sc in enumerate(scenes_in):
+                s = dict(sc)
+                s.setdefault("index", i)
+                s.setdefault("scene_id", f"sc-{i + 1:03d}")
+                s["seconds"] = float(s.get("seconds") or s.get("duration") or 4.0)
+                has_img = bool(str(s.get("image_file") or "").strip()) or needs_images
+                sc_eng = str(s.get("engine") or engine_req or "auto").strip().lower()
+                if sc_eng in ("", "auto", "magic", "magic_auto"):
+                    _, sc_eng = resolve_engine("auto", profile=prof, mode=mode, require_i2v=has_img)
+                s["engine"] = sc_eng
+                norm_scenes.append(s)
+            dag = dag_engine.create_or_resume(
+                pid, norm_scenes,
+                needs_images=needs_images, needs_video=needs_video, needs_voice=False,
+                needs_qa=needs_qa, include_final_assembly=include_final,
+                mode=mode, aspect=aspect,
+            )
+            scene_meta_by_id = {str(s["scene_id"]): s for s in norm_scenes}
+        else:
+            dag = dag_engine.load(pid)
+            if not dag:
+                raise HTTPException(status_code=400, detail="scenes list required when no saved DAG exists")
+            scene_meta_by_id = {}
+
+        # Pre-resolve optional audio tracks & subtitles safely
+        safe_tracks: list[dict] = []
+        for tr in raw_tracks:
+            rp = str(tr.get("path") or "").strip()
+            if rp:
+                safe_tracks.append({
+                    "path": str(inside(store.home, rp)),
+                    "kind": str(tr.get("kind") or "music"),
+                    "volume": float(tr.get("volume", 1.0)),
+                    "start_seconds": float(tr.get("start_seconds", 0.0) or 0.0),
+                })
+
+        live = LiveProductionStore(store.home)
+        live.start(pid, project_id=pid, title=title, mode=mode,
+                   total_scenes=int(dag.get("scene_count") or 0))
+        released_mflux = {"done": False}
+        release_lock = threading.Lock()
+        chapter_count = len(dag.get("chapters") or [])
+        final_export_dir = store.home / "vyrola" / "exports"
+        final_export_dir.mkdir(parents=True, exist_ok=True)
+        img_dir = store.home / "vyrola" / "images"
+        img_dir.mkdir(parents=True, exist_ok=True)
+        chap_dir = store.home / "vyrola" / "chapters" / pid
+        chap_dir.mkdir(parents=True, exist_ok=True)
+
+        def h_image(node: dict, deps: dict) -> dict:
+            pl = node.get("payload") or {}
+            sid = str(node.get("scene_id") or "sc")
+            sidx = int(node.get("scene_index", 0))
+            prompt = str(pl.get("prompt") or "").strip()
+            if not prompt:
+                return {"ok": False, "error": "Empty image prompt"}
+            _safety_guard(prompt, stage="image_prompt")
+            out_name = f"{pid}-{identifier(sid)}.png"
+            out_path = img_dir / out_name
+            refs: list[str] = []
+            ref_dep = str(pl.get("reference_from_scene_id") or "").strip()
+            if ref_dep and deps.get(f"image:{ref_dep}", {}).get("output_path"):
+                refs.append(str(deps[f"image:{ref_dep}"]["output_path"]))
+            for rf in ([pl.get("reference_image")] if pl.get("reference_image") else []) + list(pl.get("reference_images") or []):
+                r = str(rf or "").strip()
+                if r:
+                    p = Path(r)
+                    refs.append(str(p) if p.is_file() else str(image_direct.resolve_image(store.home, r)))
+            t0 = time.perf_counter()
+            res = generate_optimized(
+                prompt, out_path, home=store.home,
+                mode=str(pl.get("mode") or mode), aspect=aspect,
+                width=int(body.get("image_width") or 1024),
+                height=int(body.get("image_height") or 576),
+                seed=int(pl.get("seed") or (seed_base + sidx * 17)),
+                reference_images=refs or None, allow_download=allow_download,
+            )
+            dt = time.perf_counter() - t0
+            if not res.get("ok"):
+                return {"ok": False, "error": str(res.get("error") or res.get("message_fr") or "Image generation failed")}
+            live.update(pid, phase="images", stage="images", stage_sample_s=dt,
+                        preview={"scene_id": sid, "kind": "image", "path": str(out_path),
+                                 "url": f"/api/vyrola/images/file/{out_name}", "label": sid})
+            return {"ok": True, "output_path": str(out_path), "file": out_name}
+
+        def h_video(node: dict, deps: dict) -> dict:
+            if node.get("resource") == "gpu":
+                with release_lock:
+                    if not released_mflux["done"]:
+                        try:
+                            release_for_heavy_video()
+                        except Exception:                     # noqa: BLE001
+                            pass
+                        released_mflux["done"] = True
+            pl = node.get("payload") or {}
+            sid = str(node.get("scene_id") or "sc")
+            sidx = int(node.get("scene_index", 0))
+            meta = scene_meta_by_id.get(sid) or {}
+            img_dep = deps.get(f"image:{sid}", {})
+            img_file = str((img_dep.get("meta") or {}).get("file") or meta.get("image_file") or "")
+            if not img_file and img_dep.get("output_path"):
+                img_file = Path(str(img_dep["output_path"])).name
+            req = _SceneRender(
+                project_id=pid,
+                scene_index=sidx,
+                image_file=img_file,
+                prompt=str(pl.get("prompt") or meta.get("action") or ""),
+                title=str(meta.get("title") or meta.get("action") or f"Scène {sidx + 1}"),
+                motion=str(pl.get("motion") or meta.get("camera") or "gentle drift"),
+                seconds=max(0.5, min(30.0, float(pl.get("seconds") or 4.0))),
+                fps=fps, width=width, height=height,
+                resolution=str(body.get("resolution") or "auto"),
+                aspect=aspect, mode=str(pl.get("mode") or mode),
+                quality=quality, seed=seed_base + sidx * 17,
+                engine=str(pl.get("engine") or engine_req or "auto"),
+                engine_options=engine_options,
+            )
+            t0 = time.perf_counter()
+            res = app.state.vyrola_scene_render(req)
+            dt = time.perf_counter() - t0
+            live.update(pid, phase="videos", stage="videos", stage_sample_s=dt,
+                        engine=str(res.get("engine") or ""), is_ai_video=bool(res.get("is_ai_video")),
+                        preview={"scene_id": sid, "kind": "video",
+                                 "path": str(res.get("relative_output") or res.get("output") or ""),
+                                 "url": str(res.get("preview_url") or ""), "label": f"S{sidx + 1}"})
+            return {"ok": True, "output_path": str(res["output"]), "relative_output": res.get("relative_output", ""),
+                    "preview_url": res.get("preview_url", ""), "is_ai_video": bool(res.get("is_ai_video"))}
+
+        def h_chapter(node: dict, deps: dict) -> dict:
+            cid = str(node.get("chapter_id") or "ch-001")
+            sids = list((node.get("payload") or {}).get("scene_ids") or [])
+            clips = [str(deps[f"video:{s}"]["output_path"]) for s in sids if deps.get(f"video:{s}", {}).get("output_path")]
+            if not clips:
+                return {"ok": False, "error": f"No video clips for chapter {cid}"}
+            if len(clips) == 1 and chapter_count == 1:
+                return {"ok": True, "output_path": clips[0], "clips": clips}
+            ch_out = chap_dir / f"{identifier(cid)}.mp4"
+            res = vy_montage.assemble(
+                clips, ch_out, width=width, height=height, fps=fps, fit=fit,
+                allow_stream_copy=True, hardware=hardware, quality_mode=mode,
+            )
+            return {"ok": True, "output_path": str(ch_out), "stream_copied": bool(res.get("stream_copied")), "clips": clips}
+
+        def h_assemble(node: dict, deps: dict) -> dict:
+            cids = list((node.get("payload") or {}).get("chapters") or [])
+            clips = [str(deps[f"chapter:{c}"]["output_path"]) for c in cids if deps.get(f"chapter:{c}", {}).get("output_path")]
+            if not clips:
+                return {"ok": False, "error": "No chapter clips to assemble"}
+            sub_path = None
+            if raw_subtitles:
+                rdir = store.home / "vyrola" / "renders"
+                rdir.mkdir(parents=True, exist_ok=True)
+                sub_path = rdir / f"{pid}-subtitles.srt"
+                vy_montage.write_srt(sub_path, raw_subtitles)
+            out_mp4 = final_export_dir / f"{pid}-montage.mp4"
+            res = vy_montage.assemble(
+                clips, out_mp4, audio_tracks=safe_tracks, subtitles=sub_path,
+                credits_text=credits_text, fade_in=0.3, fade_out=0.8,
+                width=width, height=height, fps=fps, fit=fit,
+                allow_stream_copy=True, duck_music=duck_music,
+                hardware=hardware, quality_mode=mode,
+            )
+            live.update(pid, phase="assembly", final_output=out_mp4.name,
+                        stage="assembly", stage_done=1, stage_total=1)
+            return {"ok": True, "output_path": str(out_mp4), "output": out_mp4.name,
+                    "download_url": f"/api/vyrola/exports/{out_mp4.name}?download=true",
+                    "stream_copied": bool(res.get("stream_copied"))}
+
+        def _bg() -> None:
+            try:
+                dag_engine.run(
+                    pid,
+                    {"image": h_image, "video": h_video, "chapter": h_chapter, "assemble": h_assemble},
+                    gpu_slots=budgets["gpu_slots"],
+                    cpu_slots=budgets["cpu_slots"],
+                    on_update=lambda snap: live.sync_from_dag(pid, snap, title=title),
+                )
+            except Exception as exc:                          # noqa: BLE001
+                live.update(pid, status="failed", error=str(exc)[:400])
+            finally:
+                with _parallel_lock:
+                    _parallel_threads.pop(pid, None)
+
+        th = threading.Thread(target=_bg, name=f"vyrola-dag-{pid}", daemon=True)
+        with _parallel_lock:
+            _parallel_threads[pid] = th
+        th.start()
+        return {"started": True, "project_id": pid, "budgets": budgets,
+                "draft_mode": draft_mode, "summary": summarize_dag(dag)}
+
     @app.get("/api/vyrola/parallel/{project_id}")
     def parallel_get(project_id: str) -> dict:
         from mmv.vyrola.parallel_engine import ParallelRenderEngine, summarize_dag
-        dag = ParallelRenderEngine(store.home).load(project_id)
+        pid = identifier(project_id)
+        dag = ParallelRenderEngine(store.home).load(pid)
         if not dag:
             raise HTTPException(status_code=404, detail="Parallel DAG not found")
-        return {"summary": summarize_dag(dag), "dag": dag}
+        with _parallel_lock:
+            t = _parallel_threads.get(pid)
+            running = bool(t and t.is_alive())
+        return {"summary": summarize_dag(dag), "running": running, "dag": dag}
 
     @app.post("/api/vyrola/parallel/{project_id}/invalidate/{scene_id}")
     def parallel_invalidate(project_id: str, scene_id: str, value: dict | None = None) -> dict:
@@ -2078,11 +2478,32 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"summary": summarize_dag(dag)}
 
+    @app.post("/api/vyrola/parallel/{project_id}/refine")
+    def parallel_refine(project_id: str, value: dict | None = None) -> dict:
+        """Upgrade selected draft scenes to native PREMIUM/CINEMA quality."""
+        from mmv.vyrola.parallel_engine import ParallelRenderEngine, summarize_dag
+        v = value or {}
+        try:
+            dag = ParallelRenderEngine(store.home).refine_scenes(
+                project_id,
+                list(v.get("scene_ids") or []),
+                target_mode=str(v.get("mode") or "premium"),
+                include_image=bool(v.get("include_image", True)),
+                include_video=bool(v.get("include_video", True)),
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"ok": True, "summary": summarize_dag(dag)}
+
     @app.post("/api/vyrola/parallel/{project_id}/cancel")
     def parallel_cancel(project_id: str) -> dict:
         from mmv.vyrola.parallel_engine import ParallelRenderEngine
         from mmv.vyrola.live_production import LiveProductionStore
         res = ParallelRenderEngine(store.home).cancel(project_id)
+        try:
+            render_queue.RenderQueue(store.home).stop_worker(project_id, cancel_pending=True)
+        except Exception:                                     # noqa: BLE001
+            pass
         LiveProductionStore(store.home).update(project_id, status="cancelled", message="Cancelled by user")
         return res
 
@@ -2103,21 +2524,33 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
     @app.get("/api/vyrola/references")
     def references_list(project_id: str | None = None, category: str | None = None) -> dict:
         from mmv.vyrola.reference_library import REFERENCE_CATEGORIES, ReferenceLibrary
+        refs = ReferenceLibrary(store.home).list(project_id=project_id, category=category)
         return {
             "categories": list(REFERENCE_CATEGORIES),
-            "references": ReferenceLibrary(store.home).list(project_id=project_id, category=category),
+            "references": [_ref_with_url(r) for r in refs],
         }
 
     @app.post("/api/vyrola/references")
     def references_upsert(value: dict) -> dict:
         from mmv.vyrola.reference_library import ReferenceLibrary
+        raw_img = str(value.get("image_path") or value.get("image_file") or "").strip()
+        resolved_img = ""
+        if raw_img:
+            p = Path(raw_img)
+            if p.is_absolute():
+                resolved_img = str(inside(store.home, p)) if p.exists() else raw_img
+            else:
+                try:
+                    resolved_img = str(image_direct.resolve_image(store.home, raw_img))
+                except Exception:                             # noqa: BLE001
+                    resolved_img = str(inside(store.home, raw_img))
         try:
             entry = ReferenceLibrary(store.home).upsert(
                 name=str(value.get("name", "")),
                 category=str(value.get("category", "object")),
                 project_id=str(value.get("project_id", "global")),
                 description=str(value.get("description", "")),
-                image_path=str(value.get("image_path", "")),
+                image_path=resolved_img,
                 locked=bool(value.get("locked", True)),
                 tags=list(value.get("tags") or []),
                 palette_hex=list(value.get("palette_hex") or []),
@@ -2125,7 +2558,53 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             )
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"ok": True, "reference": entry}
+        return {"ok": True, "reference": _ref_with_url(entry)}
+
+    @app.post("/api/vyrola/references/upload")
+    async def references_upload(
+        name: str = Form(...),
+        category: str = Form("object"),
+        project_id: str = Form("global"),
+        description: str = Form(""),
+        locked: bool = Form(True),
+        file: UploadFile | None = File(default=None),
+    ) -> dict:
+        from mmv.vyrola.reference_library import ReferenceLibrary
+        tmp_path: Path | None = None
+        if file is not None and file.filename:
+            ext = Path(file.filename).suffix.lower()
+            if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+                raise HTTPException(status_code=400, detail="Unsupported image format (use PNG, JPG, or WebP).")
+            up_dir = store.home / "vyrola" / "references" / "_tmp"
+            up_dir.mkdir(parents=True, exist_ok=True)
+            tmp_path = up_dir / f"up-{int(time.time() * 1000)}{ext}"
+            data = await file.read(25 * 1024 * 1024 + 1)
+            if len(data) > 25 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="Reference image exceeds 25 MB limit.")
+            tmp_path.write_bytes(data)
+        try:
+            entry = ReferenceLibrary(store.home).upsert(
+                name=name, category=category, project_id=project_id,
+                description=description, image_path=str(tmp_path) if tmp_path else "",
+                locked=locked,
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+        return {"ok": True, "reference": _ref_with_url(entry)}
+
+    @app.get("/api/vyrola/references/asset/{ref_id}")
+    def references_asset(ref_id: str):
+        from mmv.vyrola.reference_library import ReferenceLibrary
+        entry = ReferenceLibrary(store.home).get(ref_id)
+        if not entry or not entry.get("image_path"):
+            raise HTTPException(status_code=404, detail="Reference asset not found")
+        asset = inside(store.home, Path(str(entry["image_path"])))
+        if not asset.is_file():
+            raise HTTPException(status_code=404, detail="Reference asset file missing")
+        return FileResponse(asset)
 
     @app.delete("/api/vyrola/references/{ref_id}")
     def references_delete(ref_id: str) -> dict:
@@ -2149,9 +2628,44 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
         from mmv.vyrola.continuity import build_visual_inspection_pack
         pid = str(value.get("project_id") or "project")
         out_dir = Path(store.home) / "vyrola" / "continuity" / "packs"
-        return build_visual_inspection_pack(
-            pid, list(value.get("items") or []), out_dir, title=str(value.get("title") or ""),
-        )
+        safe_items: list[dict] = []
+        for it in (value.get("items") or []):
+            rec = dict(it)
+            for key in ("reference_image", "generated_image"):
+                raw = str(rec.get(key) or "").strip()
+                if not raw:
+                    continue
+                p = Path(raw)
+                if p.is_absolute():
+                    rec[key] = str(inside(store.home, p))
+                else:
+                    try:
+                        rec[key] = str(image_direct.resolve_image(store.home, raw))
+                    except Exception:                         # noqa: BLE001
+                        rec[key] = str(inside(store.home, raw))
+            safe_items.append(rec)
+        pack = build_visual_inspection_pack(pid, safe_items, out_dir, title=str(value.get("title") or ""))
+        if pack.get("sheet_path"):
+            pack["sheet_url"] = f"/api/vyrola/continuity/packs/{Path(str(pack['sheet_path'])).name}"
+        if pack.get("html_path"):
+            pack["html_url"] = f"/api/vyrola/continuity/packs/{Path(str(pack['html_path'])).name}"
+        return pack
+
+    @app.get("/api/vyrola/continuity/packs/{filename}")
+    def continuity_pack_file(filename: str):
+        safe_name = Path(filename).name
+        target = inside(store.home / "vyrola" / "continuity" / "packs", safe_name)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Inspection pack file not found")
+        media = "text/html; charset=utf-8" if target.suffix.lower() == ".html" else None
+        return FileResponse(target, media_type=media)
+
+    @app.get("/api/vyrola/continuity/reviews/{project_id}")
+    def continuity_reviews_get(project_id: str) -> dict:
+        pid = identifier(project_id)
+        path = Path(store.home) / "vyrola" / "continuity" / f"{pid}-reviews.json"
+        data = read_json(path)
+        return {"project_id": pid, "reviews": data if isinstance(data, dict) else {}}
 
     @app.post("/api/vyrola/continuity/review")
     def continuity_review(value: dict) -> dict:
@@ -2240,18 +2754,38 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             ParallelRenderEngine(store.home).cancel(job_id)
         except Exception:                                     # noqa: BLE001
             pass
+        try:
+            render_queue.RenderQueue(store.home).stop_worker(job_id, cancel_pending=True)
+        except Exception:                                     # noqa: BLE001
+            pass
+        try:
+            from mmv.vyrola.video_engines.fastmetal import stop_all_active
+            stop_all_active()
+        except Exception:                                     # noqa: BLE001
+            pass
         job = LiveProductionStore(store.home).update(job_id, status="cancelled", message="Cancelled by user")
         return {"ok": True, "job": job}
 
     # -- Phase 7: MAGIC MULTILINGUAL -------------------------------------------
     @app.get("/api/vyrola/multilingual")
     def multilingual_status() -> dict:
-        from mmv.vyrola.multilingual import audit_locales, language_layers, voice_compatibility_matrix
+        from mmv.vyrola.multilingual import audit_locales, load_saved_layers, voice_compatibility_matrix
         return {
             "audit": audit_locales(),
-            "layers": language_layers(),
+            "layers": load_saved_layers(store.home),
             "voices": voice_compatibility_matrix(),
         }
+
+    @app.get("/api/vyrola/multilingual/layers")
+    def multilingual_layers_get() -> dict:
+        from mmv.vyrola.multilingual import load_saved_layers
+        return load_saved_layers(store.home)
+
+    @app.post("/api/vyrola/multilingual/layers")
+    def multilingual_layers_save(value: dict) -> dict:
+        from mmv.vyrola.multilingual import save_layers
+        cfg = value.get("layers") if isinstance(value.get("layers"), dict) else value
+        return save_layers(store.home, cfg, default_lang=str(value.get("default_lang") or "fr"))
 
     @app.get("/api/vyrola/multilingual/{lang}")
     def multilingual_bundle(lang: str) -> dict:

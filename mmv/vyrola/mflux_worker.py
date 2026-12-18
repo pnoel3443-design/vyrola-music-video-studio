@@ -596,6 +596,43 @@ class PersistentMfluxWorker:
             return {"ok": True, **_probe_capabilities()}
         if cmd == "unload":
             return self.unload()
+        if cmd == "preencode":
+            prompts = [str(p).strip() for p in (req.get("prompts") or []) if str(p).strip()]
+            unique = list(dict.fromkeys(prompts))
+            if not unique:
+                return {"ok": True, "encoded": 0, "cache_hits": 0, "elapsed_s": 0.0}
+            if req.get("allow_download"):
+                os.environ.pop("HF_HUB_OFFLINE", None)
+                os.environ.pop("TRANSFORMERS_OFFLINE", None)
+            else:
+                os.environ["HF_HUB_OFFLINE"] = "1"
+                os.environ["TRANSFORMERS_OFFLINE"] = "1"
+            t0 = time.perf_counter()
+            model, load_s, model_hit = self._ensure_loaded(req, req_id)
+            model_id = str(req.get("model_id") or "flux2_klein_4b")
+            if model_id != "flux2_klein_4b":
+                return {"ok": True, "encoded": 0, "cache_hits": 0, "skipped": True,
+                        "reason": "only_flux2_klein_4b_supported", "load_s": load_s,
+                        "elapsed_s": round(time.perf_counter() - t0, 3)}
+            max_seq = int(req.get("max_sequence_length") or 512)
+            early_exit = bool(req.get("early_exit_text_encoder", False))
+            cache_dir = Path(req["prompt_cache_dir"]).expanduser().resolve() if req.get("prompt_cache_dir") else None
+            encoded = 0
+            hits = 0
+            for idx, ptxt in enumerate(unique):
+                _, _, hit, _, _ = self._encode_flux2_prompt(
+                    model, ptxt, max_seq_len=max_seq, early_exit=early_exit, cache_dir=cache_dir,
+                )
+                if hit:
+                    hits += 1
+                else:
+                    encoded += 1
+                _emit({"id": req_id, "event": "preencode_progress", "done": idx + 1, "total": len(unique)})
+            return {
+                "ok": True, "total": len(unique), "encoded": encoded, "cache_hits": hits,
+                "load_s": load_s, "model_cache_hit": model_hit,
+                "elapsed_s": round(time.perf_counter() - t0, 3),
+            }
         if cmd == "generate":
             if req.get("allow_download"):
                 os.environ.pop("HF_HUB_OFFLINE", None)

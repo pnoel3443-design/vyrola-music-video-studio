@@ -693,6 +693,73 @@ def release_for_heavy_video() -> dict[str, Any]:
     return _CLIENT.unload()
 
 
+def preencode_prompts(
+    prompts: list[str],
+    *,
+    home: str | Path | None = None,
+    mode: str = "auto",
+    model_id: str = "flux2_klein_4b",
+    options: dict[str, Any] | None = None,
+    allow_download: bool = False,
+    timeout: float = 600.0,
+) -> dict[str, Any]:
+    """Batch pre-encode storyboard prompts via the persistent mflux worker (1 load, offline-safe).
+
+    Returns an honest ``skipped=True`` payload when ``mflux`` is not installed;
+    never downloads weights unless ``allow_download=True``.
+    """
+    unique = list(dict.fromkeys(str(p).strip() for p in (prompts or []) if str(p).strip()))
+    if not unique:
+        return {"ok": True, "skipped": True, "reason": "no_prompts", "total": 0, "encoded": 0, "cache_hits": 0}
+    py_exe = image_gen.find_mflux_python()
+    if not py_exe:
+        return {"ok": False, "skipped": True, "reason": "mflux_not_installed", "total": len(unique), "encoded": 0, "cache_hits": 0}
+    from mmv.nexora import resources as nx_res
+    ram = float(nx_res.total_ram_gb() or 16.0)
+    plan = plan_image_run(mode=mode, model_id=model_id, ram_gb=ram, options=options)
+    if plan["backend"] != "mflux":
+        return {"ok": False, "skipped": True, "reason": f"backend_{plan['backend']}_not_supported", "total": len(unique), "encoded": 0, "cache_hits": 0}
+    cache_dir = Path(home or (Path.home() / ".vyrola")) / "vyrola" / "cache" / "prompt_embeds"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    _CLIENT.start(py_exe)
+    return _CLIENT.send({
+        "cmd": "preencode",
+        "model_id": model_id,
+        "prompts": unique,
+        "quantize": plan["quantize"],
+        "compute_precision": plan["compute_precision"],
+        "max_sequence_length": plan["max_sequence_length"],
+        "early_exit_text_encoder": plan["early_exit_text_encoder"],
+        "small_text_encoder": plan["small_text_encoder"],
+        "prompt_cache_dir": str(cache_dir),
+        "allow_download": bool(allow_download),
+    }, timeout=timeout)
+
+
+def draft_and_refine_plans(
+    *,
+    aspect: str = "16:9",
+    width: int = 0,
+    height: int = 0,
+    refine_mode: str = "premium",
+    has_reference: bool = False,
+    ram_gb: float = 16.0,
+    chip_gen: str = "",
+    options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return paired fast-draft (express) and native-quality-locked refine plans."""
+    target_mode = refine_mode if refine_mode in ("premium", "cinema") else "premium"
+    draft = plan_image_run(
+        mode="express", aspect=aspect, width=width, height=height,
+        has_reference=has_reference, ram_gb=ram_gb, chip_gen=chip_gen, options=options,
+    )
+    refine = plan_image_run(
+        mode=target_mode, aspect=aspect, width=width, height=height,
+        has_reference=has_reference, ram_gb=ram_gb, chip_gen=chip_gen, options=options,
+    )
+    return {"draft": draft, "refine": refine}
+
+
 def generate_optimized(
     prompt: str,
     output_path: str | Path,
