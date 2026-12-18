@@ -355,7 +355,7 @@ def optimize_prompt(
         if analysis["no_people"]:
             clean_bits.append("empty scene with no people, no driver, no bystanders")
         if analysis["subject"] == "vehicle" and (analysis["no_logo"] or analysis["no_text"]):
-            clean_bits.append("completely unbranded smooth grille with no emblem, no badge, no hood ornament, no license plate, clean empty bumper")
+            clean_bits.append("completely unbranded smooth hood and grille with no emblem, no crest, no wings, no star, no rings, no badge, no hood ornament, no license plate, clean empty bumper")
         elif analysis["no_text"] and analysis["no_logo"]:
             clean_bits.append("clean surfaces with no visible text, emblems, badges, or logos")
         elif analysis["no_text"]:

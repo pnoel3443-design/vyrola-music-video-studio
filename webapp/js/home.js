@@ -30,6 +30,7 @@ const state = {
   subtitlesUrl: "",
   lastExport: "",
   lastExportBytes: 0,
+  finalDuration: 0,
   exportDirHandle: null,
   sceneOutputs: {}, // { [idx]: { url, isAi, resolution } }
   hybridPlan: null,
@@ -285,6 +286,7 @@ function collectEngineOptions() {
   const interp = $("#nx-interpolation")?.value || "auto";
   const quant = $("#nx-quantization")?.value || "auto";
   const mem = $("#nx-memory-mode")?.value || "auto";
+  const priority = ($("#nx-priority")?.value || "").trim().toLowerCase();
   if (modelKey) opts.model_key = modelKey;
   if (steps > 0) opts.steps = steps;
   if (encoder !== "auto") opts.encoder = encoder;
@@ -292,6 +294,7 @@ function collectEngineOptions() {
   if (interp !== "auto") opts.interpolation = interp;
   if (quant !== "auto") opts.quantization = quant;
   if (mem !== "auto") opts.memory_mode = mem;
+  if (priority && priority !== "balanced") opts.priority = priority;
   const rawExtra = ($("#nx-engine-extra")?.value || "").trim();
   if (rawExtra) {
     try { Object.assign(opts, JSON.parse(rawExtra)); }
@@ -658,7 +661,17 @@ function loadPreviewVideo(url, badgeText = "", titleText = "", { isAi = false, i
   if (img) img.hidden = true;
   if (poster) poster.hidden = true;
   video.hidden = false;
-  video.src = url;
+  try { video.pause(); } catch {}
+  if ($("#nx-play-bar")) $("#nx-play-bar").style.width = "0%";
+  const scrub0 = $("#nx-scrub");
+  if (scrub0) scrub0.setAttribute("aria-valuenow", "0");
+  if ($("#nx-play-time")) $("#nx-play-time").textContent = "00:00 / --:--";
+  updatePlayIcon(false);
+  const srcUrl = (url.startsWith("/api/vyrola/") && !url.includes("?t=") && !url.includes("&t="))
+    ? `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`
+    : url;
+  video.src = srcUrl;
+  try { video.load(); } catch {}
   const badge = $("#nx-res-badge");
   if (badge) {
     badge.className = `badge${isFinal ? " is-final" : isAi ? " is-ai" : ""}`;
@@ -668,10 +681,17 @@ function loadPreviewVideo(url, badgeText = "", titleText = "", { isAi = false, i
   if (title && titleText) title.textContent = titleText;
   setTransportEnabled(true);
   video.onloadedmetadata = () => {
-    if (badge && video.videoWidth) {
-      badge.textContent = `${video.videoWidth}×${video.videoHeight} · ${badgeText || (isFinal ? "FINAL" : isAi ? "VIDÉO IA" : "CAMÉRA")}`;
+    const dur = Number(video.duration || 0);
+    if (isFinal && dur > 0) {
+      state.finalDuration = dur;
+      const finCap = document.querySelector('#nx-scene-switcher [data-sw-scene="final"] .nx-thumb-cap');
+      if (finCap) finCap.textContent = `Final · ${fmtExactDur(dur)}`;
     }
-    if ($("#nx-play-time")) $("#nx-play-time").textContent = `00:00 / ${fmtClock(video.duration)}`;
+    if (badge && video.videoWidth) {
+      const durSuffix = dur > 0 ? ` · ${fmtExactDur(dur)}` : "";
+      badge.textContent = `${video.videoWidth}×${video.videoHeight} · ${badgeText || (isFinal ? "FINAL" : isAi ? "VIDÉO IA" : "CAMÉRA")}${durSuffix}`;
+    }
+    if ($("#nx-play-time")) $("#nx-play-time").textContent = `00:00 / ${fmtClock(dur)}`;
   };
   video.ontimeupdate = () => {
     const pct = video.duration ? (video.currentTime / video.duration) * 100 : 0;
@@ -742,7 +762,8 @@ function refreshSceneSwitcher(activeKey = "") {
     tiles.push(`<button type="button" class="${cls}" data-sw-scene="${esc(k)}" title="${esc(s.title || `Scène ${s.index + 1}`)}">${body}<span class="nx-thumb-cap">S${s.index + 1} · ${esc(fmtExactDur(durVal))}${out ? (out.isAi ? " · IA" : " · ▶") : ""}</span></button>`);
   }
   if (state.lastExport) {
-    tiles.push(`<button type="button" class="nx-thumb-tile is-done${activeKey === "final" ? " active" : ""}" data-sw-scene="final" title="${esc(fr() ? "Lire le montage final" : "Play final montage")}"><span class="nx-thumb-ph" style="color:#00E5A0">▶</span><span class="nx-thumb-cap">${esc(fr() ? "Final" : "Final")}</span></button>`);
+    const finLabel = state.finalDuration > 0 ? `Final · ${fmtExactDur(state.finalDuration)}` : "Final";
+    tiles.push(`<button type="button" class="nx-thumb-tile is-done${activeKey === "final" ? " active" : ""}" data-sw-scene="final" title="${esc(fr() ? "Lire le montage final" : "Play final montage")}"><span class="nx-thumb-ph" style="color:#00E5A0">▶</span><span class="nx-thumb-cap">${esc(finLabel)}</span></button>`);
   }
   tiles.push(`<button type="button" class="nx-thumb-tile is-add" data-sw-add="scene" title="${esc(fr() ? "Ajouter une scène au storyboard" : "Add a scene to storyboard")}">
     <svg class="nx-ico nx-ico-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
@@ -1402,7 +1423,9 @@ async function createStoryboard() {
         }),
       }).then(r => r.json());
     } else {
-      const targetScenes = Math.max(2, Math.min(12, Math.round(duration / 5) || 2));
+      // Short videos (<= 6 s) default to 1 continuous shot for single-pass speed & unbroken visual continuity
+      // (users can still click "+ Ajouter" on step 2 to add cuts).
+      const targetScenes = duration <= 6 ? 1 : Math.max(2, Math.min(12, Math.round(duration / 5) || 2));
       const exactSceneSec = Math.max(1.5, Math.min(10, Number((duration / targetScenes).toFixed(2))));
       const sbWrap = $("#nx-sb-progress");
       const sbLbl = $("#nx-sb-stage-label");
@@ -1953,6 +1976,7 @@ async function renderAllScenes() {
   state.rendering = true;
   state.paused = false;
   state.cancelled = false;
+  state.finalDuration = 0;
   state.renderStartedAt = Date.now();
   updateRenderLockUi();
   const launchBtn = $("#nx-render-all");
@@ -1984,13 +2008,35 @@ async function renderAllScenes() {
   } catch {}
 
   clearInterval(state.elapsedTimer);
+  let terminalState = ""; // "", "done", "failed", "partial_failed", "cancelled", "paused"
+  let frozenTotalS = null;
+  let prepElapsedS = 0;
+  let lastRenderS = null;
   const tick = () => {
-    const elapsed = (Date.now() - state.renderStartedAt) / 1000;
+    const elapsed = frozenTotalS !== null ? frozenTotalS : Math.max(0, (Date.now() - state.renderStartedAt) / 1000);
     if (progStage) progStage.textContent = stageLabel;
     if (liveMeta) {
-      liveMeta.textContent = fr()
-        ? `${doneNow}/${scenes.length} scène(s) · Temps écoulé : ${fmtClock(elapsed)} · Restant estimé : ${etaLabel}`
-        : `${doneNow}/${scenes.length} scene(s) · Elapsed: ${fmtClock(elapsed)} · Est. remaining: ${etaLabel}`;
+      if (terminalState) {
+        const statusTxt = terminalState === "done" ? (fr() ? "Terminé" : "Done")
+          : terminalState === "failed" ? (fr() ? "Échec" : "Failed")
+          : terminalState === "partial_failed" ? (fr() ? "Partiel" : "Partial")
+          : terminalState === "cancelled" ? (fr() ? "Annulé" : "Cancelled")
+          : (fr() ? "En pause" : "Paused");
+        const pctTxt = terminalState === "done" ? " · 100 %" : "";
+        const showSplit = prepElapsedS >= 2 && lastRenderS !== null && lastRenderS >= 1;
+        const splitTxt = showSplit
+          ? (fr()
+              ? ` (pré-encodage : ${fmtClock(prepElapsedS)} · rendu : ${fmtClock(lastRenderS)})`
+              : ` (pre-encode: ${fmtClock(prepElapsedS)} · render: ${fmtClock(lastRenderS)})`)
+          : "";
+        liveMeta.textContent = fr()
+          ? `${doneNow}/${scenes.length} scène(s)${pctTxt} · Temps total : ${fmtClock(elapsed)}${splitTxt} · ${statusTxt}`
+          : `${doneNow}/${scenes.length} scene(s)${pctTxt} · Total time: ${fmtClock(elapsed)}${splitTxt} · ${statusTxt}`;
+      } else {
+        liveMeta.textContent = fr()
+          ? `${doneNow}/${scenes.length} scène(s) · Temps écoulé : ${fmtClock(elapsed)} · Restant estimé : ${etaLabel}`
+          : `${doneNow}/${scenes.length} scene(s) · Elapsed: ${fmtClock(elapsed)} · Est. remaining: ${etaLabel}`;
+      }
     }
   };
   tick();
@@ -2038,22 +2084,28 @@ async function renderAllScenes() {
     body: JSON.stringify({ scenes }),
   }).catch(() => {});
 
+  const needsImages = false;
   const fmCount = (state.hybridPlan?.scenes || []).filter(p => p.engine === "fastmetal").length;
   const encoderOpt = $("#nx-encoder")?.value || "auto";
-  if (encoderOpt !== "umt5_live" && (engine === "fastmetal" || (engine === "auto" && fmCount >= 2)) && scenes.length >= 2) {
+  const promptsList = scenes.map(s => (s.prompt || s.action || "").trim()).filter(Boolean);
+  const uniquePrompts = [...new Set(promptsList)];
+  // Only batch pre-encode when there are >= 2 distinct prompts (a single prompt is encoded & cached directly
+  // by FastMetal without paying an extra UMT5-XXL subprocess startup).
+  if (encoderOpt !== "umt5_live" && (engine === "fastmetal" || (engine === "auto" && fmCount >= 2)) && uniquePrompts.length >= 2) {
     stageLabel = fr() ? "Pré-encodage batch des prompts…" : "Batch pre-encoding prompts…";
     tick();
+    const prepT0 = Date.now();
     await api("/api/vyrola/engines/fastmetal/preencode", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompts: scenes.map(s => s.prompt || s.action || "").filter(Boolean), mode }),
+      body: JSON.stringify({ prompts: uniquePrompts, mode }),
     }).catch(() => {});
+    prepElapsedS = (Date.now() - prepT0) / 1000;
   }
-  // Optional non-blocking mflux prompt pre-encode (no-op / skipped cleanly when mflux absent).
-  const promptsList = scenes.map(s => s.prompt || s.action || "").filter(Boolean);
-  if (promptsList.length >= 2) {
+  // Never start MFLUX/FLUX.2 prompt pre-encode when no images are requested (avoids competing with FastMetal for 16 GB RAM).
+  if (needsImages && uniquePrompts.length >= 2) {
     api("/api/vyrola/image-engine/preencode", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompts: promptsList, mode: draftMode ? "express" : mode }),
+      body: JSON.stringify({ prompts: uniquePrompts, mode: draftMode ? "express" : mode }),
     }).catch(() => {});
   }
 
@@ -2111,6 +2163,9 @@ async function renderAllScenes() {
       : (draftMode ? "Starting parallel DAG (draft mode)…" : "Starting parallel DAG…");
     refreshLivePills("scenes");
     tick();
+    const briefText = `${$("#nx-prompt-text")?.value || ""} ${state.projectTitle || ""}`;
+    const wantsNoText = /\b(sans\s+texte|no\s+text|without\s+text|ohne\s+text|sin\s+texto|senza\s+testo)\b/i.test(briefText);
+    const totalPrepS = Math.max(prepElapsedS, (Date.now() - state.renderStartedAt) / 1000);
     const startRes = await api(`/api/vyrola/parallel/${encodeURIComponent(state.projectId)}/run`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -2120,10 +2175,11 @@ async function renderAllScenes() {
         height: draftMode ? Math.min(height, 360) : height,
         resolution: resolution || "auto", fps, engine, quality, seed,
         engine_options: engineOptions,
-        needs_images: false, needs_video: true, include_final_assembly: true,
+        prep_seconds: Number(totalPrepS.toFixed(1)),
+        needs_images: needsImages, needs_video: true, include_final_assembly: true,
         audio_tracks: tracks, subtitles, duck_music: duckMusic, hardware: useHw,
         fit: $("#nx-export-fit")?.value || "pad",
-        credits_text: state.projectTitle || "",
+        credits_text: wantsNoText ? "" : (state.projectTitle || ""),
         scenes: dagScenes,
       }),
     }).then(r => r.json());
@@ -2151,10 +2207,15 @@ async function renderAllScenes() {
         const liveStatus = String(liveRes?.job?.status || "");
         const isTerminal = ["done", "failed", "cancelled", "partial_failed"].includes(liveStatus) || pct >= 100;
         if (isTerminal) {
-          etaLabel = liveStatus === "failed" ? (fr() ? "Échec" : "Failed")
-            : liveStatus === "cancelled" ? (fr() ? "Annulé" : "Cancelled")
-            : (fr() ? `Terminé (${fmtClock(liveRes?.job?.elapsed_s || 0)})` : `Done (${fmtClock(liveRes?.job?.elapsed_s || 0)})`);
-          if (fill && liveStatus === "done") fill.style.width = "100%";
+          terminalState = ["done", "failed", "cancelled", "partial_failed"].includes(liveStatus) ? liveStatus : "done";
+          const srvElapsed = Number(liveRes?.job?.elapsed_s || 0);
+          frozenTotalS = srvElapsed > 0 ? srvElapsed : Math.max(0, (Date.now() - state.renderStartedAt) / 1000);
+          if (typeof liveRes?.job?.prep_s === "number") prepElapsedS = liveRes.job.prep_s;
+          lastRenderS = typeof liveRes?.job?.render_s === "number"
+            ? liveRes.job.render_s
+            : Math.max(0, frozenTotalS - prepElapsedS);
+          etaLabel = "";
+          if (fill && terminalState === "done") fill.style.width = "100%";
         } else if (liveRes?.job?.eta_reliable && typeof liveRes.job.eta_s === "number") {
           etaLabel = fmtClock(liveRes.job.eta_s);
         } else {
@@ -2188,6 +2249,9 @@ async function renderAllScenes() {
           const finalName = `${state.projectId}-montage.mp4`;
           const finalUrl = `/api/vyrola/exports/${encodeURIComponent(finalName)}`;
           state.lastExport = finalName;
+          const probedDur = Number(nodes["assemble:final"]?.meta?.duration_s || 0);
+          if (probedDur > 0) state.finalDuration = probedDur;
+          state.activePreviewKey = "final";
           loadPreviewVideo(finalUrl, `FINAL ${format}`, state.projectTitle || finalName, { isFinal: true });
           refreshSceneSwitcher("final");
           const dl = $("#nx-download-mp4");
@@ -2215,6 +2279,11 @@ async function renderAllScenes() {
     state.rendering = false;
     updateRenderLockUi();
     if (launchBtn) launchBtn.disabled = false;
+    if (!terminalState) {
+      terminalState = state.cancelled ? "cancelled" : state.paused ? "paused" : "done";
+      frozenTotalS = Math.max(0, (Date.now() - state.renderStartedAt) / 1000);
+      lastRenderS = Math.max(0, frozenTotalS - prepElapsedS);
+    }
     stageLabel = state.cancelled
       ? (fr() ? "Génération annulée" : "Generation cancelled")
       : state.paused

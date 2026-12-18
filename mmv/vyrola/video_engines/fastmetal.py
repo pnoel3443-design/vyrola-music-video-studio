@@ -224,8 +224,10 @@ def resolve_dimensions(request: GenerationRequest, spec: dict, *, ram_gb: float 
             if want_hd:
                 short_side = 704
             elif is_compact_ram:
-                # 5B on 16 GB: 640x352 in turbo/express or under critical memory pressure; 832x480 in calm auto.
-                short_side = 352 if (mode in ("turbo", "express") or pressure == "critical" or request.quality == "fast") else 480
+                # 5B on 16 GB: 640x352 in turbo/express, speed priority, warn/critical pressure, or quality=fast;
+                # 832x480 in calm balanced auto (preserved for Lot A/v2 contract).
+                prio = str(opts.get("priority") or "").strip().lower()
+                short_side = 352 if (mode in ("turbo", "express") or prio == "speed" or pressure in ("warn", "critical") or request.quality == "fast") else 480
             else:
                 short_side = 480
         if aspect == "9:16":
@@ -529,12 +531,14 @@ def prompt_cache_dir() -> Path:
 def pick_model_for_ram(ram_gb: float, quality: str = "balanced", *,
                        available_models: list[str] | None = None,
                        mode: str = "auto",
-                       pressure_level: str = "normal") -> str:
-    """Pick the best FastMetal variant that fits RAM, mode, pressure AND what is installed."""
+                       pressure_level: str = "normal",
+                       priority: str = "") -> str:
+    """Pick the best FastMetal variant that fits RAM, mode, pressure, priority AND what is installed."""
     m = (mode or "auto").strip().lower()
     pressure = (pressure_level or "normal").strip().lower()
+    prio = (priority or "").strip().lower()
     is_compact = 0 < ram_gb < 20.0
-    if m in ("express", "turbo") or quality == "fast":
+    if m in ("express", "turbo") or quality == "fast" or (is_compact and prio == "speed"):
         order = ["fastmetal_1_3b", "fastmetal_5b"]
     elif m == "auto" and is_compact and pressure == "critical":
         # Under critical memory pressure / heavy swap on 16 GB Macs, prefer 1.3B if installed.
@@ -574,11 +578,17 @@ def plan_fastmetal_run(
 
     chosen_key = model_key or pick_model_for_ram(
         ram_gb, request.quality, available_models=available_models,
-        mode=mode, pressure_level=pressure,
+        mode=mode, pressure_level=pressure, priority=str(opts.get("priority") or ""),
     )
     spec = SUPPORTED_MODELS.get(chosen_key, SUPPORTED_MODELS["fastmetal_1_3b"])
     width, height = resolve_dimensions(request, spec, ram_gb=ram_gb, pressure_level=pressure)
-    fps = int(opts.get("fps") or request.fps or spec["fps"])
+    # Never silently over-sample Wan 2.1 1.3B (native 16 fps) to 24 fps in auto/turbo/express unless explicitly requested.
+    if opts.get("fps"):
+        fps = int(opts["fps"])
+    elif spec.get("family") == "wan21" and mode in ("auto", "turbo", "express") and int(request.fps or 0) > int(spec["fps"]):
+        fps = int(spec["fps"])
+    else:
+        fps = int(request.fps or spec["fps"])
     num_frames = int(opts["num_frames"]) if opts.get("num_frames") else align_wan_frames(
         float(request.seconds or 5.0), fps
     )
@@ -612,13 +622,21 @@ def plan_fastmetal_run(
     adjustments_en: list[str] = []
     req_res = (request.resolution or "auto").strip().lower()
     if is_compact and req_res in ("720p", "704p", "hd", "1080p", "full_hd", "4k") and height < 700:
+        speed_tip_fr = (
+            " Astuce : passez en mode Turbo (ou Priorité : Rapidité) pour passer en 640×352 / 1.3B et accélérer le rendu."
+            if (mode == "auto" and height >= 480) else ""
+        )
+        speed_tip_en = (
+            " Tip: switch to Turbo (or Priority: Speed) to use 640×352 / 1.3B for faster rendering."
+            if (mode == "auto" and height >= 480) else ""
+        )
         adjustments_fr.append(
             f"Rendu natif adapté en {width}×{height} (au lieu de 720p/1280×704) pour votre Mac {ram_gb:.0f} Go ; "
-            "l'export final mettra la vidéo à la résolution cible."
+            f"l'export final mettra la vidéo à la résolution cible.{speed_tip_fr}"
         )
         adjustments_en.append(
             f"Native render adapted to {width}×{height} (instead of 720p/1280×704) for your {ram_gb:.0f} GB Mac; "
-            "final export will scale to your target resolution."
+            f"final export will scale to your target resolution.{speed_tip_en}"
         )
     if fast_rife and mode == "auto":
         adjustments_fr.append("Interpolation RIFE 2× (--fast) activée en mode Auto pour diviser le temps de débruitage.")

@@ -2250,6 +2250,7 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
         raw_subtitles = list(body.get("subtitles") or [])
         raw_tracks = list(body.get("audio_tracks") or [])
         engine_options = dict(body.get("engine_options") or {})
+        prep_seconds = max(0.0, float(body.get("prep_seconds") or 0.0))
 
         hw_sum = nx_engine._cached_hardware_summary()
         prof = machine_profile(hw_sum)
@@ -2304,7 +2305,8 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
 
         live = LiveProductionStore(store.home)
         live.start(pid, project_id=pid, title=title, mode=mode,
-                   total_scenes=int(dag.get("scene_count") or 0))
+                   total_scenes=int(dag.get("scene_count") or 0),
+                   prep_seconds=prep_seconds)
         released_mflux = {"done": False}
         release_lock = threading.Lock()
         chapter_count = len(dag.get("chapters") or [])
@@ -2430,8 +2432,16 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             )
             live.update(pid, phase="assembly", final_output=out_mp4.name,
                         stage="assembly", stage_done=1, stage_total=1)
+            dur_s = float(res.get("duration") or res.get("total_seconds") or 0.0)
+            if dur_s <= 0.0 and out_mp4.is_file():
+                try:
+                    sig = vy_montage.probe_stream_signature(vy_montage._ffmpeg(), str(out_mp4))
+                    dur_s = float(sig.get("duration") or 0.0)
+                except Exception:                             # noqa: BLE001
+                    dur_s = 0.0
             return {"ok": True, "output_path": str(out_mp4), "output": out_mp4.name,
                     "download_url": f"/api/vyrola/exports/{out_mp4.name}?download=true",
+                    "duration_s": round(dur_s, 2),
                     "stream_copied": bool(res.get("stream_copied"))}
 
         def _bg() -> None:

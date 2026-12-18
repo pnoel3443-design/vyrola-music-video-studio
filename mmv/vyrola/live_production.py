@@ -88,9 +88,11 @@ class LiveProductionStore:
         stages: dict[str, dict[str, int]] | None = None,
         is_ai_video: bool = False,
         engine: str = "",
+        prep_seconds: float = 0.0,
     ) -> dict[str, Any]:
         jid = identifier(str(job_id).strip())
         now = time.time()
+        prep_s = max(0.0, float(prep_seconds or 0.0))
         entry: dict[str, Any] = {
             "job_id": jid,
             "project_id": project_id or jid,
@@ -102,7 +104,9 @@ class LiveProductionStore:
             "active": True,
             "phase": "storyboard",
             "message": "",
-            "started_at": now,
+            "started_at": now - prep_s,
+            "render_started_at": now,
+            "prep_s": round(prep_s, 1),
             "updated_at": now,
             "finished_at": None,
             "total_scenes": max(0, int(total_scenes or 0)),
@@ -326,6 +330,10 @@ class LiveProductionStore:
         started = float(out.get("started_at") or time.time())
         end_t = float(out.get("finished_at") or time.time())
         out["elapsed_s"] = round(max(0.0, end_t - started), 1)
+        prep_s = round(max(0.0, float(out.get("prep_s") or 0.0)), 1)
+        out["prep_s"] = prep_s
+        r_start = float(out.get("render_started_at") or (started + prep_s))
+        out["render_s"] = round(max(0.0, end_t - r_start), 1)
         stages = out.get("stages") or {}
         tot = sum(int(v.get("total") or 0) for v in stages.values())
         done = sum(int(v.get("done") or 0) for v in stages.values())

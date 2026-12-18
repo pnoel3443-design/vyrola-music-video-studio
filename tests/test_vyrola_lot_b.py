@@ -370,3 +370,70 @@ def test_lot_b_http_routes_e2e(tmp_path: Path):
 
     r_bad = client.post("/api/vyrola/watermark/upload", files={"file": ("evil.exe", b"MZ", "application/octet-stream")})
     assert r_bad.status_code == 400
+
+
+def test_hotfix_unified_clock_speed_priority_and_montage_5s(tmp_path: Path) -> None:
+    """Post-Lot-B M2 hotfix: single official clock, speed priority, no 1.3B 24fps oversample, 5s final."""
+    import subprocess
+    from mmv.vyrola.live_production import LiveProductionStore
+    from mmv.vyrola.video_engines import base as ve_base
+    from mmv.vyrola.video_engines import fastmetal
+    from mmv.vyrola import montage, prompt_optimizer
+
+    # 1. Unified LiveProductionStore clock includes prep_seconds and splits prep_s / render_s.
+    store = LiveProductionStore(tmp_path)
+    j = store.start("job-m2", title="Car", total_scenes=2, prep_seconds=172.0)
+    assert j["prep_s"] == 172.0
+    assert j["elapsed_s"] >= 172.0
+    assert 0.0 <= j["render_s"] <= 5.0
+
+    # 2. FastMetal 16 GB speed priority -> 640x352 on 5B, 1.3B preferred when installed, 1.3B stays 16 fps.
+    req_speed = ve_base.GenerationRequest(
+        prompt="silver sports car", seconds=5.0, aspect="16:9", resolution="720p",
+        mode="auto", fps=24, engine_options={"priority": "speed"},
+    )
+    p5_speed = fastmetal.plan_fastmetal_run(req_speed, ram_gb=16.0, available_models=["FastMetal-5B-QAD"], pressure_level="normal")
+    assert (p5_speed["width"], p5_speed["height"]) == (640, 352)
+    pboth_speed = fastmetal.plan_fastmetal_run(
+        req_speed, ram_gb=16.0, available_models=["FastMetal-5B-QAD", "FastMetal-1.3B-QAD"], pressure_level="normal",
+    )
+    assert pboth_speed["model_key"] == "fastmetal_1_3b"
+    assert pboth_speed["fps"] == 16  # native 16 fps, not oversampled to 24 fps
+
+    # Warn pressure on 16 GB also steps 5B down to 640x352; calm auto stays 832x480; 36 GB premium stays 1280x704.
+    req_auto = ve_base.GenerationRequest(prompt="silver sports car", seconds=5.0, aspect="16:9", resolution="720p", mode="auto")
+    assert fastmetal.plan_fastmetal_run(req_auto, ram_gb=16.0, available_models=["FastMetal-5B-QAD"], pressure_level="warn")["width"] == 640
+    assert fastmetal.plan_fastmetal_run(req_auto, ram_gb=16.0, available_models=["FastMetal-5B-QAD"], pressure_level="normal")["width"] == 832
+    req_prem = ve_base.GenerationRequest(prompt="silver sports car", seconds=5.0, aspect="16:9", resolution="720p", mode="premium", engine_options={"priority": "speed"})
+    assert fastmetal.plan_fastmetal_run(req_prem, ram_gb=36.0, available_models=["FastMetal-5B-QAD"], pressure_level="normal")["width"] == 1280
+
+    # 3. Strengthened anti-emblem wording for vehicles with "sans logo".
+    opt = prompt_optimizer.optimize_prompt("Coupé sportif argenté dans un showroom, sans texte, sans logo.")
+    opt_txt = (opt["prompt"] if isinstance(opt, dict) else str(opt)).lower()
+    assert "no wings" in opt_txt and "no crest" in opt_txt and "no emblem" in opt_txt
+
+    # 4. Real 2 x 2.5 s FFmpeg assembly stays exact ~5.0 s & stream-copied when credits_text="".
+    ff = montage._ffmpeg()
+    c1, c2 = tmp_path / "s1.mp4", tmp_path / "s2.mp4"
+    for clip, col in ((c1, "0x111122"), (c2, "0x223344")):
+        subprocess.run(
+            [ff, "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={col}:s=320x180:r=24:d=2.5",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(clip)],
+            check=True,
+        )
+    out5 = tmp_path / "final5.mp4"
+    res5 = montage.assemble([str(c1), str(c2)], out5, credits_text="", width=320, height=180, fps=24, allow_stream_copy=True, hardware=False)
+    assert res5.get("stream_copied") is True
+    sig5 = montage.probe_stream_signature(ff, str(out5))
+    assert 4.7 <= float(sig5.get("duration") or 0.0) <= 5.3, sig5
+
+    # 5. Frontend contract checks (no MFLUX contention on needsImages=false, 1 shot <= 6s, unified clock, cache-buster).
+    hjs = Path("webapp/js/home.js").read_text(encoding="utf-8")
+    assert "const targetScenes = duration <= 6 ? 1 :" in hjs
+    assert "if (needsImages && uniquePrompts.length >= 2)" in hjs
+    assert "uniquePrompts.length >= 2" in hjs
+    assert "Temps total :" in hjs
+    assert "prep_seconds:" in hjs
+    assert "wantsNoText" in hjs
+    assert "video.load();" in hjs
+
