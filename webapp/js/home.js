@@ -1404,17 +1404,59 @@ async function createStoryboard() {
     } else {
       const targetScenes = Math.max(2, Math.min(12, Math.round(duration / 5) || 2));
       const exactSceneSec = Math.max(1.5, Math.min(10, Number((duration / targetScenes).toFixed(2))));
-      result = await api("/api/vyrola/scenario/simple", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: state.projectTitle, description,
-          project_type: state.type === "product" ? "pub" : state.type === "story" ? "tiktok" : state.type,
-          style_direction: direction, duration_seconds: duration,
-          scene_seconds: exactSceneSec,
-          decor: direction, language: (state.contentLang || lang()).slice(0, 2) === "en" ? "en" : "fr",
-          use_ollama: true,
-        }),
-      }).then(r => r.json());
+      const sbWrap = $("#nx-sb-progress");
+      const sbLbl = $("#nx-sb-stage-label");
+      const sbMeta = $("#nx-sb-stage-meta");
+      const sbFill = $("#nx-sb-fill");
+      const sbStages = $("#nx-sb-stages");
+      const renderSbJob = job => {
+        if (!sbWrap || !job) return;
+        sbWrap.hidden = false;
+        const pct = Math.max(0, Math.min(100, Number(job.percent || 0)));
+        if (sbFill) sbFill.style.width = `${pct}%`;
+        if (sbLbl) sbLbl.textContent = job.status === "done"
+          ? (fr() ? "Storyboard prêt" : "Storyboard ready")
+          : (fr() ? (job.stage_label_fr || "Création du storyboard…") : (job.stage_label_en || "Building storyboard…"));
+        if (sbMeta) sbMeta.textContent = `${pct} % · ${fmtClock(job.elapsed_s || 0)}`;
+        if (sbStages && Array.isArray(job.stages)) {
+          sbStages.innerHTML = job.stages.map((s, i) => {
+            const cls = s.done ? "is-done" : (i === job.stage_index && job.status === "running" ? "is-active" : "");
+            return `<span class="nx-sb-pill ${cls}">${i + 1}. ${esc(fr() ? s.label_fr : s.label_en)}</span>`;
+          }).join("");
+        }
+      };
+      const payload = {
+        title: state.projectTitle, description,
+        project_type: state.type === "product" ? "pub" : state.type === "story" ? "tiktok" : state.type,
+        style_direction: direction, duration_seconds: duration,
+        scene_seconds: exactSceneSec,
+        decor: direction, language: (state.contentLang || lang()).slice(0, 2) === "en" ? "en" : "fr",
+        use_ollama: true,
+      };
+      try {
+        const started = await api("/api/vyrola/scenario/simple/start", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }).then(r => r.json());
+        if (!started?.job?.job_id) throw new Error(started?.detail || "start_failed");
+        renderSbJob(started.job);
+        const deadline = Date.now() + 180000;
+        let finalJob = started.job;
+        while (Date.now() < deadline && finalJob.status === "running") {
+          await new Promise(r => setTimeout(r, 400));
+          const polled = await api(`/api/vyrola/scenario/simple/job/${encodeURIComponent(finalJob.job_id)}`).then(r => r.json());
+          if (polled?.job) { finalJob = polled.job; renderSbJob(finalJob); }
+        }
+        if (finalJob.status === "failed") throw new Error(finalJob.error || "Storyboard generation failed");
+        result = { id: finalJob.scenario_id || started.scenario_id || `scn-${Date.now()}`, scenario: finalJob.scenario };
+        setTimeout(() => { if (sbWrap) sbWrap.hidden = true; }, 2200);
+      } catch (_startErr) {
+        if (sbWrap) sbWrap.hidden = true;
+        result = await api("/api/vyrola/scenario/simple", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }).then(r => r.json());
+      }
     }
 
     state.scenarioId = result.id;
@@ -2106,7 +2148,14 @@ async function renderAllScenes() {
         const fill = $("#nx-prog-fill");
         if (fill) fill.style.width = `${pct}%`;
         if (pct > 0) progBar?.classList.remove("is-indet");
-        if (liveRes?.job?.eta_reliable && typeof liveRes.job.eta_s === "number") {
+        const liveStatus = String(liveRes?.job?.status || "");
+        const isTerminal = ["done", "failed", "cancelled", "partial_failed"].includes(liveStatus) || pct >= 100;
+        if (isTerminal) {
+          etaLabel = liveStatus === "failed" ? (fr() ? "Échec" : "Failed")
+            : liveStatus === "cancelled" ? (fr() ? "Annulé" : "Cancelled")
+            : (fr() ? `Terminé (${fmtClock(liveRes?.job?.elapsed_s || 0)})` : `Done (${fmtClock(liveRes?.job?.elapsed_s || 0)})`);
+          if (fill && liveStatus === "done") fill.style.width = "100%";
+        } else if (liveRes?.job?.eta_reliable && typeof liveRes.job.eta_s === "number") {
           etaLabel = fmtClock(liveRes.job.eta_s);
         } else {
           etaLabel = fr() ? "estimation en cours…" : "estimating…";
@@ -2339,37 +2388,66 @@ function populateWatermarkLogos() {
   if (cur) sel.value = cur;
 }
 
-async function generateEditorialCopy({ force = false } = {}) {
+async function generateEditorialCopy({ force = false, autoSwitch = false } = {}) {
   const titleEl = $("#nx-publish-title");
   const descEl = $("#nx-publish-desc");
   const tagsEl = $("#nx-publish-tags");
-  if (!force && descEl?.value.trim() && tagsEl?.value.trim()) return;
+  const metaEl = $("#nx-publish-meta");
+  const genBtn = $("#nx-publish-gen-btn");
+  if (!force && !autoSwitch && descEl?.value.trim() && tagsEl?.value.trim()) return;
+  if (autoSwitch && state.publishDirty) {
+    const ok = window.confirm(fr()
+      ? "Vous avez modifié manuellement le texte éditorial. Remplacer par la version adaptée à la nouvelle plateforme / langue ?"
+      : "You manually edited the editorial copy. Replace it with the copy for the new platform / language?");
+    if (!ok) return;
+    state.publishDirty = false;
+  }
   const brief = ($("#nx-prompt-text")?.value || "").trim();
   const title = state.projectTitle || state.scenario?.title || "";
   const platform = $("#nx-publish-platform")?.value || "youtube";
-  const language = state.langLayers?.content || $("#nx-content-lang")?.value || state.contentLang || lang();
-  const descriptionLanguage = state.langLayers?.descriptions || language;
-  const hashtagLanguage = state.langLayers?.hashtags || language;
-  if (!brief && !title) return;
+  const selectedLang = $("#nx-content-lang")?.value || state.contentLang || lang();
+  const language = selectedLang;
+  const descriptionLanguage = (state.langLayers?.descriptions && state.langLayers.descriptions === selectedLang) ? state.langLayers.descriptions : selectedLang;
+  const hashtagLanguage = (state.langLayers?.hashtags && state.langLayers.hashtags === selectedLang) ? state.langLayers.hashtags : selectedLang;
+  if (!brief && !title) {
+    if (force) notify(fr() ? "Décrivez d'abord votre vidéo ou créez un projet." : "Describe your video or create a project first.");
+    return;
+  }
+  if (genBtn) genBtn.disabled = true;
+  if (metaEl) metaEl.textContent = fr() ? "Génération / chargement du texte éditorial…" : "Loading editorial copy…";
   try {
     const res = await api("/api/vyrola/publish-copy", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        project_id: state.projectId || "",
         brief, title, platform, language,
         description_language: descriptionLanguage,
         hashtag_language: hashtagLanguage,
         use_ollama: true,
+        force_regenerate: Boolean(force),
       }),
     }).then(r => r.json());
-    if (titleEl && (force || !titleEl.value.trim())) titleEl.value = res.title || "";
-    if (descEl && (force || !descEl.value.trim())) descEl.value = res.description || "";
-    if (tagsEl && (force || !tagsEl.value.trim())) tagsEl.value = (res.hashtags || []).join(" ");
+    if (titleEl && (force || autoSwitch || !titleEl.value.trim())) titleEl.value = res.title || "";
+    if (descEl && (force || autoSwitch || !descEl.value.trim())) descEl.value = res.description || "";
+    if (tagsEl && (force || autoSwitch || !tagsEl.value.trim())) tagsEl.value = (res.hashtags || []).join(" ");
+    state.publishDirty = false;
+    state.lastPublishCopy = res;
+    if (metaEl) {
+      const lim = res.limits || {};
+      const src = res.cache_hit ? (fr() ? "cache" : "cached") : (res.generator || "local");
+      metaEl.textContent = `${res.platform_label || platform} · ${(language || "fr").toUpperCase()} · `
+        + `${(titleEl?.value || "").length}/${lim.title_max || 100} car. titre · `
+        + `${(descEl?.value || "").length}/${lim.desc_max || 2200} car. desc. · ${src}`;
+    }
     if (force) {
       saveProject(false);
-      notify(fr() ? `Texte éditorial généré (${res.generator || "local"}).` : `Editorial copy generated (${res.generator || "local"}).`);
+      notify(fr() ? `Texte éditorial généré (${res.platform_label || platform}, ${res.generator || "local"}).` : `Editorial copy generated (${res.platform_label || platform}).`);
     }
   } catch (err) {
+    if (metaEl) metaEl.textContent = "";
     if (force) notify(String(err?.message || err));
+  } finally {
+    if (genBtn) genBtn.disabled = false;
   }
 }
 
@@ -2615,6 +2693,72 @@ function openModal(kind, opts = {}) {
   document.body.append(back);
 
   const views = {
+    publish: async () => {
+      modal.insertAdjacentHTML("beforeend", `<h3>Publier sur les réseaux sociaux</h3><p class="nx-muted">Chargement des plateformes officielles (2026)…</p>`);
+      const data = await api("/api/vyrola/social/platforms").then(r => r.json());
+      const curPlat = $("#nx-publish-platform")?.value || "youtube";
+      const curTitle = ($("#nx-publish-title")?.value || state.projectTitle || "").trim();
+      const curDesc = ($("#nx-publish-desc")?.value || "").trim();
+      const curTags = ($("#nx-publish-tags")?.value || "").trim().split(/\s+/).filter(Boolean);
+      const platforms = data.platforms || [];
+      const optsHtml = platforms.map(p => `<option value="${esc(p.id)}" ${p.id === curPlat ? "selected" : ""}>${esc(p.label)} (${p.connected ? "connecté" : "mode assisté"})</option>`).join("");
+      modal.innerHTML = "";
+      modal.append(close);
+      modal.insertAdjacentHTML("beforeend", `
+        <h3>Publication sociale (API officielle ou mode assisté)</h3>
+        <p class="nx-muted" style="font-size:12px">VYROLA ne publie jamais automatiquement sans votre confirmation explicite et n'affiche « Publié » qu'après confirmation réelle de la plateforme. Coffre jetons : <b>${esc(data.vault_backend || "local")}</b>.</p>
+        <label class="nx-field"><span>Destination</span><select data-role="pub-plat">${optsHtml}</select></label>
+        <div data-role="pub-info" class="nx-muted" style="font-size:11.5px;margin:6px 0 10px;padding:8px;border-radius:8px;background:rgba(15,23,42,.55)"></div>
+        <label class="nx-field"><span>Titre</span><input type="text" data-role="pub-title" value="${esc(curTitle)}"></label>
+        <label class="nx-field"><span>Description</span><textarea rows="3" data-role="pub-desc">${esc(curDesc)}</textarea></label>
+        <label class="nx-field"><span>Hashtags</span><input type="text" data-role="pub-tags" value="${esc(curTags.join(" "))}"></label>
+        <label class="nx-attest-row"><input type="checkbox" data-role="pub-ai" checked><span>Déclarer comme contenu généré / modifié par IA (recommandé EU AI Act)</span></label>
+        <label class="nx-attest-row"><input type="checkbox" data-role="pub-rights"><span>Je confirme disposer des droits sur la vidéo, l'audio et les visuels.</span></label>
+        <label class="nx-attest-row"><input type="checkbox" data-role="pub-confirm"><span>Je confirme explicitement préparer / déclencher cette publication.</span></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button type="button" class="nx-btn-primary" data-role="pub-go-assist">Préparer en mode assisté (gratuit)</button>
+          <button type="button" class="nx-btn-ghost" data-role="pub-go-api">Envoyer via API officielle</button>
+          <a class="nx-btn-ghost" data-role="pub-studio" target="_blank" rel="noopener noreferrer">Ouvrir la page officielle ↗</a>
+        </div>
+        <div data-role="pub-result" style="margin-top:10px;font-size:12px"></div>
+      `);
+      const sel = modal.querySelector('[data-role="pub-plat"]');
+      const infoBox = modal.querySelector('[data-role="pub-info"]');
+      const studioLink = modal.querySelector('[data-role="pub-studio"]');
+      const resBox = modal.querySelector('[data-role="pub-result"]');
+      const renderInfo = () => {
+        const p = platforms.find(x => x.id === sel.value) || platforms[0];
+        if (!p) return;
+        infoBox.innerHTML = `<b>${esc(p.api_name)}</b><br>Compte : ${esc(p.account_type)}<br>Approbation : ${esc(p.approval_note_fr)}<br>Coût : ${esc(p.cost_note_fr)}<br>Quota : ${esc(p.quota_note_fr)}`;
+        if (studioLink) studioLink.href = p.studio_url || "#";
+      };
+      sel?.addEventListener("change", renderInfo);
+      renderInfo();
+      const runPub = async preferAssisted => {
+        const rights = Boolean(modal.querySelector('[data-role="pub-rights"]')?.checked);
+        const confirm = Boolean(modal.querySelector('[data-role="pub-confirm"]')?.checked);
+        const aiGen = Boolean(modal.querySelector('[data-role="pub-ai"]')?.checked);
+        const title = modal.querySelector('[data-role="pub-title"]')?.value || "";
+        const description = modal.querySelector('[data-role="pub-desc"]')?.value || "";
+        const hashtags = (modal.querySelector('[data-role="pub-tags"]')?.value || "").split(/\s+/).filter(Boolean);
+        const draftRes = await api("/api/vyrola/social/draft", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project_id: state.projectId || "project", platform: sel.value, title, description, hashtags, ai_generated: aiGen }),
+        }).then(r => r.json());
+        const pubRes = await api("/api/vyrola/social/publish", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ draft_id: draftRes.draft.draft_id, explicit_user_confirmation: confirm, rights_attested: rights, prefer_assisted: preferAssisted }),
+        }).then(r => r.json());
+        if (pubRes.copy_all_text) { try { await copyToClipboard(pubRes.copy_all_text); } catch (_) {} }
+        resBox.innerHTML = `<div style="padding:8px;border-radius:8px;background:${pubRes.published ? "rgba(34,197,94,.18)" : pubRes.ok ? "rgba(0,217,255,.14)" : "rgba(239,68,68,.18)"}">`
+          + `<b>Statut : ${esc(pubRes.status || "inconnu")}</b><br>${esc(pubRes.message_fr || pubRes.error || "")}`
+          + (pubRes.copy_all_text ? `<br><span class="nx-muted">Texte complet copié dans le presse-papiers.</span>` : "")
+          + (pubRes.platform_url ? `<br><a href="${esc(pubRes.platform_url)}" target="_blank" rel="noopener noreferrer">${esc(pubRes.platform_url)}</a>` : "")
+          + `</div>`;
+      };
+      modal.querySelector('[data-role="pub-go-assist"]')?.addEventListener("click", () => runPub(true));
+      modal.querySelector('[data-role="pub-go-api"]')?.addEventListener("click", () => runPub(false));
+    },
     wizard: async () => {
       modal.insertAdjacentHTML("beforeend", `<h3>Assistant d'installation &amp; paramètres</h3><p class="nx-muted">Détection matérielle réelle en cours…</p>`);
       const [plan, diag, fmCache] = await Promise.all([
@@ -3588,19 +3732,58 @@ function bind() {
     const firstPrompt = state.scenario?.scenes?.[0]?.prompt || $("#nx-prompt-text")?.value || "";
     openModal("imagegen", { prompt: firstPrompt });
   });
-  $("#nx-publish-gen-btn")?.addEventListener("click", () => generateEditorialCopy({ force: true }));
-  const syncContentLang = val => {
+  $("#nx-publish-gen-btn")?.addEventListener("click", () => { state.publishDirty = false; generateEditorialCopy({ force: true }); });
+  $("#nx-publish-open-btn")?.addEventListener("click", () => openModal("publish"));
+  $("#nx-publish-platform")?.addEventListener("change", () => generateEditorialCopy({ autoSwitch: true }));
+  for (const pid of ["#nx-publish-title", "#nx-publish-desc", "#nx-publish-tags"]) {
+    $(pid)?.addEventListener("input", () => { state.publishDirty = true; });
+  }
+  $("#nx-priority")?.addEventListener("change", e => { state.priority = e.target.value || "balanced"; markDirty(); });
+  const syncContentLang = (val, { refreshCopy = false } = {}) => {
     state.contentLang = val || "fr";
     if ($("#nx-content-lang")) $("#nx-content-lang").value = state.contentLang;
     if ($("#nx-content-lang-pref")) $("#nx-content-lang-pref").value = state.contentLang;
     markDirty();
+    if (refreshCopy && ($("#nx-publish-desc") || $("#nx-publish-tags"))) {
+      generateEditorialCopy({ autoSwitch: true });
+    }
   };
-  $("#nx-content-lang")?.addEventListener("change", e => syncContentLang(e.target.value));
-  $("#nx-content-lang-pref")?.addEventListener("change", e => syncContentLang(e.target.value));
+  $("#nx-content-lang")?.addEventListener("change", e => syncContentLang(e.target.value, { refreshCopy: true }));
+  $("#nx-content-lang-pref")?.addEventListener("change", e => syncContentLang(e.target.value, { refreshCopy: false }));
+  const refreshWmBadge = () => {
+    const b = $("#nx-wm-badge");
+    const on = Boolean($("#nx-wm-enabled")?.checked);
+    if (b) { b.textContent = on ? (fr() ? "Activé" : "On") : (fr() ? "Désactivé" : "Off"); b.classList.toggle("is-on", on); }
+  };
   for (const id of ["#nx-wm-enabled", "#nx-wm-text", "#nx-wm-logo-file", "#nx-wm-mode", "#nx-wm-pos", "#nx-wm-opacity", "#nx-wm-size", "#nx-wm-interval"]) {
-    $(id)?.addEventListener("input", updateWatermarkOverlay);
-    $(id)?.addEventListener("change", updateWatermarkOverlay);
+    $(id)?.addEventListener("input", () => { refreshWmBadge(); updateWatermarkOverlay(); });
+    $(id)?.addEventListener("change", () => { refreshWmBadge(); updateWatermarkOverlay(); });
   }
+  $("#nx-wm-upload")?.addEventListener("change", async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const up = await api("/api/vyrola/watermark/upload", { method: "POST", body: fd }).then(r => r.json());
+      if (!up?.ok) throw new Error(up?.detail || "Upload failed");
+      await populateWatermarkLogos();
+      const sel = $("#nx-wm-logo-file");
+      if (sel) {
+        if (![...sel.options].some(o => o.value === up.filename)) {
+          const opt = document.createElement("option");
+          opt.value = up.filename; opt.textContent = up.filename; sel.append(opt);
+        }
+        sel.value = up.filename;
+      }
+      if ($("#nx-wm-enabled")) $("#nx-wm-enabled").checked = true;
+      refreshWmBadge();
+      updateWatermarkOverlay();
+      notify(fr() ? `Logo filigrane importé : ${up.filename}` : `Watermark logo uploaded: ${up.filename}`);
+    } catch (err) {
+      notify(String(err?.message || err));
+    }
+  });
   $("#nx-copy-publish-btn")?.addEventListener("click", async () => {
     const t = ($("#nx-publish-title")?.value || "").trim();
     const d = ($("#nx-publish-desc")?.value || "").trim();
@@ -3820,9 +4003,18 @@ function renderLiveProduction(data) {
   if (elEl) elEl.textContent = fmtClock(job.elapsed_s || 0);
   const etaEl = $("#nx-live-eta");
   if (etaEl) {
-    etaEl.textContent = (job.eta_reliable && typeof job.eta_s === "number")
-      ? fmtClock(job.eta_s)
-      : i18nT("ui.live.eta_unknown", fr() ? "Estimation en cours…" : "Estimating…");
+    const st = String(job.status || "");
+    if (st === "done") {
+      etaEl.textContent = fr() ? `Terminé · 100 % (${fmtClock(job.elapsed_s || 0)})` : `Done · 100% (${fmtClock(job.elapsed_s || 0)})`;
+    } else if (st === "failed" || st === "partial_failed") {
+      etaEl.textContent = fr() ? "Interrompu / échec" : "Failed";
+    } else if (st === "cancelled") {
+      etaEl.textContent = fr() ? "Annulé" : "Cancelled";
+    } else if (job.eta_reliable && typeof job.eta_s === "number") {
+      etaEl.textContent = fmtClock(job.eta_s);
+    } else {
+      etaEl.textContent = i18nT("ui.live.eta_unknown", fr() ? "Estimation en cours…" : "Estimating…");
+    }
   }
   const scEl = $("#nx-live-scenes");
   if (scEl) scEl.textContent = `${job.completed_scenes || 0} / ${job.total_scenes || 0}`;

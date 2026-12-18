@@ -573,10 +573,25 @@
                     <select id="nx-content-lang-pref" title="Langue des textes générés (indépendante de la langue de l'interface)">
                       <option value="fr" selected>FR</option>
                       <option value="en">EN</option>
-                      <option value="es">ES</option>
                       <option value="de">DE</option>
+                      <option value="es">ES</option>
                       <option value="it">IT</option>
                       <option value="pt">PT</option>
+                      <option value="nl">NL</option>
+                      <option value="pl">PL</option>
+                      <option value="ar">AR</option>
+                      <option value="zh">ZH</option>
+                      <option value="ja">JA</option>
+                      <option value="ko">KO</option>
+                    </select>
+                  </label>
+                  <label class="nx-mini-select">
+                    <span>Priorité :</span>
+                    <select id="nx-priority" title="Priorité de rendu (Rapidité, Équilibre, Qualité, Continuité visuelle)">
+                      <option value="balanced" selected>Équilibre</option>
+                      <option value="speed">Rapidité</option>
+                      <option value="quality">Qualité</option>
+                      <option value="continuity">Continuité visuelle</option>
                     </select>
                   </label>
                 </div>
@@ -703,6 +718,14 @@
           </details>
 
           <div class="nx-card-foot is-centered">
+            <div class="nx-sb-progress" id="nx-sb-progress" hidden aria-live="polite">
+              <div class="nx-sb-progress-head">
+                <span id="nx-sb-stage-label">Analyse de l'idée…</span>
+                <span id="nx-sb-stage-meta">0 % · 00:00</span>
+              </div>
+              <div class="nx-sb-progress-track"><div class="nx-sb-progress-fill" id="nx-sb-fill"></div></div>
+              <div class="nx-sb-stages" id="nx-sb-stages"></div>
+            </div>
             <div class="nx-foot-status" id="nx-status" aria-live="polite"></div>
             <div class="nx-foot-actions">
               <button type="button" class="nx-create" id="nx-create" data-action="MAGIC CREATE" title="MAGIC CREATE — Générer mon storyboard">
@@ -897,11 +920,12 @@
               <span id="nx-export-partial-label">Autoriser l'export partiel (certaines scènes ne sont pas encore rendues).</span>
             </label>
             <details class="nx-wm-details" id="nx-wm-details">
-              <summary>Filigrane / signature (optionnel)</summary>
+              <summary><span>Filigrane / signature (optionnel)</span><span class="nx-wm-badge" id="nx-wm-badge">Désactivé</span></summary>
               <div class="nx-wm-grid">
                 <label class="nx-attest-row" style="margin:0"><input type="checkbox" id="nx-wm-enabled"><span>Activer</span></label>
                 <label class="nx-field"><span>Texte</span><input type="text" id="nx-wm-text" maxlength="80" placeholder="@votrecompte"></label>
                 <label class="nx-field"><span>Logo (bibliothèque)</span><select id="nx-wm-logo-file"><option value="">Aucun (texte)</option></select></label>
+                <label class="nx-field"><span>Importer logo (PNG/SVG/JPG)</span><input type="file" id="nx-wm-upload" accept=".png,.svg,.jpg,.jpeg,.webp"></label>
                 <label class="nx-field"><span>Mode</span>
                   <select id="nx-wm-mode">
                     <option value="fixed" selected>Fixe</option>
@@ -947,8 +971,12 @@
                 <label class="nx-mini-select"><span>Plateforme :</span>
                   <select id="nx-publish-platform">
                     <option value="youtube" selected>YouTube</option>
+                    <option value="youtube_shorts">YouTube Shorts</option>
                     <option value="tiktok">TikTok</option>
-                    <option value="instagram">Instagram</option>
+                    <option value="instagram_reels">Instagram Reels</option>
+                    <option value="instagram_post">Instagram Post</option>
+                    <option value="facebook_reels">Facebook Reels</option>
+                    <option value="facebook_post">Facebook Post</option>
                     <option value="linkedin">LinkedIn</option>
                     <option value="x">X</option>
                   </select>
@@ -957,14 +985,22 @@
                   <select id="nx-content-lang">
                     <option value="fr" selected>Français</option>
                     <option value="en">English</option>
-                    <option value="es">Español</option>
                     <option value="de">Deutsch</option>
+                    <option value="es">Español</option>
                     <option value="it">Italiano</option>
                     <option value="pt">Português</option>
+                    <option value="nl">Nederlands</option>
+                    <option value="pl">Polski</option>
+                    <option value="ar">العربية</option>
+                    <option value="zh">中文</option>
+                    <option value="ja">日本語</option>
+                    <option value="ko">한국어</option>
                   </select>
                 </label>
                 <button type="button" class="nx-btn-ghost" id="nx-publish-gen-btn">Générer un texte éditorial</button>
+                <button type="button" class="nx-btn-primary" id="nx-publish-open-btn">Publier…</button>
               </div>
+              <div class="nx-publish-meta" id="nx-publish-meta"></div>
               <label class="nx-field" style="margin-bottom:6px">
                 <span>Titre suggéré</span>
                 <input type="text" id="nx-publish-title" placeholder="Titre éditorial court…">

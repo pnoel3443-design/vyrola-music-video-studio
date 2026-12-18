@@ -1560,10 +1560,15 @@ def install_phase4_routes(app: FastAPI, store: Storage) -> None:
             brief=str(value.get("brief") or ""),
             title=str(value.get("title") or ""),
             platform=str(value.get("platform") or "youtube"),
-            language=desc_lang,
+            language=base_lang,
+            description_language=desc_lang,
+            hashtag_language=tag_lang,
             tone=str(value.get("tone") or "editorial"),
             use_ollama=bool(value.get("use_ollama", True)),
             ollama_model=value.get("ollama_model") or None,
+            home=store.home,
+            project_id=str(value.get("project_id") or "") or None,
+            force_regenerate=bool(value.get("force_regenerate", False)),
         )
         if tag_lang and tag_lang.lower()[:2] != desc_lang.lower()[:2]:
             tag_res = publish_copy.generate_publish_copy(
@@ -2688,11 +2693,13 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
         return smart_select_pipeline(
             profile=value.get("profile"),
             mode=str(value.get("mode", "auto")),
+            priority=str(value.get("priority", "balanced")),
             duration_seconds=float(value.get("duration_seconds") or 15.0),
             require_continuity=bool(value.get("require_continuity", False)),
             require_i2v=bool(value.get("require_i2v", False)),
             has_reference_images=bool(value.get("has_reference_images", False)),
             aspect=str(value.get("aspect", "16:9")),
+            target_resolution=str(value.get("target_resolution", "1080p")),
             chip_name=str(value.get("chip_name", "")),
             gpu_count=int(value.get("gpu_count") or 1),
             pressure_level=str(value.get("pressure_level", "normal")),
@@ -2791,3 +2798,201 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
     def multilingual_bundle(lang: str) -> dict:
         from mmv.vyrola.multilingual import load_locale_bundle
         return load_locale_bundle(lang)
+
+    # -- Lot B: Profiler, FastMetal worker, Continuity, 6-stage Storyboard, Social Publish --
+    @app.get("/api/vyrola/profiles")
+    def vyrola_profiles_list(limit: int = 30) -> dict:
+        from mmv.vyrola.profiler import list_profiles
+        return {"profiles": list_profiles(store.home, limit=max(1, min(200, int(limit))))}
+
+    @app.get("/api/vyrola/profiles/{run_id}")
+    def vyrola_profile_get(run_id: str) -> dict:
+        from mmv.vyrola.profiler import load_profile
+        data = load_profile(store.home, run_id)
+        if not data:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return data
+
+    @app.get("/api/vyrola/engines/fastmetal/models")
+    def fastmetal_models_compare() -> dict:
+        from mmv.vyrola.video_engines import fastmetal, machine_profile
+        prof = machine_profile()
+        return {"models": fastmetal.compare_installed_models(ram_gb=float(prof.get("ram_gb") or 0.0))}
+
+    @app.get("/api/vyrola/engines/fastmetal/worker")
+    def fastmetal_worker_status() -> dict:
+        from mmv.vyrola.video_engines.fastmetal_worker import get_fastmetal_worker
+        return get_fastmetal_worker().status()
+
+    @app.post("/api/vyrola/engines/fastmetal/worker/stop")
+    def fastmetal_worker_stop() -> dict:
+        from mmv.vyrola.video_engines.fastmetal_worker import stop_fastmetal_worker
+        return {"ok": True, "stopped": stop_fastmetal_worker()}
+
+    @app.post("/api/vyrola/continuity/plan")
+    def continuity_plan_route(value: dict) -> dict:
+        from mmv.vyrola.continuity_pipeline import plan_continuity_pipeline
+        from mmv.vyrola.video_engines import all_statuses, machine_profile
+        prof = machine_profile()
+        pid = str(value.get("project_id") or "project")
+        scenes = value.get("scenes") if isinstance(value.get("scenes"), list) else []
+        if not scenes and value.get("project_id"):
+            try:
+                proj = ProjectStore(store.home).get(pid)
+                scenes = list(proj.get("scenes") or (proj.get("scenario") or {}).get("scenes") or [])
+            except Exception:                                 # noqa: BLE001
+                scenes = []
+        return plan_continuity_pipeline(
+            store.home, pid, scenes,
+            mode=str(value.get("mode") or "auto"),
+            aspect=str(value.get("aspect") or "16:9"),
+            ram_gb=float(prof.get("ram_gb") or 0.0),
+            family=str(prof.get("family") or ""),
+            statuses=all_statuses(),
+        )
+
+    @app.get("/api/vyrola/continuity/i2v-compare")
+    def continuity_i2v_compare() -> dict:
+        from mmv.vyrola.continuity_pipeline import compare_i2v_engines
+        from mmv.vyrola.video_engines import all_statuses, machine_profile
+        prof = machine_profile()
+        return {"engines": compare_i2v_engines(
+            ram_gb=float(prof.get("ram_gb") or 0.0),
+            family=str(prof.get("family") or ""),
+            statuses=all_statuses(),
+        )}
+
+    @app.post("/api/vyrola/references/{ref_id}/lock")
+    def reference_set_lock(ref_id: str, value: dict) -> dict:
+        from mmv.vyrola.reference_library import ReferenceLibrary
+        entry = ReferenceLibrary(store.home).set_locked(ref_id, bool(value.get("locked", True)))
+        if not entry:
+            raise HTTPException(status_code=404, detail="Reference not found")
+        return {"ok": True, "reference": entry}
+
+    @app.post("/api/vyrola/scenario/simple/start")
+    def simple_scenario_start(value: _SimpleScenario) -> dict:
+        from mmv.vyrola import ollama as ollama_mod
+        from mmv.vyrola import scenario as scen_mod
+        _safety_guard(value.description, value.title, value.decor, value.characters, stage="request")
+        if not 5 <= value.duration_seconds <= 3600:
+            raise ValueError("Duration must be between 5 and 3600 seconds")
+        model = (value.ollama_model or (ollama_mod.detect().get("suggested_model") if value.use_ollama else None))
+        scen_id = f"scn-{int(time.time())}-{hashlib.sha1((value.title + value.description).encode()).hexdigest()[:6]}"
+        def _save_scen(scen: dict) -> None:
+            directory = _vyrola_dir(store) / "scenarios"
+            directory.mkdir(parents=True, exist_ok=True)
+            write_json(directory / f"{scen_id}.json", scen)
+        job = scen_mod.start_simple_scenario_job(
+            title=value.title, description=value.description, project_type=value.project_type,
+            style_direction=value.style_direction or "cinematic", duration_seconds=value.duration_seconds,
+            scene_seconds=value.scene_seconds, decor=value.decor or value.project_type, characters=value.characters,
+            language="en" if str(value.language).lower().startswith("en") else "fr",
+            seed=getattr(value, "seed", None) or 42,
+            ollama_client=ollama_mod if (value.use_ollama and model) else None,
+            ollama_model=model,
+            on_complete=_save_scen,
+        )
+        job["scenario_id"] = scen_id
+        with scen_mod._SB_LOCK:
+            if job["job_id"] in scen_mod._SB_JOBS:
+                scen_mod._SB_JOBS[job["job_id"]]["scenario_id"] = scen_id
+        return {"ok": True, "job": job, "scenario_id": scen_id}
+
+    @app.get("/api/vyrola/scenario/simple/job/{job_id}")
+    def simple_scenario_job(job_id: str) -> dict:
+        from mmv.vyrola import scenario as scen_mod
+        job = scen_mod.get_simple_scenario_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Storyboard job not found")
+        return {"ok": True, "job": job}
+
+    @app.get("/api/vyrola/social/platforms")
+    def social_platforms_list() -> dict:
+        from mmv.vyrola.social_publish import PUBLISH_WORKFLOW_STEPS, PublishManager
+        pm = PublishManager(store.home)
+        return {"platforms": pm.list_platforms(), "steps": list(PUBLISH_WORKFLOW_STEPS), "vault_backend": pm.vault.backend_name()}
+
+    @app.post("/api/vyrola/social/oauth-url")
+    def social_oauth_url(value: dict) -> dict:
+        from mmv.vyrola.social_publish import PublishManager
+        return PublishManager(store.home).build_oauth_authorize_url(
+            str(value.get("platform") or "youtube"),
+            client_id=str(value.get("client_id") or ""),
+            redirect_uri=str(value.get("redirect_uri") or ""),
+        )
+
+    @app.post("/api/vyrola/social/connect")
+    def social_connect(value: dict) -> dict:
+        from mmv.vyrola.social_publish import PublishManager
+        meta = PublishManager(store.home).save_account_token(
+            str(value.get("platform") or "youtube"),
+            access_token=str(value.get("access_token") or ""),
+            refresh_token=str(value.get("refresh_token") or ""),
+            account_label=str(value.get("account_label") or ""),
+            destination_id=str(value.get("destination_id") or ""),
+            app_approved=bool(value.get("app_approved", False)),
+        )
+        return {"ok": True, "account": meta}
+
+    @app.post("/api/vyrola/social/disconnect")
+    def social_disconnect(value: dict) -> dict:
+        from mmv.vyrola.social_publish import PublishManager
+        return {"ok": True, **PublishManager(store.home).disconnect_account(str(value.get("platform") or "youtube"))}
+
+    @app.post("/api/vyrola/social/draft")
+    def social_draft(value: dict) -> dict:
+        from mmv.vyrola.social_publish import PublishManager
+        draft = PublishManager(store.home).prepare_draft(
+            project_id=str(value.get("project_id") or "project"),
+            platform=str(value.get("platform") or "youtube"),
+            title=str(value.get("title") or ""),
+            description=str(value.get("description") or ""),
+            hashtags=value.get("hashtags") if isinstance(value.get("hashtags"), list) else [],
+            media_path=str(value.get("media_path") or "") or None,
+            thumbnail_path=str(value.get("thumbnail_path") or "") or None,
+            visibility=str(value.get("visibility") or "") or None,
+            schedule_iso=str(value.get("schedule_iso") or "") or None,
+            ai_generated=bool(value.get("ai_generated", True)),
+            duration_s=float(value["duration_s"]) if value.get("duration_s") is not None else None,
+            aspect=str(value.get("aspect") or ""),
+        )
+        return {"ok": True, "draft": draft}
+
+    @app.post("/api/vyrola/social/publish")
+    def social_publish_exec(value: dict) -> dict:
+        from mmv.vyrola.social_publish import PublishManager
+        return PublishManager(store.home).execute_publish(
+            str(value.get("draft_id") or ""),
+            explicit_user_confirmation=bool(value.get("explicit_user_confirmation", False)),
+            rights_attested=bool(value.get("rights_attested", False)),
+            prefer_assisted=bool(value.get("prefer_assisted", False)),
+        )
+
+    @app.get("/api/vyrola/social/history")
+    def social_history(limit: int = 30) -> dict:
+        from mmv.vyrola.social_publish import PublishManager
+        return {"history": PublishManager(store.home).history(limit=max(1, min(200, int(limit))))}
+
+    @app.post("/api/vyrola/export/verify-encoders")
+    def export_verify_encoders() -> dict:
+        from mmv.vyrola import export as vy_export
+        return vy_export.detect_hardware_encoders(refresh=True, verify_runtime=True)
+
+    @app.post("/api/vyrola/watermark/upload")
+    async def watermark_upload(file: UploadFile = File(...)) -> dict:
+        from pathlib import Path as _Path
+        from mmv.vyrola import watermark as wm_mod
+        name = _Path(file.filename or "logo.png").name
+        ext = _Path(name).suffix.lower()
+        if ext not in wm_mod.ALLOWED_LOGO_EXTENSIONS:
+            raise HTTPException(status_code=400, detail=f"Unsupported logo format: {ext}. Allowed: PNG, SVG, JPG, WebP.")
+        raw = await file.read()
+        if not raw or len(raw) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Logo file must be between 1 byte and 15 MB.")
+        out_dir = _Path(store.home) / "assets" / "images"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
+        dst = out_dir / f"wm-{safe}"
+        dst.write_bytes(raw)
+        return {"ok": True, "filename": dst.name, "path": str(dst), "size": len(raw), "ext": ext}

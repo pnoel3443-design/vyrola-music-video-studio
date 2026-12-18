@@ -827,3 +827,34 @@ def save_publish_copy(home: str | Path, project_id: str, copy_data: dict[str, An
     path = out_dir / f"{plat}.json"
     write_json(path, {**copy_data, "saved_at": time.time()})
     return path
+
+
+def generate_publish_copy(
+    *,
+    brief: str = "",
+    title: str = "",
+    platform: str = "youtube",
+    language: str = "fr",
+    description_language: str | None = None,
+    hashtag_language: str | None = None,
+    tone: str = "editorial",  # noqa: ARG001 — retained for Lot A backwards compatibility
+    use_ollama: bool = True,
+    ollama_model: str | None = None,
+    home: str | Path | None = None,
+    project_id: str | None = None,
+    force_regenerate: bool = False,
+) -> dict[str, Any]:
+    """Backwards-compatible alias for :func:`build_publish_copy`."""
+    return build_publish_copy(
+        title=title or brief[:80] or "Nouvelle vidéo",
+        brief=brief,
+        platform=platform,
+        language=language,
+        description_language=description_language,
+        hashtag_language=hashtag_language,
+        use_ollama=use_ollama,
+        ollama_model=ollama_model,
+        home=home,
+        project_id=project_id,
+        force_regenerate=force_regenerate,
+    )
