@@ -74,9 +74,46 @@ def compare_i2v_engines(*, ram_gb: float = 0.0, family: str = "", statuses: list
 
     st_map = {str(s.get("name")): s for s in (statuses or [])}
     is_mac = family == "mac_apple_silicon"
-    is_win_or_linux_gpu = family in ("windows_nvidia", "linux_nvidia")
+    is_win_or_linux_gpu = family in ("windows_nvidia", "workstation", "linux_nvidia")
+    is_amd_or_intel = family in ("windows_amd", "windows_intel", "linux_amd")
 
     rows: list[dict[str, Any]] = [
+        {
+            "id": "sd_cpp_fastwan22_ti2v_5b",
+            "label": "stable-diffusion.cpp — FastWan 2.2 TI2V-5B (GGUF · vrai I2V)",
+            "supports_true_i2v": True,
+            "is_ai_video": True,
+            "platforms": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel", "workstation", "linux_nvidia", "linux_amd"],
+            "min_ram_gb": 16,
+            "min_vram_gb": 8,
+            "approx_download_gb": 9.70,
+            "license": "MIT (stable-diffusion.cpp) + Apache-2.0 (FastWan 2.2 TI2V-5B, umT5-XXL Q5_K_M, wan2.2_vae)",
+            "commercial_ok": True,
+            "status": str(st_map.get("sd_cpp", {}).get("status") or "not_installed"),
+            "installed": bool(st_map.get("sd_cpp", {}).get("installed")),
+            "fits_ram": (ram_gb >= 15.0 or ram_gb <= 0),
+            "recommended_for_continuity": bool((is_mac and (ram_gb >= 15.0 or ram_gb <= 0)) or is_win_or_linux_gpu or is_amd_or_intel),
+            "note_fr": "Vrai moteur Image-vers-Vidéo (-M vid_gen -i image.png) multi-plateforme (Metal / CUDA / Vulkan). Total poids recommandés si absents : 9,70 Go (4,14 Go FastWan Q6_K + 4,15 Go umT5 Q5_K_M + 1,41 Go wan2.2_vae), 9,21 Go avec umT5 Q4_K_M, hors binaire sd-cli (~0,05 Go). Aucun téléchargement automatique.",
+            "note_en": "True cross-platform Image-to-Video (-M vid_gen -i image.png) over Metal/CUDA/Vulkan. Total recommended weights if absent: 9.70 GB (4.14 GB FastWan Q6_K + 4.15 GB umT5 Q5_K_M + 1.41 GB wan2.2_vae), 9.21 GB with umT5 Q4_K_M, plus sd-cli (~0.05 GB). No auto-download.",
+        },
+        {
+            "id": "lightx2v_wan22_i2v",
+            "label": "LightX2V — Wan 2.2 I2V (NVIDIA RTX · optionnel 1B)",
+            "supports_true_i2v": True,
+            "is_ai_video": True,
+            "platforms": ["windows_nvidia", "workstation", "linux_nvidia"],
+            "min_ram_gb": 16,
+            "min_vram_gb": 12,
+            "approx_download_gb": 19.0,
+            "license": "Apache-2.0 (ModelTC/LightX2V + Wan 2.2)",
+            "commercial_ok": True,
+            "status": str(st_map.get("lightx2v", {}).get("status") or "not_installed"),
+            "installed": bool(st_map.get("lightx2v", {}).get("installed")),
+            "fits_ram": is_win_or_linux_gpu,
+            "recommended_for_continuity": bool(is_win_or_linux_gpu),
+            "note_fr": "Backend NVIDIA CUDA optionnel (Option 1B, jamais installé automatiquement). Inférence en quelques étapes FP8/INT8/NVFP4.",
+            "note_en": "Optional NVIDIA CUDA backend (Option 1B, never auto-installed). Few-step FP8/INT8/NVFP4 inference.",
+        },
         {
             "id": "fastmetal_5b_official",
             "label": "FastMetal-5B-QAD (officiel MLX)",
@@ -205,7 +242,8 @@ def select_best_i2v_for_continuity(*, ram_gb: float = 0.0, family: str = "", sta
     """Choose a real installed I2V engine if available, else honestly return FFmpeg camera animation."""
     rows = compare_i2v_engines(ram_gb=ram_gb, family=family, statuses=statuses)
     for r in rows:
-        if r.get("supports_true_i2v") and r.get("installed") and r.get("fits_ram", True) and r.get("commercial_ok") is True:
+        plat_ok = (not family) or (family in (r.get("platforms") or []))
+        if r.get("supports_true_i2v") and r.get("installed") and r.get("fits_ram", True) and plat_ok and r.get("commercial_ok") is True:
             return {
                 "engine": r["id"],
                 "is_ai_video": True,

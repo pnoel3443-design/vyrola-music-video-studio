@@ -2285,14 +2285,23 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
 
         dag_engine = ParallelRenderEngine(store.home)
         scenes_in = list(body.get("scenes") or [])
+        force_i2v = bool(body.get("require_i2v", False))
+        prio_req = str(body.get("priority") or engine_options.get("priority") or "balanced").strip().lower()
+        if prio_req != "balanced":
+            engine_options.setdefault("priority", prio_req)
         if scenes_in:
             norm_scenes: list[dict] = []
+            first_sid = ""
             for i, sc in enumerate(scenes_in):
                 s = dict(sc)
                 s.setdefault("index", i)
                 s.setdefault("scene_id", f"sc-{i + 1:03d}")
+                if i == 0:
+                    first_sid = str(s["scene_id"])
+                elif needs_images and prio_req == "continuity" and first_sid and not s.get("image_file") and not s.get("reference_from_scene_id"):
+                    s["reference_from_scene_id"] = first_sid
                 s["seconds"] = float(s.get("seconds") or s.get("duration") or 4.0)
-                has_img = bool(str(s.get("image_file") or "").strip()) or needs_images
+                has_img = bool(str(s.get("image_file") or "").strip()) or needs_images or force_i2v
                 sc_eng = str(s.get("engine") or engine_req or "auto").strip().lower()
                 if sc_eng in ("", "auto", "magic", "magic_auto", "universal", "vyrola_universal"):
                     _, sc_eng = resolve_engine("auto", profile=prof, mode=mode, require_i2v=has_img)
@@ -2997,6 +3006,64 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
     def fastmetal_worker_stop() -> dict:
         from mmv.vyrola.video_engines.fastmetal_worker import stop_fastmetal_worker
         return {"ok": True, "stopped": stop_fastmetal_worker()}
+
+    # -- VYROLA UNIVERSAL AI ENGINE (Option 1A + Option 1B-ready) --
+    @app.get("/api/vyrola/universal-engine")
+    def universal_engine_overview_route() -> dict:
+        from mmv.nexora import engine as nx_engine
+        from mmv.vyrola.video_engines import detect_all, machine_profile
+        from mmv.vyrola.video_engines.universal_engine import universal_engine_overview
+        prof = machine_profile(nx_engine._cached_hardware_summary())
+        return universal_engine_overview(profile=prof, statuses_list=detect_all())
+
+    @app.post("/api/vyrola/universal-engine/select")
+    def universal_engine_select_route(value: dict) -> dict:
+        from mmv.nexora import engine as nx_engine
+        from mmv.nexora import resources as nx_res
+        from mmv.vyrola.video_engines import detect_all, machine_profile
+        from mmv.vyrola.video_engines.universal_engine import select_universal_engine
+        prof = value.get("profile") if isinstance(value.get("profile"), dict) else machine_profile(nx_engine._cached_hardware_summary())
+        mp = nx_res.memory_pressure() or {}
+        return select_universal_engine(
+            profile=prof,
+            statuses_list=detect_all(),
+            mode=str(value.get("mode") or "auto"),
+            priority=str(value.get("priority") or "balanced"),
+            require_i2v=bool(value.get("require_i2v", False)),
+            has_reference_images=bool(value.get("has_reference_images", False)),
+            duration_seconds=float(value.get("duration_seconds") or 5.0),
+            scene_count=int(value.get("scene_count") or 1),
+            pressure_level=str(mp.get("level") or "normal"),
+            prefer_lota_fallback=bool(value.get("prefer_lota_fallback", False)),
+        )
+
+    @app.get("/api/vyrola/engines/sd-cpp/status")
+    def sd_cpp_status_route() -> dict:
+        from mmv.nexora import engine as nx_engine
+        from mmv.vyrola.video_engines import machine_profile, sd_cpp
+        prof = machine_profile(nx_engine._cached_hardware_summary())
+        cli = sd_cpp.find_sd_cli()
+        assets = sd_cpp.scan_local_assets()
+        return {
+            "status": sd_cpp.SdCppEngine().detect().as_dict(),
+            "backends": sd_cpp.detect_backends(cli, profile=prof),
+            "assets": assets,
+            "download_plan_q5": sd_cpp.compute_download_plan(assets, t5_quant="Q5_K_M", has_binary=bool(cli)),
+            "download_plan_q4": sd_cpp.compute_download_plan(assets, t5_quant="Q4_K_M", has_binary=bool(cli)),
+            "download_plan_q8": sd_cpp.compute_download_plan(assets, t5_quant="Q8_0", has_binary=bool(cli)),
+        }
+
+    @app.get("/api/vyrola/engines/lightx2v/status")
+    def lightx2v_status_route() -> dict:
+        from mmv.vyrola.video_engines import lightx2v
+        eng = lightx2v.LightX2VEngine()
+        return {
+            "status": eng.detect().as_dict(),
+            "capabilities": eng.capabilities(),
+            "install": eng.install_instructions(),
+            "optional": True,
+            "mandatory": False,
+        }
 
     @app.post("/api/vyrola/continuity/plan")
     def continuity_plan_route(value: dict) -> dict:

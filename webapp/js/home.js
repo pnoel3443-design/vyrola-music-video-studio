@@ -2084,14 +2084,26 @@ async function renderAllScenes() {
     body: JSON.stringify({ scenes }),
   }).catch(() => {});
 
-  const needsImages = false;
+  const priority = ($("#nx-priority")?.value || "balanced").trim();
+  const lockedRefs = (state.references || []).filter(r => r && r.locked && (r.path || r.file));
+  // Only generate FLUX.2 reference keyframes when user explicitly selected priority="continuity"
+  // (with >= 2 scenes or locked refs) AND the local image engine is ready.
+  // Plain T2V runs keep needsImages=false so Flux2Klein is never loaded alongside UMT5-XXL on 16 GB Macs.
+  const wantContinuityImages = priority === "continuity" && (scenes.length >= 2 || lockedRefs.length > 0);
+  let imageEngineReady = false;
+  if (wantContinuityImages) {
+    const imgSt = await api("/api/vyrola/image-engine/status").then(r => r.json()).catch(() => ({}));
+    imageEngineReady = Boolean(imgSt?.flux2_installed || imgSt?.mflux_installed || imgSt?.installed || imgSt?.available);
+  }
+  const hasAnySceneImage = scenes.some(sc => Boolean(imageRecordFor(sc)));
+  const needsImages = wantContinuityImages && imageEngineReady && scenes.some(sc => !imageRecordFor(sc));
+  const anyImagePlanned = needsImages || hasAnySceneImage;
   const fmCount = (state.hybridPlan?.scenes || []).filter(p => p.engine === "fastmetal").length;
   const encoderOpt = $("#nx-encoder")?.value || "auto";
   const promptsList = scenes.map(s => (s.prompt || s.action || "").trim()).filter(Boolean);
   const uniquePrompts = [...new Set(promptsList)];
-  // Only batch pre-encode when there are >= 2 distinct prompts (a single prompt is encoded & cached directly
-  // by FastMetal without paying an extra UMT5-XXL subprocess startup).
-  if (encoderOpt !== "umt5_live" && (engine === "fastmetal" || (engine === "auto" && fmCount >= 2)) && uniquePrompts.length >= 2) {
+  // Only batch pre-encode UMT5 when running FastMetal T2V (>= 2 distinct prompts, no FLUX.2 I2V planned).
+  if (!anyImagePlanned && encoderOpt !== "umt5_live" && (engine === "fastmetal" || engine === "fastmetal_lota" || (engine === "auto" && fmCount >= 2)) && uniquePrompts.length >= 2) {
     stageLabel = fr() ? "Pré-encodage batch des prompts…" : "Batch pre-encoding prompts…";
     tick();
     const prepT0 = Date.now();
@@ -2140,11 +2152,13 @@ async function renderAllScenes() {
     }
   }
 
-  const dagScenes = scenes.map(sc => {
+  const firstSceneId = scenes.length ? (scenes[0].scene_id || `sc-${String((scenes[0].index ?? 0) + 1).padStart(3, "0")}`) : "";
+  const dagScenes = scenes.map((sc, idx) => {
     const imgRec = imageRecordFor(sc) || (state.images.length ? state.images[sc.index % state.images.length] : null);
+    const sid = sc.scene_id || `sc-${String(sc.index + 1).padStart(3, "0")}`;
     return {
       index: sc.index,
-      scene_id: sc.scene_id || `sc-${String(sc.index + 1).padStart(3, "0")}`,
+      scene_id: sid,
       title: sc.title || sc.action || `Scène ${sc.number || sc.index + 1}`,
       prompt: sc.prompt || sc.action || "",
       action: sc.action || "",
@@ -2152,6 +2166,8 @@ async function renderAllScenes() {
       motion: sc.motion || sc.camera || "gentle drift",
       seconds: Math.max(0.5, Math.min(30, Number(sc.duration || 4))),
       image_file: imgRec ? imgRec.file : "",
+      ...(needsImages && idx > 0 && !imgRec && firstSceneId ? { reference_from_scene_id: firstSceneId } : {}),
+      ...(lockedRefs.length ? { reference_images: lockedRefs.slice(0, 4).map(r => r.path || r.file) } : {}),
       engine,
     };
   });
@@ -2176,7 +2192,9 @@ async function renderAllScenes() {
         resolution: resolution || "auto", fps, engine, quality, seed,
         engine_options: engineOptions,
         prep_seconds: Number(totalPrepS.toFixed(1)),
-        needs_images: needsImages, needs_video: true, include_final_assembly: true,
+        needs_images: needsImages,
+        priority,
+        require_i2v: anyImagePlanned, needs_video: true, include_final_assembly: true,
         audio_tracks: tracks, subtitles, duck_music: duckMusic, hardware: useHw,
         fit: $("#nx-export-fit")?.value || "pad",
         credits_text: wantsNoText ? "" : (state.projectTitle || ""),
@@ -2342,7 +2360,7 @@ async function assembleMontage() {
         project_id: state.projectId, clips, audio_tracks: tracks, subtitles,
         fade_in: 0.3, fade_out: 0.8, width, height,
         fit: $("#nx-export-fit")?.value || "pad",
-        credits_text: state.projectTitle || "",
+        credits_text: /\b(sans\s+texte|no\s+text|without\s+text|ohne\s+text|sin\s+texto|senza\s+testo)\b/i.test(`${$("#nx-prompt-text")?.value || ""} ${state.projectTitle || ""}`) ? "" : (state.projectTitle || ""),
         duck_music: Boolean($("#nx-duck-music")?.checked),
         hardware: Boolean($("#nx-export-hw")?.checked ?? true),
         quality_mode: mode,
@@ -2354,6 +2372,7 @@ async function assembleMontage() {
     }
     state.lastExport = result.output;
     state.lastExportBytes = result.bytes;
+    state.finalDuration = Number(result.duration || result.duration_s || result.total_seconds || 0);
     state.subtitlesUrl = result.subtitles_url || "";
     const finalUrl = `/api/vyrola/exports/${encodeURIComponent(result.output)}`;
     loadPreviewVideo(finalUrl, `FINAL ${format}`, state.projectTitle || result.output, { isFinal: true });

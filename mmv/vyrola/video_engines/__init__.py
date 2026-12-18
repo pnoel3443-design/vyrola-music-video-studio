@@ -22,6 +22,16 @@ def all_engines() -> list[VideoEngine]:
     except ImportError:
         pass
     try:
+        from .sd_cpp import SdCppEngine
+        engines.append(SdCppEngine())
+    except ImportError:
+        pass
+    try:
+        from .lightx2v import LightX2VEngine
+        engines.append(LightX2VEngine())
+    except ImportError:
+        pass
+    try:
         from .fastwan import FastWanEngine
         engines.append(FastWanEngine())
     except ImportError:
@@ -39,6 +49,10 @@ def get_engine(name: str) -> VideoEngine | None:
     target = (name or "").strip().lower()
     if target == "ffmpeg":
         target = "ffmpeg_motion"
+    elif target in ("fastmetal_lota", "fastmetal_subprocess"):
+        target = "fastmetal"
+    elif target in ("sdcpp", "stable_diffusion_cpp", "stable-diffusion.cpp"):
+        target = "sd_cpp"
     for engine in all_engines():
         if engine.name == target:
             return engine
@@ -49,7 +63,7 @@ def resolve_engine(name: str = "auto", *, profile: dict | None = None,
                    mode: str = "auto", require_i2v: bool = False) -> tuple[VideoEngine | None, str]:
     """Resolve an explicit engine name OR ``"auto"`` / ``""`` to a real ready engine."""
     target = (name or "").strip().lower()
-    if target in ("", "auto", "magic", "magic_auto"):
+    if target in ("", "auto", "magic", "magic_auto", "universal", "vyrola_universal"):
         choice = select_video_engine(profile=profile, mode=mode, require_i2v=require_i2v)
         chosen = choice.get("chosen") or "ffmpeg_motion"
         return get_engine(chosen), chosen
@@ -108,6 +122,9 @@ def machine_profile(report: dict | None = None) -> dict:
 
 ENGINE_TARGETS = {
     "fastmetal": ["mac_apple_silicon"],
+    "sd_cpp": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel",
+               "workstation", "linux_nvidia", "linux_amd"],
+    "lightx2v": ["windows_nvidia", "workstation", "linux_nvidia"],
     "mlx_video": ["mac_apple_silicon"],
     "fastwan": ["workstation", "windows_nvidia"],   # Linux & Windows WSL2 CUDA
     "phosphene": ["mac_apple_silicon"],
@@ -177,10 +194,22 @@ def _is_engine_usable(name: str, status: dict, *, require_i2v: bool = False,
         return True
     # Never auto-select an AI engine without verified local models (except Phosphene if live API handles catalog).
     models = status.get("models") or []
-    if name in ("fastmetal", "fastwan", "wangp", "mlx_video") and not models:
+    if name in ("fastmetal", "fastwan", "wangp", "mlx_video", "sd_cpp", "lightx2v") and not models:
         return False
     if require_i2v and name == "fastmetal":
         return False
+    if name == "sd_cpp":
+        if family == "mac_apple_silicon" and ram_gb and ram_gb < 15.0:
+            return False
+        if family in ("windows_nvidia", "workstation", "linux_nvidia") and vram_gb and vram_gb < 6.0:
+            return False
+        if family in ("windows_cpu", "linux_cpu", "unknown"):
+            return False
+    if name == "lightx2v":
+        if family not in ("windows_nvidia", "workstation", "linux_nvidia"):
+            return False
+        if vram_gb and vram_gb < 11.0:
+            return False
     if name == "mlx_video" and ram_gb and ram_gb < 15.0:
         return False
     if require_i2v and name == "fastwan":
@@ -208,14 +237,26 @@ def select_video_engine(profile: dict | None = None, *, statuses_list: list[dict
     statuses = {item["name"]: item for item in snap}
     mode_cfg = CREATION_MODES.get((mode or "auto").lower(), CREATION_MODES["auto"])
     preferred = list(mode_cfg["prefer_engines"])
-    # On native Windows, prefer native engines (wangp) before WSL2-only fastwan when both are ready.
+    is_express = (mode or "auto").strip().lower() == "express"
+    # On native Windows NVIDIA, prefer LightX2V (Option 1B) / sd_cpp (true I2V) / native wangp before WSL2 fastwan.
+    if not is_express and family in ("windows_nvidia", "workstation", "linux_nvidia"):
+        if "sd_cpp" not in preferred:
+            preferred.insert(0 if require_i2v else 1, "sd_cpp")
+        if "lightx2v" not in preferred:
+            preferred.insert(0, "lightx2v")
     if family == "windows_nvidia" and "wangp" in preferred and "fastwan" in preferred:
         preferred.remove("wangp")
         preferred.insert(preferred.index("fastwan"), "wangp")
-    # On Apple Silicon when strict I2V is requested, prefer mlx_video/phosphene (FastMetal MLX is T2V-only).
-    if require_i2v and family == "mac_apple_silicon" and "mlx_video" not in preferred:
-        idx = preferred.index("phosphene") if "phosphene" in preferred else len(preferred) - 1
-        preferred.insert(idx, "mlx_video")
+    # On Apple Silicon when strict I2V is requested, prefer sd_cpp (FastWan 2.2 TI2V) / mlx_video / phosphene
+    # (FastMetal MLX is strictly T2V-only).
+    if require_i2v and family == "mac_apple_silicon":
+        for cand in ("mlx_video", "sd_cpp"):
+            if cand in preferred:
+                preferred.remove(cand)
+            idx = preferred.index("phosphene") if "phosphene" in preferred else (1 if is_express and preferred[:1] == ["ffmpeg_motion"] else max(0, len(preferred) - 1))
+            preferred.insert(idx, cand)
+    elif not is_express and family in ("windows_amd", "windows_intel", "linux_amd") and "sd_cpp" not in preferred:
+        preferred.insert(0, "sd_cpp")
     compatible_order = [n for n in preferred if family in ENGINE_TARGETS.get(n, [])]
     for n in ENGINE_TARGETS:
         if n not in compatible_order and family in ENGINE_TARGETS[n]:
@@ -496,6 +537,7 @@ def smart_select_pipeline(
     # Recommend chaptered DAG for ALL durations (5 s -> 1 h+)
     use_parallel_dag = True
     return {
+        "brand": "VYROLA UNIVERSAL AI ENGINE",
         "mode": norm_mode,
         "priority": norm_priority,
         "hardware_tier": tier,

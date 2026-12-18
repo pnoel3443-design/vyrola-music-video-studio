@@ -347,6 +347,88 @@ MODEL_REGISTRY = [
         "warning_en": "Not licensed for the European Union — blocked from download confirmation.",
         "warning_fr": "Non licencié pour l'Union européenne — confirmation de téléchargement bloquée.",
     },
+    {
+        "id": "fastwan22_ti2v_5b_gguf",
+        "name": "FastWan 2.2 TI2V-5B Q6_K (stable-diffusion.cpp · I2V)",
+        "engine": "sd_cpp",
+        "repo": "PatiPix/FastWan2.2-TI2V-5B-GGUF",
+        "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel", "workstation", "linux_amd"],
+        "function_en": "Distilled 4-step Text-to-Video & true Image-to-Video (4,141,808,800 B, requires umT5-XXL + wan2.2_vae)",
+        "function_fr": "Vidéo IA 4 étapes Texte-vers-Vidéo & vrai Image-vers-Vidéo (4 141 808 800 o, requiert umT5-XXL + wan2.2_vae)",
+        "size_gb": 4.14, "license": "Apache-2.0 (from FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers)",
+        "commercial_status": "ok",
+        "compat_en": "Mac Apple Silicon 16 GB+ (Metal), NVIDIA 8 GB+ (CUDA), AMD/Intel (Vulkan)",
+        "compat_fr": "Mac Apple Silicon 16 Go+ (Metal), NVIDIA 8 Go+ (CUDA), AMD/Intel (Vulkan)",
+        "memory_gb": 16, "disk_gb": 10.0,
+        "test_status": "not_tested",
+        "install_cmd": "hf download PatiPix/FastWan2.2-TI2V-5B-GGUF FastWan2.2-TI2V-5B-Q6_K.gguf --local-dir ~/AI-ENGINES/models/sd-cpp/diffusion_models",
+    },
+    {
+        "id": "umt5_xxl_encoder_q5_gguf",
+        "name": "umT5-XXL Encoder Q5_K_M GGUF (partagé Wan 2.2)",
+        "engine": "sd_cpp",
+        "repo": "city96/umt5-xxl-encoder-gguf",
+        "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel", "workstation", "linux_amd"],
+        "function_en": "Multilingual text encoder for Wan 2.1/2.2 in stable-diffusion.cpp (4,145,878,880 B; Q4_K_M = 3.66 GB, Q8_0 = 6.04 GB)",
+        "function_fr": "Encodeur texte multilingue pour Wan 2.1/2.2 (4 145 878 880 o ; Q4_K_M = 3,66 Go, Q8_0 = 6,04 Go)",
+        "size_gb": 4.15, "license": "Apache-2.0 (from google/umt5-xxl)",
+        "commercial_status": "ok",
+        "compat_en": "Cross-platform GGUF (shared across Wan 2.1/2.2 models)",
+        "compat_fr": "GGUF multi-plateforme (partagé entre les modèles Wan 2.1/2.2)",
+        "memory_gb": 8, "disk_gb": 4.5,
+        "test_status": "not_tested",
+        "install_cmd": "hf download city96/umt5-xxl-encoder-gguf umt5-xxl-encoder-Q5_K_M.gguf --local-dir ~/AI-ENGINES/models/sd-cpp/text_encoders",
+    },
+    {
+        "id": "wan22_ti2v_5b_vae",
+        "name": "Wan 2.2 VAE (wan2.2_vae.safetensors)",
+        "engine": "sd_cpp",
+        "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+        "families": ["mac_apple_silicon", "windows_nvidia", "windows_amd", "windows_intel", "workstation", "linux_amd"],
+        "function_en": "16x16x4 VAE for Wan 2.2 TI2V-5B (1.41 GB, reusable if already present in ComfyUI/WanGP)",
+        "function_fr": "VAE 16×16×4 pour Wan 2.2 TI2V-5B (1,41 Go, réutilisable si déjà présent dans ComfyUI/WanGP)",
+        "size_gb": 1.41, "license": "Apache-2.0 (from Wan-AI/Wan2.2-TI2V-5B)",
+        "commercial_status": "ok",
+        "compat_en": "Cross-platform (Wan 2.2 TI2V-5B only)",
+        "compat_fr": "Multi-plateforme (Wan 2.2 TI2V-5B uniquement)",
+        "memory_gb": 8, "disk_gb": 1.6,
+        "test_status": "not_tested",
+        "install_cmd": "hf download Comfy-Org/Wan_2.2_ComfyUI_Repackaged split_files/vae/wan2.2_vae.safetensors --local-dir ~/AI-ENGINES/models/sd-cpp/vae",
+    },
+    {
+        "id": "lightx2v_wan22_nvidia",
+        "name": "LightX2V Runtime (NVIDIA RTX · Option 1B optionnel)",
+        "engine": "lightx2v",
+        "repo": "ModelTC/LightX2V",
+        "families": ["windows_nvidia", "workstation", "linux_nvidia"],
+        "function_en": "Optional few-step FP8/INT8/NVFP4 inference runtime for Wan 2.2 T2V/I2V on NVIDIA CUDA (reuses Wan 2.2 weights)",
+        "function_fr": "Runtime optionnel FP8/INT8/NVFP4 pour Wan 2.2 T2V/I2V sur NVIDIA CUDA (réutilise les poids Wan 2.2)",
+        "size_gb": 0.5, "license": "Apache-2.0",
+        "commercial_status": "ok",
+        "compat_en": "Windows/Linux NVIDIA CUDA (12 GB+ VRAM recommended)",
+        "compat_fr": "Windows/Linux NVIDIA CUDA (12 Go+ VRAM recommandé)",
+        "memory_gb": 16, "disk_gb": 2.0,
+        "test_status": "not_tested",
+        "install_cmd": "git clone https://github.com/ModelTC/LightX2V ~/AI-ENGINES/lightx2v",
+    },
+    {
+        "id": "hunyuan_video_1_5",
+        "name": "HunyuanVideo 1.5 (EXCLU UE)",
+        "engine": "external",
+        "repo": "tencent/HunyuanVideo-1.5",
+        "families": ["windows_nvidia", "workstation"],
+        "function_en": "Excluded from VYROLA due to Tencent territorial restrictions",
+        "function_fr": "Exclu de VYROLA en raison des restrictions territoriales Tencent",
+        "size_gb": 18, "license": "Tencent Hunyuan Community License (EXCLUDES EU, UK, South Korea)",
+        "commercial_status": "excluded",
+        "blocked": True,
+        "compat_en": "BLOCKED — LICENCE EXCLUDES EU, UK, South Korea",
+        "compat_fr": "BLOQUÉ — LICENCE EXCLUANT UE, R.-U., Corée du Sud",
+        "memory_gb": 24, "disk_gb": 22,
+        "test_status": "blocked",
+        "warning_en": "Excluded: Tencent Hunyuan Community License excludes the EU, UK, and South Korea.",
+        "warning_fr": "Exclu : la licence Tencent Hunyuan exclut l'Union européenne, le Royaume-Uni et la Corée du Sud.",
+    },
 ]
 
 
@@ -373,6 +455,24 @@ def _is_present_locally(entry: dict, home: Path | None) -> bool:
         try:
             from .video_engines.fastwan import find_local_models
             return any(slug.lower() in n.lower() for n in find_local_models())
+        except Exception:                                     # noqa: BLE001
+            pass
+    if engine == "sd_cpp":
+        try:
+            from .video_engines.sd_cpp import scan_local_assets
+            a = scan_local_assets()
+            eid = entry.get("id", "")
+            if "umt5" in eid:
+                return bool(a.get("text_encoders"))
+            if "vae" in eid:
+                return bool(a.get("vaes"))
+            return bool(a.get("diffusion_models"))
+        except Exception:                                     # noqa: BLE001
+            pass
+    if engine == "lightx2v":
+        try:
+            from .video_engines.lightx2v import find_lightx2v_python
+            return find_lightx2v_python() is not None
         except Exception:                                     # noqa: BLE001
             pass
     user_home = Path.home()
