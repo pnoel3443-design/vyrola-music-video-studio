@@ -513,6 +513,8 @@ class ParallelRenderEngine:
 
                 while True:
                     # Submit ready nodes without exceeding pool budgets
+                    changed = False
+                    snap: dict[str, Any] | None = None
                     with _DAG_LOCK:
                         nodes = dag["nodes"]
                         ready: list[dict[str, Any]] = []
@@ -524,6 +526,7 @@ class ParallelRenderEngine:
                                 if any(nodes[d]["state"] in ("failed", "cancelled") for d in deps):
                                     node["state"] = "skipped"
                                     node["error"] = "upstream_failed_or_cancelled"
+                                    changed = True
                                     continue
                                 if all(nodes[d]["state"] == "done" for d in deps):
                                     ready.append(node)
@@ -545,6 +548,7 @@ class ParallelRenderEngine:
                                 node["state"] = "done"
                                 node["meta"] = {"noop": True}
                                 made_noop = True
+                                changed = True
                                 continue
                             node["state"] = "running"
                             node["attempts"] = int(node.get("attempts", 0)) + 1
@@ -560,9 +564,12 @@ class ParallelRenderEngine:
                                 cpu_running += 1
                             fut = pool.submit(self._run_one, node_copy, dep_outputs, handler)
                             in_flight[fut] = node["id"]
-                        self.save(dag)
-                        snap = summarize_dag(dag)
-                    _notify(snap)
+                            changed = True
+                        if changed:
+                            self.save(dag)
+                            snap = summarize_dag(dag)
+                    if snap is not None:
+                        _notify(snap)
 
                     if not in_flight:
                         if made_noop and not ev.is_set():

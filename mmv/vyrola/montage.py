@@ -8,15 +8,20 @@ or preserved as SRT sidecar), and an optional Pillow-rendered credits end card.
 """
 from __future__ import annotations
 
+import concurrent.futures
+import json
+import os
 import re
 import shutil
 import subprocess
 import textwrap
 from pathlib import Path
 
-from .export import _probe_resolution
+from .export import _probe_resolution, run_with_encoder_fallback
 
 TRACK_KINDS = ("music", "voice", "dialogue", "sfx", "ambience")
+_SUBTITLES_FILTER_CACHE: dict[str, bool] = {}
+_FFPROBE_CACHE: dict[str, str] = {}
 
 
 def _ffmpeg() -> str:
@@ -48,12 +53,27 @@ def escape_filter_path(path: str | Path) -> str:
 
 
 def _has_subtitles_filter(ffmpeg: str) -> bool:
+    if ffmpeg in _SUBTITLES_FILTER_CACHE:
+        return _SUBTITLES_FILTER_CACHE[ffmpeg]
     try:
         out = subprocess.run([ffmpeg, "-hide_banner", "-filters"],
                              capture_output=True, text=True, timeout=15)
-        return " subtitles " in (out.stdout or "")
+        ok = " subtitles " in (out.stdout or "")
     except (OSError, subprocess.SubprocessError):
-        return False
+        ok = False
+    _SUBTITLES_FILTER_CACHE[ffmpeg] = ok
+    return ok
+
+
+def _resolve_ffprobe(ffmpeg: str) -> str:
+    if ffmpeg in _FFPROBE_CACHE:
+        return _FFPROBE_CACHE[ffmpeg]
+    ff_path = Path(ffmpeg)
+    cand_name = "ffprobe.exe" if ff_path.suffix.lower() == ".exe" else "ffprobe"
+    sibling = ff_path.parent / cand_name
+    found = str(sibling) if sibling.is_file() else (shutil.which("ffprobe") or "")
+    _FFPROBE_CACHE[ffmpeg] = found
+    return found
 
 
 def _probe_duration(ffmpeg: str, path: str | Path, timeout: int = 120) -> float:
@@ -67,7 +87,8 @@ def _probe_duration(ffmpeg: str, path: str | Path, timeout: int = 120) -> float:
 
 
 def _render_credits_clip(ffmpeg: str, text: str, output_mp4: Path, width: int, height: int,
-                         seconds: float = 2.5, fps: int = 24) -> Path | None:
+                         seconds: float = 2.5, fps: int = 24, *,
+                         hardware: bool = True, quality_mode: str = "balanced") -> Path | None:
     """Render a clean Pillow dark end-card with credits text (no libfreetype needed)."""
     try:
         from PIL import Image, ImageDraw, ImageFont
@@ -108,12 +129,14 @@ def _render_credits_clip(ffmpeg: str, text: str, output_mp4: Path, width: int, h
         y += th + 14
     img.save(card_png, "PNG")
     try:
-        cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", "-loop", "1",
-               "-i", str(card_png), "-t", f"{seconds:.2f}",
-               "-vf", f"fps={fps},setsar=1,format=yuv420p",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-               "-pix_fmt", "yuv420p", str(output_mp4)]
-        completed = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        completed, _, _ = run_with_encoder_fallback(
+            ffmpeg,
+            lambda v_args: [ffmpeg, "-nostdin", "-y", "-v", "error", "-loop", "1",
+                            "-i", str(card_png), "-t", f"{seconds:.2f}",
+                            "-vf", f"fps={fps},setsar=1,format=yuv420p",
+                            *v_args, str(output_mp4)],
+            quality_mode=quality_mode, fast_preset=True, crf=18, hardware=hardware, timeout=120,
+        )
         return output_mp4 if completed.returncode == 0 and output_mp4.is_file() else None
     finally:
         card_png.unlink(missing_ok=True)
@@ -122,8 +145,8 @@ def _render_credits_clip(ffmpeg: str, text: str, output_mp4: Path, width: int, h
 def _mix_audio(tracks: list[dict], target: Path, *, master_volume: float = 1.0,
                fade_in: float = 0.0, fade_out: float = 0.0,
                fade_out_start: float | None = None, total_seconds: float | None = None,
-               timeout: int = 600) -> Path | None:
-    """Mix audio tracks with per-track volume, start_seconds delay (adelay) and fades."""
+               duck_music: bool = False, timeout: int = 600) -> Path | None:
+    """Mix audio tracks with per-track volume, start_seconds delay, fades & optional voice ducking."""
     provided = [track for track in tracks if track.get("path")]
     missing = [track["path"] for track in provided if not Path(track["path"]).is_file()]
     if missing:
@@ -132,31 +155,62 @@ def _mix_audio(tracks: list[dict], target: Path, *, master_volume: float = 1.0,
     if not valid:
         return None
     ffmpeg = _ffmpeg()
-    command = [ffmpeg, "-nostdin", "-y", "-v", "error"]
-    for track in valid:
-        command += ["-i", str(track["path"])]
-    filters, labels = [], []
-    for index, track in enumerate(valid):
-        volume = max(0.0, min(2.0, float(track.get("volume", 1.0))))
-        delay_ms = max(0, int(round(float(track.get("start_seconds", 0.0) or 0.0) * 1000)))
-        chain_parts = [f"volume={volume:.3f}"]
-        if delay_ms > 0:
-            chain_parts.append(f"adelay={delay_ms}|{delay_ms}")
-        filters.append(f"[{index}:a]{','.join(chain_parts)}[a{index}]")
-        labels.append(f"[a{index}]")
-    filters.append(f"{''.join(labels)}amix=inputs={len(valid)}:duration=longest:normalize=0[mix]")
-    chain = f"[mix]volume={master_volume:.3f}"
-    if fade_in > 0:
-        chain += f",afade=t=in:d={fade_in:.2f}"
-    if fade_out > 0:
-        start = fade_out_start if fade_out_start is not None else 0.0
-        chain += f",afade=t=out:st={max(0.0, start):.2f}:d={fade_out:.2f}"
-    if total_seconds and total_seconds > 0:
-        chain += f",atrim=0:{total_seconds:.3f}"
-    filters.append(chain + "[out]")
-    command += ["-filter_complex", ";".join(filters), "-map", "[out]",
-                "-c:a", "aac", "-b:a", "320k", str(target)]
-    completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+
+    def _run_mix(*, use_duck: bool) -> subprocess.CompletedProcess:
+        command = [ffmpeg, "-nostdin", "-y", "-v", "error"]
+        for track in valid:
+            command += ["-i", str(track["path"])]
+        filters, labels = [], []
+        voice_labels, music_labels, other_labels = [], [], []
+        for index, track in enumerate(valid):
+            volume = max(0.0, min(2.0, float(track.get("volume", 1.0))))
+            delay_ms = max(0, int(round(float(track.get("start_seconds", 0.0) or 0.0) * 1000)))
+            chain_parts = [f"volume={volume:.3f}"]
+            if delay_ms > 0:
+                chain_parts.append(f"adelay={delay_ms}|{delay_ms}")
+            lbl = f"[a{index}]"
+            filters.append(f"[{index}:a]{','.join(chain_parts)}{lbl}")
+            labels.append(lbl)
+            kind = str(track.get("kind") or "").strip().lower()
+            if kind in ("voice", "dialogue"):
+                voice_labels.append(lbl)
+            elif kind == "music":
+                music_labels.append(lbl)
+            else:
+                other_labels.append(lbl)
+        if use_duck and voice_labels and music_labels:
+            if len(voice_labels) == 1:
+                filters.append(f"{voice_labels[0]}asplit=2[vkey][vmix]")
+            else:
+                filters.append(f"{''.join(voice_labels)}amix=inputs={len(voice_labels)}:duration=longest:normalize=0,asplit=2[vkey][vmix]")
+            if len(music_labels) == 1:
+                mus_in = music_labels[0]
+            else:
+                filters.append(f"{''.join(music_labels)}amix=inputs={len(music_labels)}:duration=longest:normalize=0[mbus]")
+                mus_in = "[mbus]"
+            filters.append(f"{mus_in}[vkey]sidechaincompress=threshold=0.03:ratio=6:attack=30:release=350[mduck]")
+            final_inputs = ["[mduck]", "[vmix]", *other_labels]
+            filters.append(f"{''.join(final_inputs)}amix=inputs={len(final_inputs)}:duration=longest:normalize=0[mix]")
+        elif len(labels) == 1:
+            filters.append(f"{labels[0]}acopy[mix]")
+        else:
+            filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0[mix]")
+        chain = f"[mix]volume={master_volume:.3f}"
+        if fade_in > 0:
+            chain += f",afade=t=in:d={fade_in:.2f}"
+        if fade_out > 0:
+            start = fade_out_start if fade_out_start is not None else 0.0
+            chain += f",afade=t=out:st={max(0.0, start):.2f}:d={fade_out:.2f}"
+        if total_seconds and total_seconds > 0:
+            chain += f",atrim=0:{total_seconds:.3f}"
+        filters.append(chain + "[out]")
+        command += ["-filter_complex", ";".join(filters), "-map", "[out]",
+                    "-c:a", "aac", "-b:a", "320k", str(target)]
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+
+    completed = _run_mix(use_duck=bool(duck_music))
+    if completed.returncode != 0 and duck_music:
+        completed = _run_mix(use_duck=False)
     if completed.returncode != 0:
         raise ValueError(f"Audio mix failed: {completed.stderr.strip()[:300]}")
     return target
@@ -193,8 +247,86 @@ MAX_FILTER_INPUTS = 48
 MAX_CONCAT_BATCH = 64
 
 
-def probe_stream_signature(ffmpeg: str, path: str | Path, timeout: int = 30) -> dict:
-    """Inspect video, audio, and timestamp metadata via ``ffmpeg -i`` (no ffprobe needed).
+def _parse_ratio(val: str) -> float:
+    if not val:
+        return 0.0
+    if "/" in val:
+        num, den = val.split("/", 1)
+        try:
+            d = float(den)
+            return float(num) / d if d else 0.0
+        except ValueError:
+            return 0.0
+    try:
+        return float(val)
+    except ValueError:
+        return 0.0
+
+
+def _probe_stream_ffprobe(ffprobe: str, p: Path, timeout: int = 30) -> dict | None:
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_format", "-show_streams", "-of", "json", str(p)],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        if proc.returncode != 0:
+            return None
+        data = json.loads(proc.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    vid = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if not vid:
+        return {"ok": False, "path": str(p), "reason": "missing_video_stream"}
+    try:
+        duration = float(fmt.get("duration") or vid.get("duration") or 0.0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    if duration <= 0.0:
+        return {"ok": False, "path": str(p), "reason": "non_positive_duration"}
+    try:
+        start_time = float(fmt.get("start_time") or vid.get("start_time") or 0.0)
+    except (TypeError, ValueError):
+        start_time = 0.0
+    width = int(vid.get("width") or 0)
+    height = int(vid.get("height") or 0)
+    pix_fmt = str(vid.get("pix_fmt") or "").lower()
+    fps = _parse_ratio(str(vid.get("avg_frame_rate") or vid.get("r_frame_rate") or ""))
+    if width <= 0 or height <= 0 or fps <= 0.0 or not pix_fmt:
+        return {"ok": False, "path": str(p), "reason": "incomplete_video_metadata"}
+    sar = str(vid.get("sample_aspect_ratio") or "1:1")
+    if sar in ("0:1", "N/A", ""):
+        sar = "1:1"
+    tb = str(vid.get("time_base") or "")
+    tbn = tb.split("/", 1)[1].lower() if "/" in tb else tb.lower()
+    aud = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    has_audio = aud is not None
+    a_codec = str(aud.get("codec_name") or "").lower() if aud else ""
+    sample_rate = int(aud.get("sample_rate") or 0) if aud else 0
+    channels = str(aud.get("channel_layout") or (f"{aud.get('channels')}ch" if aud.get("channels") else "")).lower() if aud else ""
+    return {
+        "ok": True,
+        "path": str(p),
+        "duration": round(duration, 4),
+        "start_time": round(start_time, 4),
+        "v_codec": str(vid.get("codec_name") or "").lower(),
+        "pix_fmt": pix_fmt,
+        "width": width,
+        "height": height,
+        "fps": round(fps, 3),
+        "sar": sar,
+        "tbn": tbn,
+        "has_audio": has_audio,
+        "a_codec": a_codec,
+        "sample_rate": sample_rate,
+        "channels": channels,
+    }
+
+
+def probe_stream_signature(ffmpeg: str, path: str | Path, timeout: int = 30, *,
+                           prefer_ffprobe: bool = True) -> dict:
+    """Inspect video, audio, and timestamp metadata (uses ``ffprobe`` if present, else ``ffmpeg -i``).
 
     Returns a normalized dict with ``ok=True`` only when essential video and
     timestamp fields were parsed unambiguously.
@@ -202,6 +334,12 @@ def probe_stream_signature(ffmpeg: str, path: str | Path, timeout: int = 30) -> 
     p = Path(path)
     if not p.is_file() or p.stat().st_size == 0:
         return {"ok": False, "path": str(p), "reason": "missing_or_empty"}
+    if prefer_ffprobe:
+        fp = _resolve_ffprobe(ffmpeg)
+        if fp:
+            parsed = _probe_stream_ffprobe(fp, p, timeout=timeout)
+            if parsed is not None:
+                return parsed
     try:
         proc = subprocess.run([ffmpeg, "-hide_banner", "-i", str(p)], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -268,6 +406,47 @@ def probe_stream_signature(ffmpeg: str, path: str | Path, timeout: int = 30) -> 
     }
 
 
+def probe_streams_parallel(
+    ffmpeg: str,
+    clips: list[str | Path],
+    *,
+    max_workers: int = 0,
+    timeout: int = 30,
+) -> list[dict]:
+    """Probe multiple clips concurrently, deduplicating identical file paths."""
+    if not clips:
+        return []
+    keys: list[str] = []
+    unique_paths: list[str | Path] = []
+    seen: set[str] = set()
+    for c in clips:
+        try:
+            k = str(Path(c).resolve())
+        except OSError:
+            k = str(c)
+        keys.append(k)
+        if k not in seen:
+            seen.add(k)
+            unique_paths.append(c)
+    if len(unique_paths) == 1:
+        sig = probe_stream_signature(ffmpeg, unique_paths[0], timeout=timeout)
+        return [dict(sig, path=str(c)) for c in clips]
+    workers = int(max_workers or 0)
+    if workers <= 0:
+        workers = min(8, max(2, os.cpu_count() or 2))
+    workers = min(workers, len(unique_paths))
+    by_key: dict[str, dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda p: probe_stream_signature(ffmpeg, p, timeout=timeout), unique_paths))
+    for p, sig in zip(unique_paths, results):
+        try:
+            k = str(Path(p).resolve())
+        except OSError:
+            k = str(p)
+        by_key[k] = sig
+    return [dict(by_key[k], path=str(c)) for k, c in zip(keys, clips)]
+
+
 def check_stream_copy_compatible(
     ffmpeg: str,
     clips: list[str | Path],
@@ -276,6 +455,8 @@ def check_stream_copy_compatible(
     target_height: int = 0,
     target_fps: int = 0,
     max_start_offset: float = 0.15,
+    signatures: list[dict] | None = None,
+    parallel: bool = True,
 ) -> dict:
     """Strictly verify video, audio, and timestamp compatibility before ``-c copy``.
 
@@ -283,7 +464,12 @@ def check_stream_copy_compatible(
     Safe-by-default: any unparseable stream, timestamp skew, or audio mismatch
     forces ``compatible=False`` so the caller falls back to clean re-encoding.
     """
-    sigs = [probe_stream_signature(ffmpeg, c) for c in clips]
+    if signatures is not None and len(signatures) == len(clips):
+        sigs = list(signatures)
+    elif parallel and len(clips) >= 2:
+        sigs = probe_streams_parallel(ffmpeg, clips)
+    else:
+        sigs = [probe_stream_signature(ffmpeg, c) for c in clips]
     reasons: list[str] = []
     if len(sigs) < 2:
         reasons.append("fewer_than_two_clips")
@@ -367,12 +553,39 @@ def _run_concat_list(ffmpeg: str, clips: list[str], out: Path, temps: list[Path]
         raise ValueError(f"Stream-copy concat failed: {(done.stderr or '').strip()[:400]}")
 
 
+def _mux_video_and_audio(ffmpeg: str, video_path: Path, audio_path: Path, output: Path, *,
+                         timeout: int = 1800) -> None:
+    """Mux a lossless video stream with a pre-mixed AAC audio file (fallback to AAC re-encode)."""
+    cmd_copy = [
+        ffmpeg, "-nostdin", "-y", "-v", "error",
+        "-i", str(video_path), "-i", str(audio_path),
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "copy", "-c:a", "copy", "-shortest",
+        "-movflags", "+faststart", str(output),
+    ]
+    done = subprocess.run(cmd_copy, capture_output=True, text=True, timeout=timeout)
+    if done.returncode == 0 and output.is_file() and output.stat().st_size > 0:
+        return
+    cmd_aac = [
+        ffmpeg, "-nostdin", "-y", "-v", "error",
+        "-i", str(video_path), "-i", str(audio_path),
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-shortest",
+        "-movflags", "+faststart", str(output),
+    ]
+    done = subprocess.run(cmd_aac, capture_output=True, text=True, timeout=timeout)
+    if done.returncode != 0:
+        raise ValueError(f"Audio/video mux failed: {(done.stderr or '').strip()[:300]}")
+
+
 def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] | None = None,
              subtitles: str | Path | None = None, credits_text: str = "",
              transition_seconds: float = 0.0, master_volume: float = 1.0,
              fade_in: float = 0.0, fade_out: float = 1.0,
              width: int = 0, height: int = 0, fps: int = 24, fit: str = "pad",
              allow_stream_copy: bool = True, batch_size: int = MAX_FILTER_INPUTS,
+             duck_music: bool = False, hardware: bool = True, quality_mode: str = "balanced",
+             parallel_probe: bool = True,
              timeout: int = 1800) -> dict:
     """Assemble clips (+ audio mix, transitions, subtitles, credits card) into one MP4."""
     output = Path(output)
@@ -382,10 +595,19 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
         raise ValueError("No rendered scene clips to assemble yet")
     ffmpeg = _ffmpeg()
 
+    # Probe all clips ONCE (in parallel) to resolve dimensions, durations & copy eligibility.
+    if parallel_probe and len(real_clips) >= 2:
+        sigs = probe_streams_parallel(ffmpeg, real_clips)
+    else:
+        sigs = [probe_stream_signature(ffmpeg, c) for c in real_clips]
+
     # Resolve target canvas size (explicit or from first clip, falling back to 1280x720)
     if width <= 0 or height <= 0:
-        probed = _probe_resolution(Path(real_clips[0]), ffmpeg)
-        width, height = probed if probed else (1280, 720)
+        if sigs and sigs[0].get("ok"):
+            width, height = int(sigs[0]["width"]), int(sigs[0]["height"])
+        else:
+            probed = _probe_resolution(Path(real_clips[0]), ffmpeg)
+            width, height = probed if probed else (1280, 720)
     # Ensure even dimensions for yuv420p
     width = max(16, int(width) - (int(width) % 2))
     height = max(16, int(height) - (int(height) % 2))
@@ -396,13 +618,16 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
     try:
         if credits_text and credits_text.strip():
             credits_mp4 = output.parent / f".{output.stem}-credits.mp4"
-            rendered = _render_credits_clip(ffmpeg, credits_text.strip(), credits_mp4, width, height, fps=fps)
+            rendered = _render_credits_clip(ffmpeg, credits_text.strip(), credits_mp4, width, height, fps=fps,
+                                            hardware=hardware, quality_mode=quality_mode)
             if rendered is not None:
                 temp_files.append(rendered)
                 real_clips.append(str(rendered))
+                sigs.append(probe_stream_signature(ffmpeg, rendered))
                 credits_rendered = True
 
-        durations = [_probe_duration(ffmpeg, clip) for clip in real_clips]
+        durations = [float(s["duration"]) if s.get("ok") else _probe_duration(ffmpeg, c)
+                     for s, c in zip(sigs, real_clips)]
         use_xfade = transition_seconds > 0 and len(real_clips) > 1
         eff_trans = min(float(transition_seconds), min(durations) * 0.4) if use_xfade else 0.0
         total_seconds = sum(durations) - (eff_trans * (len(real_clips) - 1) if use_xfade else 0.0)
@@ -417,28 +642,79 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
             shutil.copyfile(sub_path, sidecar_target)
             sub_sidecar = str(sidecar_target)
 
-        # Fast lossless stream-copy path when clips are strictly compatible
+        # Fast lossless video stream-copy path (works WITH or WITHOUT extra audio tracks!)
         stream_copied = False
         stream_copy_reasons: list[str] = []
-        has_extra_audio = bool([t for t in (audio_tracks or []) if t.get("path")])
-        if allow_stream_copy and len(real_clips) >= 2 and not use_xfade and not burn_subs and not has_extra_audio:
-            compat = check_stream_copy_compatible(
-                ffmpeg, real_clips, target_width=width, target_height=height, target_fps=fps,
+        valid_audio = [t for t in (audio_tracks or []) if t.get("path")]
+        has_extra_audio = bool(valid_audio)
+        if allow_stream_copy and not use_xfade and not burn_subs:
+            single_ok = (
+                len(real_clips) == 1
+                and has_extra_audio
+                and sigs[0].get("ok")
+                and (sigs[0]["width"], sigs[0]["height"]) == (width, height)
+                and abs(float(sigs[0]["fps"]) - float(fps)) <= 0.05
+                and -0.05 <= float(sigs[0].get("start_time", 0.0)) <= 0.15
+            )
+            compat = (
+                {"compatible": True, "reasons": [], "signatures": sigs}
+                if single_ok
+                else check_stream_copy_compatible(
+                    ffmpeg, real_clips, target_width=width, target_height=height, target_fps=fps,
+                    signatures=sigs,
+                )
             )
             if compat["compatible"]:
                 try:
-                    concat_stream_copy(ffmpeg, real_clips, output, batch_size=max(2, batch_size), timeout=timeout)
+                    if has_extra_audio:
+                        fade_out_start = max(0.0, total_seconds - fade_out) if fade_out > 0 else None
+                        mix_path = output.parent / f".{output.stem}-mix.m4a"
+                        if len(real_clips) == 1:
+                            vid_src = Path(real_clips[0])
+                            mixed = _mix_audio(
+                                audio_tracks or [], mix_path, master_volume=master_volume,
+                                fade_in=fade_in, fade_out=fade_out, fade_out_start=fade_out_start,
+                                total_seconds=total_seconds, duck_music=duck_music,
+                            )
+                        else:
+                            vid_src = output.parent / f".{output.stem}-vcopy.mp4"
+                            temp_files.append(vid_src)
+                            # Overlap lossless video concat with audio mix on 2 threads.
+                            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                                f_vid = pool.submit(
+                                    concat_stream_copy, ffmpeg, real_clips, vid_src,
+                                    batch_size=max(2, batch_size), timeout=timeout,
+                                )
+                                f_aud = pool.submit(
+                                    _mix_audio, audio_tracks or [], mix_path,
+                                    master_volume=master_volume, fade_in=fade_in, fade_out=fade_out,
+                                    fade_out_start=fade_out_start, total_seconds=total_seconds,
+                                    duck_music=duck_music,
+                                )
+                                f_vid.result()
+                                mixed = f_aud.result()
+                        if mixed:
+                            temp_files.append(mixed)
+                            _mux_video_and_audio(ffmpeg, vid_src, mixed, output, timeout=timeout)
+                        else:
+                            shutil.copyfile(vid_src, output)
+                    else:
+                        concat_stream_copy(ffmpeg, real_clips, output, batch_size=max(2, batch_size), timeout=timeout)
                     stream_copied = True
                     result = {
                         "output": str(output),
                         "clips": len(real_clips),
-                        "audio_tracks": 0,
+                        "audio_tracks": len(valid_audio),
                         "bytes": output.stat().st_size,
                         "total_seconds": round(total_seconds, 2),
                         "resolution": f"{width}x{height}",
                         "fps": fps,
                         "subtitles_burned": False,
                         "stream_copied": True,
+                        "video_stream_copied": True,
+                        "encoder": "copy",
+                        "hardware_accelerated": False,
+                        "duck_music": bool(duck_music and has_extra_audio),
                         "stream_copy_reasons": [],
                     }
                     if sub_sidecar:
@@ -465,7 +741,8 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
                 temp_files.append(chunk_out)
                 assemble(
                     chunk, chunk_out, width=width, height=height, fps=fps, fit=fit,
-                    allow_stream_copy=False, batch_size=bs, timeout=timeout,
+                    allow_stream_copy=False, batch_size=bs,
+                    hardware=hardware, quality_mode=quality_mode, timeout=timeout,
                 )
                 chunk_files.append(str(chunk_out))
             merged_video = output.parent / f".{output.stem}-merged.mp4" if has_extra_audio else output
@@ -477,28 +754,23 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
                 mix_path = output.parent / f".{output.stem}-mix.m4a"
                 mixed = _mix_audio(audio_tracks or [], mix_path, master_volume=master_volume,
                                    fade_in=fade_in, fade_out=fade_out, fade_out_start=fade_out_start,
-                                   total_seconds=total_seconds)
+                                   total_seconds=total_seconds, duck_music=duck_music)
                 if mixed:
                     temp_files.append(mixed)
-                    mux_cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", "-i", str(merged_video),
-                               "-i", str(mixed), "-map", "0:v", "-map", "1:a",
-                               "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-shortest",
-                               "-movflags", "+faststart", str(output)]
-                    done_mux = subprocess.run(mux_cmd, capture_output=True, text=True, timeout=timeout)
-                    if done_mux.returncode != 0:
-                        raise ValueError(f"Hierarchical mux failed: {(done_mux.stderr or '').strip()[:300]}")
+                    _mux_video_and_audio(ffmpeg, merged_video, mixed, output, timeout=timeout)
                 else:
                     shutil.copyfile(merged_video, output)
             result = {
                 "output": str(output),
                 "clips": len(real_clips),
-                "audio_tracks": len([t for t in (audio_tracks or []) if t.get("path")]),
+                "audio_tracks": len(valid_audio),
                 "bytes": output.stat().st_size,
                 "total_seconds": round(total_seconds, 2),
                 "resolution": f"{width}x{height}",
                 "fps": fps,
                 "subtitles_burned": False,
                 "stream_copied": False,
+                "video_stream_copied": False,
                 "hierarchical_chunks": len(chunk_files),
                 "stream_copy_reasons": stream_copy_reasons,
             }
@@ -544,23 +816,29 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
             mix_path = output.parent / f".{output.stem}-mix.m4a"
             mixed = _mix_audio(audio_tracks, mix_path,
                                master_volume=master_volume, fade_in=fade_in, fade_out=fade_out,
-                               fade_out_start=fade_out_start, total_seconds=total_seconds)
+                               fade_out_start=fade_out_start, total_seconds=total_seconds,
+                               duck_music=duck_music)
             if mixed:
                 temp_files.append(mixed)
                 inputs += ["-i", str(mixed)]
                 audio_index = len(real_clips)
 
-        command = [ffmpeg, "-nostdin", "-y", "-v", "error", *inputs,
-                   "-filter_complex", ";".join(filters), "-map", "[vout]"]
-        if mixed is not None:
-            command += ["-map", f"{audio_index}:a"]
-        command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                    "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-        if mixed is not None:
-            command += ["-c:a", "aac", "-b:a", "320k", "-shortest"]
-        command.append(str(output))
+        def _build_reencode(v_args: list[str], fc_str: str) -> list[str]:
+            cmd = [ffmpeg, "-nostdin", "-y", "-v", "error", *inputs,
+                   "-filter_complex", fc_str, "-map", "[vout]"]
+            if mixed is not None:
+                cmd += ["-map", f"{audio_index}:a"]
+            cmd += [*v_args, "-movflags", "+faststart"]
+            if mixed is not None:
+                cmd += ["-c:a", "copy", "-shortest"]
+            cmd.append(str(output))
+            return cmd
 
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        fc_now = ";".join(filters)
+        completed, enc_name, is_hw = run_with_encoder_fallback(
+            ffmpeg, lambda va: _build_reencode(va, fc_now),
+            quality_mode=quality_mode, fast_preset=True, crf=18, hardware=hardware, timeout=timeout,
+        )
         # If libass burned subtitles failed (e.g. font/path edge case), retry without burn + keep sidecar.
         if completed.returncode != 0 and burn_subs and sub_path is not None:
             sidecar_target = output.with_suffix(".srt")
@@ -568,22 +846,28 @@ def assemble(clips: list[str], output: str | Path, *, audio_tracks: list[dict] |
             sub_sidecar = str(sidecar_target)
             burn_subs = False
             filters[-1] = f"{current}format=yuv420p[vout]"
-            fc_idx = command.index("-filter_complex") + 1
-            command[fc_idx] = ";".join(filters)
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+            fc_now = ";".join(filters)
+            completed, enc_name, is_hw = run_with_encoder_fallback(
+                ffmpeg, lambda va: _build_reencode(va, fc_now),
+                quality_mode=quality_mode, fast_preset=True, crf=18, hardware=hardware, timeout=timeout,
+            )
         if completed.returncode != 0:
             raise ValueError(f"Montage failed: {completed.stderr.strip()[:400]}")
 
         result = {
             "output": str(output),
             "clips": len(real_clips),
-            "audio_tracks": len([t for t in (audio_tracks or []) if t.get("path")]),
+            "audio_tracks": len(valid_audio),
             "bytes": output.stat().st_size,
             "total_seconds": round(total_seconds, 2),
             "resolution": f"{width}x{height}",
             "fps": fps,
             "subtitles_burned": burn_subs,
             "stream_copied": stream_copied,
+            "video_stream_copied": stream_copied,
+            "encoder": enc_name,
+            "hardware_accelerated": is_hw,
+            "duck_music": bool(duck_music and has_extra_audio),
             "stream_copy_reasons": stream_copy_reasons,
         }
         if sub_sidecar:

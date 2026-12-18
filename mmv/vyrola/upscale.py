@@ -57,13 +57,20 @@ def export_matrix() -> dict:
             {"id": "fill", "label_fr": "Remplissage (étirement exact)", "label_en": "Fill (exact stretch)"},
         ],
         "upscalers": detect_upscalers(),
+        "hardware_encoders": vy_export.detect_hardware_encoders(),
     }
 
 
 def batch_export(source: str | Path, output_dir: str | Path, specs: list[dict], *,
                  fast_preset: bool = False, dry_run: bool = False,
+                 single_pass: bool = True, hardware: bool = True,
+                 quality_mode: str = "balanced",
                  watermark_config: dict | None = None) -> dict:
-    """Export one master video into several aspect/quality/fit deliverables."""
+    """Export one master video into several aspect/quality/fit deliverables.
+
+    When ``single_pass=True`` and at least 2 specs are given, decodes the master
+    video ONCE via FFmpeg ``split`` to save decode/I/O overhead.
+    """
     src = Path(source)
     if not src.is_file():
         raise ValueError("Source video not found")
@@ -73,6 +80,17 @@ def batch_export(source: str | Path, output_dir: str | Path, specs: list[dict], 
         raise ValueError("Maximum 12 exports per batch")
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if single_pass and len(specs) >= 2:
+        bundle = vy_export.export_multiformat_single_pass(
+            src, out_dir, specs,
+            fast_preset=fast_preset, hardware=hardware, quality_mode=quality_mode,
+            watermark_config=watermark_config, dry_run=dry_run,
+        )
+        for res in bundle["outputs"]:
+            name = Path(res["output"]).name
+            res["output"] = name
+            res["download_url"] = f"/api/vyrola/exports/{name}?download=true"
+        return bundle
     outputs: list[dict] = []
     for spec in specs:
         aspect = str(spec.get("aspect", "16:9"))
@@ -83,9 +101,10 @@ def batch_export(source: str | Path, output_dir: str | Path, specs: list[dict], 
         target = out_dir / f"{src.stem}-{aspect.replace(':', 'x')}-{quality}-{fit}.mp4"
         res = vy_export.export_clip(src, target, aspect, quality, fit=fit, fps=fps,
                                     mute=mute, fast_preset=fast_preset,
+                                    hardware=hardware, quality_mode=quality_mode,
                                     watermark_config=watermark_config, dry_run=dry_run)
         name = Path(res["output"]).name
         res["output"] = name
         res["download_url"] = f"/api/vyrola/exports/{name}?download=true"
         outputs.append(res)
-    return {"count": len(outputs), "outputs": outputs}
+    return {"count": len(outputs), "single_pass": False, "outputs": outputs}

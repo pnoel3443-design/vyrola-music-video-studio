@@ -10,11 +10,16 @@ requires a real engine (WanGP / Phosphene / ComfyUI) on the user's machine.
 """
 from __future__ import annotations
 
+import concurrent.futures
+import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
+from typing import Callable
 
+from ..export import run_with_encoder_fallback
 from .base import EngineStatus, GenerationRequest, GenerationResult, VideoEngine
 
 MOTIONS = {
@@ -164,6 +169,7 @@ class FFmpegMotionEngine(VideoEngine):
 
     def render_clip(self, image: str | Path, output: str | Path, *, seconds: float = 5.0,
                     motion: str = "drift", fps: int = 24, width: int = 1280, height: int = 720,
+                    hardware: bool = True, quality_mode: str = "balanced", threads: int = 0,
                     timeout: int = 600) -> dict:
         """Render one camera-animated clip from one still image. Real FFmpeg run."""
         image, output = Path(image), Path(output)
@@ -184,23 +190,86 @@ class FFmpegMotionEngine(VideoEngine):
                  f"crop={sw}:{sh},")
         vf = f"{scale}{zoompan},setsar=1,format=yuv420p"
         started = time.time()
-        command = [_ffmpeg(), "-nostdin", "-y", "-v", "error",
-                   "-i", str(image), "-vf", vf,
-                   "-frames:v", str(frames), "-t", f"{seconds:.3f}",
-                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                   "-pix_fmt", "yuv420p", str(output)]
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        ffmpeg = _ffmpeg()
+        t_args = ["-threads", str(int(threads))] if threads and int(threads) > 0 else []
+
+        def _build(v_args: list[str]) -> list[str]:
+            return [ffmpeg, "-nostdin", "-y", "-v", "error", *t_args,
+                    "-i", str(image), "-vf", vf,
+                    "-frames:v", str(frames), "-t", f"{seconds:.3f}",
+                    *v_args, "-movflags", "+faststart", str(output)]
+
+        completed, enc_name, is_hw = run_with_encoder_fallback(
+            ffmpeg, _build, quality_mode=quality_mode, fast_preset=True,
+            crf=18, hardware=hardware, timeout=timeout,
+        )
         if completed.returncode != 0:
             raise ValueError(f"FFmpeg camera-animation failed: {completed.stderr.strip()[:300]}")
         elapsed = max(time.time() - started, 1e-3)
         return {"output": str(output), "seconds": seconds, "motion": motion,
                 "motion_kind": "camera_animation",
+                "is_ai_video": False,
+                "encoder": enc_name,
+                "hardware_accelerated": is_hw,
                 "camera_label_en": CAMERA_LABELS[motion]["en"],
                 "camera_label_fr": CAMERA_LABELS[motion]["fr"],
                 "render_seconds": round(elapsed, 2),
                 "fps": fps, "resolution": f"{width}x{height}",
                 "measured": {"render_seconds": round(elapsed, 2),
                              "render_fps": round(frames / elapsed, 1)}}
+
+    def render_clips_parallel(
+        self,
+        items: list[dict],
+        *,
+        max_workers: int = 0,
+        hardware: bool = True,
+        quality_mode: str = "balanced",
+        on_done: Callable[[int, dict], None] | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> list[dict]:
+        """Render multiple still-image camera-motion clips concurrently across CPU cores.
+
+        Never touches AI GPU slots; always labels outputs ``is_ai_video=False``.
+        Each item expects ``image`` and ``output`` plus optional ``seconds``,
+        ``motion``, ``fps``, ``width``, ``height``, ``scene_index``.
+        """
+        if not items:
+            return []
+        cpus = os.cpu_count() or 2
+        workers = int(max_workers or 0)
+        if workers <= 0:
+            # zoompan is single-threaded, so up to 1 worker per core (capped at 6) saturates CPU cleanly.
+            workers = min(6, max(1, cpus))
+        workers = min(workers, len(items), max(1, cpus))
+        per_threads = max(1, cpus // workers) if workers > 1 else 0
+        results: list[dict | None] = [None] * len(items)
+
+        def _one(pos: int, item: dict) -> tuple[int, dict]:
+            if stop_event is not None and stop_event.is_set():
+                return pos, {"ok": False, "cancelled": True, "scene_index": item.get("scene_index", pos)}
+            res = self.render_clip(
+                item["image"], item["output"],
+                seconds=float(item.get("seconds", 4.0) or 4.0),
+                motion=str(item.get("motion", "drift") or "drift"),
+                fps=int(item.get("fps", 24) or 24),
+                width=int(item.get("width", 1280) or 1280),
+                height=int(item.get("height", 720) or 720),
+                hardware=hardware, quality_mode=quality_mode,
+                threads=per_threads,
+            )
+            res["ok"] = True
+            res["scene_index"] = item.get("scene_index", pos)
+            return pos, res
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_one, i, it) for i, it in enumerate(items)]
+            for fut in concurrent.futures.as_completed(futs):
+                pos, res = fut.result()
+                results[pos] = res
+                if on_done is not None and res.get("ok"):
+                    on_done(pos, res)
+        return [r or {"ok": False} for r in results]
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         if not request.start_image:
@@ -229,7 +298,8 @@ class FFmpegMotionEngine(VideoEngine):
         try:
             data = self.render_clip(request.start_image, request.output or "clip.mp4",
                                     seconds=request.seconds, motion=request.motion or "drift",
-                                    fps=request.fps, width=width, height=height)
+                                    fps=request.fps, width=width, height=height,
+                                    quality_mode=request.mode or "balanced")
         except ValueError as exc:
             return GenerationResult(ok=False, engine=self.name,
                                     message_en=str(exc), message_fr=str(exc))
