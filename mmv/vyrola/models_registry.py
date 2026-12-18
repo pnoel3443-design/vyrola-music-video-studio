@@ -547,3 +547,148 @@ def confirm_download(home: Path, model_id: str, confirmed: bool) -> dict:
         "next_en": "Run the displayed install command (or the engine's own downloader) — supports resume via `hf download`.",
         "next_fr": "Exécutez la commande affichée (ou le téléchargeur du moteur) — reprise automatique via `hf download`.",
     }
+
+
+# ---------------------------------------------------------------------------
+# LoRA Style Registry (Chantier 2 — prep only, ZERO auto-download/training)
+# ---------------------------------------------------------------------------
+LORA_REGISTRY: list[dict] = [
+    {
+        "id": "vyrola_showroom_wan21_1_3b",
+        "name_fr": "Style Vyrola — Showroom Auto Luxe (Wan 2.1 1.3B)",
+        "name_en": "Vyrola Style — Luxury Car Showroom (Wan 2.1 1.3B)",
+        "pilot": True,
+        "base_model": "Wan2.1-T2V-1.3B",
+        "architecture": "wan21",
+        "format": "safetensors",
+        "filename": "vyrola_showroom_wan21_1_3b.safetensors",
+        "trigger_word": "VYR_SHOWROOM_LUX",
+        "default_strength": 0.70,
+        "min_strength": 0.0,
+        "max_strength": 1.0,
+        "license": "Propriétaire utilisateur (poids entraînés sur vos clips) · base Apache-2.0",
+        "commercial_status": "ok",
+        "compatible_engines": ["fastwan", "wangp", "sd_cpp"],
+        "incompatible_engines": ["fastmetal", "ffmpeg_motion"],
+        "distilled_turbo_compatible": False,
+        "platforms": {
+            "windows_nvidia": "not_trained",
+            "linux_nvidia": "not_trained",
+            "mac_apple_silicon_mlx": "unsupported_qad_use_sdcpp_or_cloud",
+        },
+        "badge_fr": "NVIDIA uniquement · PREMIUM (non compatible FastMetal QAD distillé)",
+        "badge_en": "NVIDIA only · PREMIUM (incompatible with distilled FastMetal QAD)",
+        "trainer": "kohya-ss/musubi-tuner (v0.3.6, Apache-2.0)",
+        "note_fr": "Un LoRA Wan 2.1 n'est PAS compatible avec Wan 2.2. Placez le .safetensors dans ~/.vyrola/loras/ après entraînement.",
+    },
+    {
+        "id": "vyrola_showroom_wan22_5b",
+        "name_fr": "Style Vyrola — Showroom Auto Luxe (Wan 2.2 TI2V-5B)",
+        "name_en": "Vyrola Style — Luxury Car Showroom (Wan 2.2 TI2V-5B)",
+        "pilot": True,
+        "base_model": "Wan2.2-TI2V-5B",
+        "architecture": "wan22_5b",
+        "format": "safetensors",
+        "filename": "vyrola_showroom_wan22_5b.safetensors",
+        "trigger_word": "VYR_SHOWROOM_LUX",
+        "default_strength": 0.65,
+        "min_strength": 0.0,
+        "max_strength": 1.0,
+        "license": "Propriétaire utilisateur (poids entraînés sur vos clips) · base Apache-2.0",
+        "commercial_status": "ok",
+        "compatible_engines": ["sd_cpp", "fastwan", "wangp"],
+        "incompatible_engines": ["fastmetal", "ffmpeg_motion"],
+        "distilled_turbo_compatible": False,
+        "platforms": {
+            "windows_nvidia": "not_trained",
+            "linux_nvidia": "not_trained",
+            "mac_apple_silicon_mlx": "sd_cpp_experimental_untested",
+        },
+        "badge_fr": "PREMIUM uniquement · Wan 2.2 5B (à entraîner via ai-toolkit / DiffSynth-Studio)",
+        "badge_en": "PREMIUM only · Wan 2.2 5B (train via ai-toolkit / DiffSynth-Studio)",
+        "trainer": "ostris/ai-toolkit (MIT) ou modelscope/DiffSynth-Studio (Apache-2.0)",
+        "note_fr": "musubi-tuner v0.3.6 ne supporte pas TI2V-5B ; utilisez config_wan22_5b_aitoolkit.yaml. Pour Mac, tester via sd.cpp (non testé) ou fusion+quantification.",
+    },
+]
+
+
+def apply_lora_trigger(prompt: str, trigger_word: str, *, position: str = "prefix") -> str:
+    """Insert ``trigger_word`` into ``prompt`` idempotently (no duplicate)."""
+    text = (prompt or "").strip()
+    trig = (trigger_word or "").strip()
+    if not trig:
+        return text
+    if trig.lower() in text.lower():
+        return text
+    if position == "suffix":
+        return f"{text}, {trig}" if text else trig
+    return f"{trig}, {text}" if text else trig
+
+
+def resolve_lora_for_engine(
+    home: Path | None,
+    lora_id: str,
+    *,
+    engine: str = "",
+    mode: str = "auto",
+    strength: float | None = None,
+    prompt: str = "",
+) -> dict:
+    """Check LoRA compatibility with ``engine``/``mode`` and resolve its local file path."""
+    lid = (lora_id or "").strip()
+    if not lid or lid.lower() in ("none", "off"):
+        return {"enabled": False, "compatible": True, "prompt": prompt, "reason_fr": "Aucun LoRA actif."}
+    entry = next((x for x in LORA_REGISTRY if x["id"] == lid), None)
+    if not entry:
+        return {"enabled": False, "compatible": False, "prompt": prompt, "reason_fr": f"LoRA inconnu : {lid}."}
+    eng = (engine or "").strip().lower()
+    m = (mode or "auto").strip().lower()
+    if eng and eng in entry.get("incompatible_engines", []):
+        return {
+            "enabled": False, "compatible": False, "entry": entry, "prompt": prompt,
+            "reason_fr": f"Incompatible avec le moteur « {eng} » (poids quantifiés/distillés). Utilisez sd_cpp, fastwan ou wangp, ou fusionnez le LoRA hors ligne.",
+        }
+    if eng and entry.get("compatible_engines") and eng not in entry["compatible_engines"] and eng != "auto":
+        return {
+            "enabled": False, "compatible": False, "entry": entry, "prompt": prompt,
+            "reason_fr": f"Moteur « {eng} » non listé comme compatible pour {entry['base_model']}.",
+        }
+    if m in ("turbo", "express") and not entry.get("distilled_turbo_compatible", False):
+        return {
+            "enabled": False, "compatible": False, "entry": entry, "prompt": prompt,
+            "reason_fr": "Incompatible avec le profil TURBO (distillé/quantifié). Passez en mode PREMIUM ou désactivez le LoRA.",
+        }
+    val = float(entry["default_strength"] if strength is None else strength)
+    val = max(float(entry.get("min_strength", 0.0)), min(float(entry.get("max_strength", 1.0)), val))
+    if val <= 0.0:
+        return {"enabled": False, "compatible": True, "entry": entry, "strength": 0.0, "prompt": prompt,
+                "reason_fr": "Force à 0 : LoRA désactivé."}
+    lora_file = (Path(home) / "vyrola" / "loras" / entry["filename"]) if home else None
+    installed = bool(lora_file and lora_file.is_file() and lora_file.stat().st_size > 1024)
+    return {
+        "enabled": installed, "compatible": True, "installed": installed,
+        "entry": entry, "strength": round(val, 2),
+        "trigger_word": entry["trigger_word"],
+        "path": str(lora_file) if installed else "",
+        "prompt": apply_lora_trigger(prompt, entry["trigger_word"]),
+        "reason_fr": "Prêt." if installed else f"Fichier absent ({entry['filename']}). Entraînez ou copiez le .safetensors dans le dossier loras/.",
+    }
+
+
+def list_loras(home: Path, *, engine: str = "", mode: str = "auto") -> dict:
+    """List registered LoRAs with local install status and compatibility for ``engine``/``mode``."""
+    lora_dir = Path(home) / "vyrola" / "loras"
+    items = []
+    for entry in LORA_REGISTRY:
+        res = resolve_lora_for_engine(home, entry["id"], engine=engine, mode=mode)
+        row = dict(entry)
+        row["installed"] = bool(res.get("installed", False))
+        row["compatible"] = bool(res.get("compatible", False))
+        row["reason_fr"] = res.get("reason_fr", "")
+        row["expected_path"] = str(lora_dir / entry["filename"])
+        items.append(row)
+    return {
+        "loras": items,
+        "lora_dir": str(lora_dir),
+        "policy_fr": "Désactivé par défaut. Aucun téléchargement ni entraînement automatique. Vos clips restent 100 % locaux.",
+    }

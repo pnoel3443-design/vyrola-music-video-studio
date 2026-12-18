@@ -368,5 +368,8 @@
   "speed.off": "Desactivado (predeterminado)",
   "speed.segment_on": "Activada (segmentos 2–3 s)",
   "speed.reduced_fps": "FPS reducidos + RIFE",
-  "speed.where_time": "En qué se va el tiempo"
+  "speed.where_time": "En qué se va el tiempo",
+  "lora.title": "Estilo Vyrola (LoRA · opcional)",
+  "lora.subtitle": "Desactivado por defecto. Sin descargas ni entrenamiento automáticos.",
+  "lora.strength": "Intensidad del estilo"
 }

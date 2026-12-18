@@ -368,5 +368,8 @@
   "speed.off": "Aus (Standard)",
   "speed.segment_on": "Aktiviert (2–3 s Segmente)",
   "speed.reduced_fps": "Reduzierte FPS + RIFE",
-  "speed.where_time": "Wohin die Zeit geht"
+  "speed.where_time": "Wohin die Zeit geht",
+  "lora.title": "Vyrola-Stil (LoRA · optional)",
+  "lora.subtitle": "Standardmäßig aus. Kein automatischer Download oder Training.",
+  "lora.strength": "Stilstärke"
 }

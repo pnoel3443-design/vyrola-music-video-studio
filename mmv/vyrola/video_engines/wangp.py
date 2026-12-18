@@ -158,14 +158,22 @@ class WanGPEngine(VideoEngine):
             status = self.detect()
             return GenerationResult(ok=False, engine=self.name,
                                     message_en=status.detail_en, message_fr=status.detail_fr)
+        settings = {
+            "prompt": request.prompt,
+            "duration_seconds": request.seconds,
+            "force_fps": request.fps,
+            "seed": request.seed or None,
+        }
+        opts = dict(request.engine_options or {})
+        lora_path = str(opts.get("lora_path") or "").strip()
+        if lora_path and Path(lora_path).is_file():
+            lora_w = max(0.0, min(1.5, float(opts.get("lora_strength", 0.7))))
+            if lora_w > 0.0:
+                settings["activated_loras"] = [Path(lora_path).name]
+                settings["loras_multipliers"] = f"{lora_w:.2f}"
         payload = {
             "action": "generate",
-            "settings": {
-                "prompt": request.prompt,
-                "duration_seconds": request.seconds,
-                "force_fps": request.fps,
-                "seed": request.seed or None,
-            },
+            "settings": settings,
             "start_image": request.start_image,
             "end_image": request.end_image,
             "output": request.output,

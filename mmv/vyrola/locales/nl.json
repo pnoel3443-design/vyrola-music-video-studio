@@ -368,5 +368,8 @@
   "speed.off": "Uit (standaard)",
   "speed.segment_on": "Ingeschakeld (segmenten 2–3 s)",
   "speed.reduced_fps": "Lagere FPS + RIFE",
-  "speed.where_time": "Waar de tijd blijft"
+  "speed.where_time": "Waar de tijd blijft",
+  "lora.title": "Vyrola-stijl (LoRA · optioneel)",
+  "lora.subtitle": "Standaard uit. Geen automatische downloads of training.",
+  "lora.strength": "Stijlsterkte"
 }

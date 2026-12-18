@@ -368,5 +368,8 @@
   "speed.off": "Off (default)",
   "speed.segment_on": "Enabled (2–3 s segments)",
   "speed.reduced_fps": "Reduced FPS + RIFE",
-  "speed.where_time": "Where the time goes"
+  "speed.where_time": "Where the time goes",
+  "lora.title": "Vyrola Style (LoRA · optional)",
+  "lora.subtitle": "Off by default. No automatic downloads or training.",
+  "lora.strength": "Style strength"
 }

@@ -368,5 +368,8 @@
   "speed.off": "متوقف (افتراضي)",
   "speed.segment_on": "مفعّل (مقاطع 2–3 ث)",
   "speed.reduced_fps": "معدل إطارات منخفض + RIFE",
-  "speed.where_time": "أين يذهب الوقت"
+  "speed.where_time": "أين يذهب الوقت",
+  "lora.title": "نمط Vyrola (LoRA · اختياري)",
+  "lora.subtitle": "متوقف افتراضيًا. لا تنزيلات ولا تدريب تلقائي.",
+  "lora.strength": "قوة النمط"
 }

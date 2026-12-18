@@ -691,6 +691,12 @@ def plan_fastmetal_run(
         "compile_only_multi_scene": compile_only_multi,
         "scene_count": scene_count,
         "swap_warning": bool(swap_used_mb >= 2048.0),
+        "lora_supported": False,
+        "lora_warning": (
+            "FastMetal-QAD (MLX quantifié/distillé) ne charge pas de LoRA directement. "
+            "Utilisez sd_cpp, fastwan ou wangp (ou fusionnez le LoRA hors ligne)."
+            if (opts.get("lora_path") or opts.get("lora_id")) else ""
+        ),
         "decode_backend": decode_backend,
         "taew_super_path": taew_super_path,
         "fast_spatial": bool(opts.get("fast_spatial") is True),

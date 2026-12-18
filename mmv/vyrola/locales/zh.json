@@ -368,5 +368,8 @@
   "speed.off": "关闭（默认）",
   "speed.segment_on": "已启用（2–3 秒片段）",
   "speed.reduced_fps": "降低帧率 + RIFE",
-  "speed.where_time": "耗时分布"
+  "speed.where_time": "耗时分布",
+  "lora.title": "Vyrola 风格（LoRA · 可选）",
+  "lora.subtitle": "默认关闭。不会自动下载或训练。",
+  "lora.strength": "风格强度"
 }

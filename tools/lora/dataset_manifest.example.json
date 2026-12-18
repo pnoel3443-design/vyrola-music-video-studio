@@ -1,0 +1,15 @@
+{
+  "dataset_name": "vyrola_showroom_luxury_car_pilot",
+  "trigger_word": "VYR_SHOWROOM_LUX",
+  "clips": [
+    {
+      "file": "clip_001.mp4",
+      "source": "Tournage interne studio",
+      "author": "Nom du réalisateur / cadreur",
+      "DROITS": "Cession intégrale entraînement IA & exploitation commerciale signée",
+      "license": "Propriétaire / autorisé",
+      "date": "2026-12-17",
+      "notes": "Plan large travellé, aucune marque tierce ni plaque lisible"
+    }
+  ]
+}

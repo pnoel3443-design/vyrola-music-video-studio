@@ -368,5 +368,8 @@
   "speed.off": "꺼짐(기본값)",
   "speed.segment_on": "활성화(2–3초 구간)",
   "speed.reduced_fps": "저 FPS + RIFE",
-  "speed.where_time": "시간 소요 내역"
+  "speed.where_time": "시간 소요 내역",
+  "lora.title": "Vyrola 스타일 (LoRA · 선택)",
+  "lora.subtitle": "기본 꺼짐. 자동 다운로드나 학습을 하지 않습니다.",
+  "lora.strength": "스타일 강도"
 }

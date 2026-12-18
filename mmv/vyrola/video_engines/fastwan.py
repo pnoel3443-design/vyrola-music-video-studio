@@ -451,6 +451,12 @@ class FastWanEngine(VideoEngine):
             cmd += ["--image-path", str(Path(request.start_image).resolve())]
         if taehv_path and Path(taehv_path).is_file():
             cmd += ["--taehv-checkpoint", str(Path(taehv_path).resolve())]
+        opts = dict(request.engine_options or {})
+        lora_path = str(opts.get("lora_path") or "").strip()
+        if lora_path and Path(lora_path).is_file():
+            lora_w = max(0.0, min(1.5, float(opts.get("lora_strength", 0.7))))
+            if lora_w > 0.0:
+                cmd += ["--lora-path", str(Path(lora_path).resolve()), "--lora-strength", f"{lora_w:.2f}"]
 
         env = dict(os.environ)
         if model_path and Path(model_path).is_dir():

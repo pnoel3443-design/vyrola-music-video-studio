@@ -685,6 +685,19 @@ class SdCppEngine(VideoEngine):
         if request.seed:
             cmd += ["-s", str(int(request.seed))]
 
+        lora_path = str(opts.get("lora_path") or "").strip()
+        if lora_path:
+            lp = Path(lora_path)
+            if lp.is_file():
+                lora_w = max(0.0, min(1.5, float(opts.get("lora_strength", 0.7))))
+                if lora_w > 0.0:
+                    cmd += ["--lora-model-dir", str(lp.parent)]
+                    tag = f"<lora:{lp.stem}:{lora_w:.2f}>"
+                    if "-p" in cmd:
+                        pi = cmd.index("-p") + 1
+                        if tag not in cmd[pi]:
+                            cmd[pi] = f"{tag} {cmd[pi]}"
+
         compact = (0 < ram_gb < 24.0) or (0 < vram_gb < 20.0)
         if opts.get("offload_to_cpu", compact):
             cmd.append("--offload-to-cpu")

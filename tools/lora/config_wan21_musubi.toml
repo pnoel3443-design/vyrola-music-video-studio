@@ -1,0 +1,39 @@
+# Configuration conservatrice LoRA — Wan 2.1 T2V-1.3B via kohya-ss/musubi-tuner (v0.3.6)
+# Licence musubi-tuner (dossier wan/) : Apache-2.0. Licence Wan 2.1 : Apache-2.0.
+# IMPORTANT : un LoRA entraîné sur Wan 2.1 ne fonctionne PAS sur Wan 2.2 (architecture différente).
+# IMPORTANT : musubi-tuner v0.3.6 ne supporte PAS Wan 2.2 TI2V-5B (voir config_wan22_5b_aitoolkit.yaml).
+
+task = "t2v-1.3B"
+dit = "/workspace/models/wan21/wan2.1_t2v_1.3B_bf16.safetensors"
+vae = "/workspace/models/wan21/Wan2.1_VAE.pth"
+t5 = "/workspace/models/wan21/models_t5_umt5-xxl-enc-bf16.pth"
+
+# Dataset préparé localement avec tools/lora/prepare_dataset.py (832x480 @ 16fps, 49 frames ≈ 3s)
+dataset_config = "/workspace/dataset/dataset.toml"
+output_name = "vyrola_showroom_wan21_1_3b"
+save_precision = "bf16"
+save_model_as = "safetensors"
+
+# Hyperparamètres conservateurs (évite le sur-apprentissage sur 30-200 clips)
+network_module = "networks.lora_wan"
+network_dim = 16           # Rang LoRA modéré (style sans mémoriser un seul véhicule)
+network_alpha = 16         # Ratio alpha/dim = 1.0
+optimizer_type = "AdamW8bit"
+learning_rate = 1e-4       # Taux prudent ; baisser à 5e-5 si artefacts
+lr_scheduler = "cosine_with_restarts"
+lr_warmup_steps = 50
+max_train_epochs = 16      # Utiliser 2 epochs en mode ESSAI COURT (--mode short-test)
+save_every_n_epochs = 2    # Checkpoints périodiques pour choisir le meilleur point
+
+# Économie VRAM (24 Go confortable ; 16 Go possible avec blocks_to_swap)
+mixed_precision = "bf16"
+fp8_base = true
+gradient_checkpointing = true
+blocks_to_swap = 8
+timestep_sampling = "shift"
+discrete_flow_shift = 3.0
+seed = 42
+
+# Échantillons périodiques (vérifier visuellement avant de poursuivre)
+sample_every_n_epochs = 2
+sample_prompts = "/workspace/dataset/sample_prompts.txt"

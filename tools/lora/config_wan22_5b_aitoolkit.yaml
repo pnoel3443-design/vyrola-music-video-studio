@@ -1,0 +1,49 @@
+# Configuration conservatrice LoRA — Wan 2.2 TI2V-5B via ostris/ai-toolkit (MIT)
+# Alternative Apache-2.0 : modelscope/DiffSynth-Studio.
+# Rappel : kohya-ss/musubi-tuner v0.3.6 ne supporte pas Wan 2.2 TI2V-5B.
+# VRAM recommandée : 24 Go minimum (RTX 4090 / A40 / L40S / A100 sur RunPod).
+
+job: extension
+config:
+  name: vyrola_showroom_wan22_5b
+  process:
+    - type: sd_trainer
+      training_folder: /workspace/lora-outputs
+      device: cuda:0
+      trigger_word: VYR_SHOWROOM_LUX
+      network:
+        type: lora
+        linear: 16          # Rang conservateur pour style (16 ou 32 max)
+        linear_alpha: 16
+      save:
+        dtype: bf16
+        save_every: 250     # Checkpoint régulier
+        max_step_saves_to_keep: 6
+      datasets:
+        - folder_path: /workspace/dataset/clips
+          caption_ext: txt
+          caption_dropout_rate: 0.05
+          resolution: [832, 480]
+          num_frames: 49    # 4n+1 ≈ 2 s @ 24 fps ou 3 s @ 16 fps
+      train:
+        batch_size: 1
+        gradient_accumulation_steps: 4
+        steps: 1500         # ESSAI COURT : 150 steps (~25 min) avant de lancer 1500
+        gradient_checkpointing: true
+        optimizer: adamw8bit
+        lr: 1.0e-4
+        dtype: bf16
+        quantize: true      # FP8/QFloat8 pour tenir en 24 Go VRAM
+      model:
+        name_or_path: Wan-AI/Wan2.2-TI2V-5B-Diffusers
+        arch: wan22_5b
+        quantize: true
+      sample:
+        sample_every: 250
+        width: 832
+        height: 480
+        num_frames: 49
+        seed: 42
+        prompts:
+          - "VYR_SHOWROOM_LUX, silver sports coupe in a white marble showroom, slow push-in"
+          - "VYR_SHOWROOM_LUX, coastal mountain road at golden hour, aerial follow shot"

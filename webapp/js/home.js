@@ -3041,12 +3041,63 @@ function openModal(kind, opts = {}) {
             <div class="nx-scene-btns"><button type="button" data-pick-style="${s.id}">Appliquer</button></div>
           </div>`).join("")}</div>
         </div>
+        <div class="nx-wizard-step" id="nx-lora-style-box">
+          <h4 data-ui="lora.title">Style Vyrola (LoRA · optionnel)</h4>
+          <p class="nx-muted" style="font-size:12px" data-ui="lora.subtitle">Désactivé par défaut. Aucun téléchargement ni entraînement automatique. Le mot-clé déclencheur est ajouté automatiquement au prompt.</p>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">
+            <select id="nx-lora-select" style="min-width:240px"><option value="">Aucun (désactivé)</option></select>
+            <label style="font-size:12px"><span data-ui="lora.strength">Force</span> : <b id="nx-lora-strength-val">0.70</b>
+              <input type="range" id="nx-lora-strength" min="0" max="1" step="0.05" value="0.70" disabled>
+            </label>
+          </div>
+          <p class="nx-muted" id="nx-lora-status" style="font-size:11.5px;margin-top:6px"></p>
+        </div>
         <p><button type="button" class="nx-media-btn" id="nx-t-models">Voir les modèles IA locaux</button></p>`);
       modal.querySelector("#nx-t-sitevoryx")?.addEventListener("click", () => { dismiss(); loadSitevoryxDemo(); });
       modal.querySelector("#nx-t-models")?.addEventListener("click", () => openModal("models"));
       modal.querySelectorAll("[data-pick-style]").forEach(b => b.onclick = () => {
         selectStyle(b.dataset.pickStyle); dismiss(); showStep(1);
       });
+      try {
+        const curEng = $("#nx-engine")?.value || "auto";
+        const curMode = ($("#nx-mode")?.value || state.mode || "auto").toLowerCase();
+        const ld = await api(`/api/vyrola/loras?engine=${encodeURIComponent(curEng)}&mode=${encodeURIComponent(curMode)}`).then(r => r.json());
+        const sel = modal.querySelector("#nx-lora-select");
+        const rng = modal.querySelector("#nx-lora-strength");
+        const sval = modal.querySelector("#nx-lora-strength-val");
+        const stEl = modal.querySelector("#nx-lora-status");
+        if (sel && Array.isArray(ld.loras)) {
+          const byId = {};
+          ld.loras.forEach(item => {
+            byId[item.id] = item;
+            const o = document.createElement("option");
+            o.value = item.id;
+            o.disabled = !item.compatible || !item.installed;
+            o.textContent = `${item.name_fr}${!item.compatible ? " [incompatible]" : (!item.installed ? " [non entraîné]" : "")}`;
+            sel.appendChild(o);
+          });
+          if (state.selectedLora?.id && byId[state.selectedLora.id]?.compatible && byId[state.selectedLora.id]?.installed) {
+            sel.value = state.selectedLora.id;
+            if (rng) { rng.value = String(state.selectedLora.strength ?? 0.7); rng.disabled = false; }
+            if (sval) sval.textContent = Number(rng?.value || 0.7).toFixed(2);
+          }
+          const syncLora = () => {
+            const it = byId[sel.value];
+            if (!it) {
+              state.selectedLora = null;
+              if (rng) rng.disabled = true;
+              if (stEl) stEl.textContent = ld.policy_fr || "";
+              return;
+            }
+            if (rng) rng.disabled = false;
+            state.selectedLora = { id: it.id, strength: Number(rng?.value || it.default_strength), trigger_word: it.trigger_word };
+            if (stEl) stEl.textContent = `${it.badge_fr} · Mot-clé : ${it.trigger_word}`;
+          };
+          sel.onchange = syncLora;
+          if (rng) rng.oninput = () => { if (sval) sval.textContent = Number(rng.value).toFixed(2); syncLora(); };
+          syncLora();
+        }
+      } catch {}
     },
     history: async () => {
       const [projs, srcs] = await Promise.all([
@@ -4206,7 +4257,7 @@ async function refreshStageBreakdownAndSwap(projectId) {
       if (d && d.measured && Array.isArray(d.breakdown)) {
         const items = d.breakdown
           .filter(x => typeof x.seconds === "number")
-          .map(x => `<span style="display:inline-block;margin:2px 8px 2px 0;"><code>${escapeHtml(x.stage)}</code>: <b>${x.seconds}s</b>${x.pct != null ? ` (${x.pct}%)` : ""}</span>`)
+          .map(x => `<span style="display:inline-block;margin:2px 8px 2px 0;"><code>${esc(x.stage)}</code>: <b>${x.seconds}s</b>${x.pct != null ? ` (${x.pct}%)` : ""}</span>`)
           .join("");
         box.innerHTML = `<strong data-ui="speed.where_time">Où part le temps</strong> (total mesuré : ${d.total_seconds}s) — ${items}`;
         box.hidden = !items;

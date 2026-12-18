@@ -520,7 +520,7 @@ def test_neon_ui_and_12_locales_preserved():
     files = sorted(locales_dir.glob("*.json"))
     assert len(files) == 12
     ref_keys = set(json.loads(files[0].read_text(encoding="utf-8")).keys())
-    assert len(ref_keys) == 370
+    assert len(ref_keys) == 373
     for f in files[1:]:
         assert set(json.loads(f.read_text(encoding="utf-8")).keys()) == ref_keys
 

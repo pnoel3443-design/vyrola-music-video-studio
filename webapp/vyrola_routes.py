@@ -3298,3 +3298,20 @@ def install_phase5_routes(app: FastAPI, store: Storage) -> None:
             "total_estimated_seconds": round(per_s * scenes, 1) if isinstance(per_s, (int, float)) else None,
             "honest_note": "Estimation strictement issue des mesures locales précédentes." if per_s is not None else "Aucune mesure locale disponible pour ce profil (non estimé).",
         }
+
+    # --- Chantier 2: LoRA registry & prompt trigger preview (OFF by default) ---
+    @app.get("/api/vyrola/loras")
+    def vyrola_list_loras(engine: str = "", mode: str = "auto") -> dict:
+        from mmv.vyrola.models_registry import list_loras
+        return list_loras(store.home, engine=engine, mode=mode)
+
+    @app.post("/api/vyrola/loras/preview")
+    def vyrola_preview_lora(payload: dict) -> dict:
+        from mmv.vyrola.models_registry import resolve_lora_for_engine
+        return resolve_lora_for_engine(
+            store.home, str(payload.get("lora_id") or ""),
+            engine=str(payload.get("engine") or ""),
+            mode=str(payload.get("mode") or "auto"),
+            strength=payload.get("strength"),
+            prompt=str(payload.get("prompt") or ""),
+        )
